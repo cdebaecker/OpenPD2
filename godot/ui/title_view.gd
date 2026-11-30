@@ -388,6 +388,11 @@ func _gui_input(ev: InputEvent) -> void:
 			if ev.pressed:
 				_pressed = true
 				var r := _region_at(ev.position)
+				if r != _hover:
+					# (the cursor's arrival there: Windows posts its WM_MOUSEMOVE first)
+					_hover = r
+					if r == -1 or regions[r][4] != 3:
+						_set_outline(r)
 				if r != -1 and regions[r][4] == 3:
 					_pick(r)
 			elif _pressed and _hover != -1 and _region_at(ev.position) == _hover:

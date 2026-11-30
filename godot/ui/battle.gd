@@ -772,8 +772,14 @@ func _plan_view_open() -> void:
 		plan_st.i = maxi(plan_view.maps_i, 0)
 		plan_view.queue_redraw())
 	plan_view.advanced.connect(func(): plan_st.j += 1; _plan_draw())
-	hud_layer.add_child(plan_view)
 	var vs := get_viewport().get_visible_rect().size
+	var under := ColorRect.new()          # (the screen past the 640 x 400 window, as the sortie's)
+	under.color = Color.BLACK
+	under.size = vs
+	under.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud_layer.add_child(under)            # (behind the plan: its redraws free its own children)
+	hud_layer.add_child(plan_view)
+	plan_view.tree_exiting.connect(under.queue_free)
 	# (the main window's client, as win_root: the game's plan window is the whole client;
 	# a scale off the pixel grid would drop the pictures' and the letters' columns)
 	var sc := minf(vs.x / PlanView.W, vs.y / PlanView.H)
@@ -3911,6 +3917,7 @@ func _map_edge_scroll(p: Vector2) -> bool:
 
 
 func _unhandled_input(ev: InputEvent) -> void:
+	# (the map's point is the event's own: the viewport's position plus the view's corner)
 	# (a new campaign's pilot choice waits for the player while the map is built on a worker
 	# thread: no world nor camera yet, so the map takes no input)
 	if w == null or cam == null:
@@ -3928,7 +3935,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			_clamp_cam()
 			return
 	if ev is InputEventMouseMotion:
-		var hv := hex_at(get_global_mouse_position())
+		var hv := hex_at(view_tl() + ev.position / cam.zoom)
 		if ev.button_mask == 0 and _map_edge_scroll(ev.position):
 			pass
 		elif hv != hover and w.on_map(hv.x, hv.y) and info_panel and is_instance_valid(info_panel):
@@ -3951,11 +3958,11 @@ func _unhandled_input(ev: InputEvent) -> void:
 			react_look = []
 			_show_reaction_units(rl[0], rl[1], rl[2])
 		elif ev.button_index == MOUSE_BUTTON_LEFT and not hex_pick.is_empty():
-			var h := hex_at(get_global_mouse_position())
+			var h := hex_at(view_tl() + ev.position / cam.zoom)
 			if h in hex_pick or hex_pick == ["any"]:
 				_answer_hex(h)
 		elif ev.button_index == MOUSE_BUTTON_LEFT and not busy:
-			_click(hex_at(get_global_mouse_position()))
+			_click(hex_at(view_tl() + ev.position / cam.zoom))
 	elif ev is InputEventKey and ev.pressed and not ev.echo and not busy:
 		# (the port's shortcuts to the game's own commands and buttons; the game has none)
 		match ev.keycode:
@@ -4929,7 +4936,7 @@ var panel_unit := -1              # a unit the panel shows that isn't the select
 
 
 var panel_ds := -1                # DS:0x50DE02: the unit 0x466790 last showed (-1 at a mission's
-                                  # load, 0x466760, and at a refresh that closes the radar)
+								  # load, 0x466760, and at a refresh that closes the radar)
 
 
 func panel_refresh() -> void:
@@ -6068,7 +6075,13 @@ func anim_frame(player: int, x: int, y: int, i: int, dy: int, dx: int, rec: Arra
 	return anim_skip
 
 
-var view_w: Pd2World = null       # the world the overlay draws while the rules run on a worker
+var view_w: Pd2World = null:      # the world the overlay draws while the rules run on a worker
+	set(v):
+		view_w = v
+		# (the map redrawn from the live world once a worker hands it back: the game's
+		# windows repaint at once, not at the next mouse move)
+		if overlay and is_instance_valid(overlay):
+			overlay.queue_redraw()
 var view_sem := Semaphore.new()
 var steps_shown := 0               # (tests: the steps the map showed during a worker's turn)
 
@@ -6462,7 +6475,16 @@ func _input(ev: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+var _drawn_view := Rect2()
+
+
 func _process(_delta: float) -> void:
+	if cam and overlay:
+		# (the overlay draws the cells in view: the view moved, its new cells are drawn)
+		var dv := Rect2(cam.position, cam.zoom)
+		if dv != _drawn_view:
+			_drawn_view = dv
+			overlay.queue_redraw()
 	if _loop_due and _loop_idle():
 		_loop_due = false
 		var u := _loop_u
@@ -7013,6 +7035,12 @@ func _end_turn() -> void:
 	## player (reactions, interception, counter-battery, escapes).
 	if busy or mission_over:
 		return
+	# (the player's phase ends: a command left open (the move entry, a fire pick) ends with
+	# it; the next phase starts command_loop afresh, idle)
+	_set_mode("")
+	_loop_due = false
+	_loop_u = -1
+	_loop_back = Callable()
 	busy = true
 	say("[b]Enemy phase[/b]")
 	if auto_react:
