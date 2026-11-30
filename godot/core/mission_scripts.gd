@@ -773,7 +773,7 @@ static func run_command(w: Pd2World, rng: Pd2Random, u: int, hooks: Hooks) -> in
 	return 0
 
 
-## the withdraw (table 0x51F038): sets DS:0x50ADF2; false when the mission's is not ported
+## the withdraw (table 0x51F038): sets DS:0x50ADF2; false for a script outside the table (1-22)
 static func run_scenario(w: Pd2World, rng: Pd2Random, hooks: Hooks = null) -> bool:
 	match w.script_no:
 		1: w.set_ds8(0x50ADF2, 0x80)

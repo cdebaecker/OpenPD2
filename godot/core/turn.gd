@@ -54,7 +54,7 @@ static func refill_ap(w: Pd2World, phase: int) -> void:
 
 ## 0x483490(0): with the campaign flag, F-layer bit 5 cleared on the map; then every active
 ## unit of the side whose phase it is searches with its movement mode (search_command
-## 0x47F500 without its prompt = step_search). The sensor list (DS:0x50AC58) is not ported.
+## 0x47F500 without its prompt = step_search); then the sensor list (DS:0x50AC58, Item.sensors_scan).
 static func recon_pass(w: Pd2World, phase: int) -> Array:
 	if w.campaign:
 		for y in W.MAP:

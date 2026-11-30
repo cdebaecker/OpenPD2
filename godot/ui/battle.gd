@@ -1,9 +1,8 @@
 extends Node2D
-## The tactical battle, sandbox edition: one mission's map and enemy force (INIT), a
-## stand-in squad (Mission.sandbox_squad), the player's commands and the computer's
-## whole turn, all through the ported rules in core/. What is not ported yet (briefing,
-## the battle's own windows) is replaced by the simplest
-## stand-in and listed in engine/README.md.
+## The tactical battle: one mission's map and forces (INIT, the campaign's squad; the
+## sandbox's stand-in squad Mission.sandbox_squad), its approach, the player's commands,
+## the computer's turn, the scripts' windows and the debrief, all through the ported rules
+## in core/. The port's own choices are listed in notes/engine-choices.md.
 
 const TILE_W := 48
 const TILE_H := 36
@@ -85,9 +84,9 @@ var slot_buttons: Array = []
 
 
 class SandboxHooks extends AiTurnHooks:
-	## The game's hooks for a live battle: reaction fire by the other side (the
-	## computer's rule for both sides: the player's reaction menu is not ported),
-	## melee, unit removal, mine blasts.
+	## The game's hooks for a live battle: reaction fire (the computer's rule for its
+	## units, the player's reaction menu for the player's: Action.player_reactions), melee,
+	## unit removal, mine blasts.
 	var battle
 	var flag := 0
 
@@ -498,7 +497,7 @@ class BattleSortieHooks extends Campaign.SortieHooks:
 	## The sortie screen's windows in the battle: its dialogs and refusals go to the panel
 	## (MES.PCK texts). The mission's deploy hook (table 0x51EC68, called only by the sortie
 	## screen, 0x460D60; MissionScripts.run_deploy): 1 passes; a refusal shows its dialog
-	## (0x4DD390, answered with its first choice); a mission not ported passes.
+	## (0x4DD390 with no choices: a message window, notes/shortcuts-audit.md S3).
 	var battle
 
 	func deploy() -> int:
@@ -5109,6 +5108,10 @@ func _click(h: Vector2i) -> void:
 		elif o != -1 and (w.sb(o, 0x36) < 3 or w.ub(o, 0) & 0x10 or options & 0x40):
 			panel_unit = o
 			panel_refresh()
+			if w.sb(o, 0x36) >= 3 and options & 0x40 and not busy:
+				# (option 0x40: then 0x4E8930(unit, 1), the machine status window with
+				# 0x467880's three windows; a pick only closes it)
+				_enemy_status(o)
 		return
 	if selected == -1 or not w.active(selected):
 		return
@@ -6054,8 +6057,8 @@ var anim_listen := false
 func anim_frame(player: int, x: int, y: int, i: int, dy: int, dx: int, rec: Array) -> bool:
 	## an animation player's frame i (the rules' hooks): its wait, then the frame; true when
 	## a click came during the wait. Without a player (auto_react, headless, the main
-	## thread) nothing is shown or waited and no click comes. 0x40F730 (the shooter's,
-	## not read) is not drawn.
+	## thread) nothing is shown or waited and no click comes. The shooter's (0x40F730) is
+	## one of the players (AnimeView.PLAYERS).
 	if auto_react or _headless() or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return false
 	if not AnimeView.PLAYERS.has(player) or anime_view == null:
@@ -7786,9 +7789,8 @@ func _reinforcements() -> int:
 	return res
 
 class BattleBombHooks extends Turn.BombHooks:
-	## The explosions go to the message log (the animation is not drawn, so none is
-	## skipped). The bomb hook (table 0x51F158) is mission 1's no-op; other missions'
-	## hooks are not ported.
+	## The explosions: anime_bomb's frames (and a line in the log). The bomb hook (table
+	## 0x51F158): MissionScripts.run_bomb, a no-op for the missions without one.
 	var battle
 
 	func explosion(x: int, y: int) -> bool:
@@ -8853,6 +8855,32 @@ func info_windows(u: int) -> void:
 			hold.queue_free())
 
 
+var _enemy_thread: Thread = null
+
+
+func _enemy_status(u: int) -> void:
+	## ui_map_click mode 0 with option 0x40 (0x47AC70 → 0x4E8930(unit, 1)): the window once,
+	## its answer dropped; no rows: 0x467880's windows, 0x1D6 and a click (0x453B80)
+	if auto_react:
+		return
+	busy = true
+	_enemy_thread = Thread.new()
+	_enemy_thread.start(func():
+		var rs := MachineStatus.rows(self, u)
+		if rs.is_empty():
+			call_deferred("info_windows", u)
+			say_msg(0x1D6)
+		else:
+			ask_status(u, rs)
+		call_deferred("_enemy_status_done"))
+
+
+func _enemy_status_done() -> void:
+	_enemy_thread.wait_to_finish()
+	_enemy_thread = null
+	busy = false
+
+
 func _open_status(u: int, rs: Array) -> void:
 	var lst := open_status(u, rs)
 	lst.chosen.connect(func(v: int): _answer_reaction(-2 if v < 0 or v >= rs.size() else int(rs[v][1])))
@@ -9395,10 +9423,9 @@ func _draw_cells(dw: Pd2World, vr: Rect2, done_cells: Dictionary) -> void:
 			if done_cells.has(x + MAP * y) or not (dw.on_map(x, y) or edge):
 				continue
 			var o := Vector2(x * TILE_W + (TILE_W / 2 if y & 1 else 0), y * TILE_H)
-			if edge:
-				# (an odd row's half tiles at the edges, 0x48D6D0: never in view, so masked)
-				overlay.draw_texture(MapPieces.stripes(), o)
-				continue
+			# (an odd row's half hexes at the view's edges, 0x48D6D0: the off-map column's tile,
+			# striped by in_view like the others; then its smoke, unit and DASH marks, no target
+			# mark)
 			done_cells[x + MAP * y] = true
 			if not Ai.in_view(dw, x, y, 0) and not (unstripe3 and Ai.in_view(dw, x, y, 3)):
 				overlay.draw_texture(MapPieces.stripes(), o)
@@ -9409,7 +9436,8 @@ func _draw_cells(dw: Pd2World, vr: Rect2, done_cells: Dictionary) -> void:
 		var x := c.x
 		var y := c.y
 		var o := Vector2(x * TILE_W + (TILE_W / 2 if y & 1 else 0), y * TILE_H)
-		if MissionScripts.target_mark_at(dw, x, y) or marked.has(Vector2i(x, y)):
+		var edge := (y & 1) == 1 and (x == 0 or x == 0x46)
+		if not edge and (MissionScripts.target_mark_at(dw, x, y) or marked.has(Vector2i(x, y))):
 			overlay.draw_texture(MapPieces.hexmark(), o)
 		var f := dw.layer(dw.F, x, y)
 		if f & 1:

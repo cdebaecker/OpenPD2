@@ -316,8 +316,11 @@ def render_tactical(M, C, P):
     img = bytearray(w * h)
     for ty in range(MAP):
         for tx in range(MAP):
+            # every id is drawn, 0xFE / 0xFF too: C is always 0x800 B (256 entries, the loader
+            # 0x482910) and the view's edge half hexes (0x4F3DA0 / 0x48D6D0) show the off-map
+            # columns' tiles
             t = M[ty * MAP + tx]
-            if t == 0xFF:
+            if t * 8 + 8 > len(C):
                 continue
             q = struct.unpack_from('<4H', C, t * 8)
             ox = tx * TILE_W + (TILE_W // 2 if ty % 2 else 0)

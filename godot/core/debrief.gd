@@ -151,7 +151,7 @@ static func mission_exit(w: Pd2World, code: int) -> int:
 ## hook from table 0x51F038 (MissionScripts.run_scenario; mission 1's, 0x49A6C0, sets
 ## DS:0x50ADF2 = 0x80; entry 0 only shows "bad story level"), then the end code
 ## DS:0x50ADF2 (hooks: the battle's windows, for DASH mission 9's blasts). A mission whose
-## hook is not ported: -1.
+## script is outside the table (1-22): -1.
 static func scenario_command(w: Pd2World, script: int, rng: Pd2Random = null, hooks: MissionScripts.Hooks = null) -> int:
 	if script != 0:
 		var saved := w.script_no
