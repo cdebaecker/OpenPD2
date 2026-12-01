@@ -43,7 +43,22 @@ var cells := {}                # 0x43F150's cell windows (DS:0x50DD38): Vector2i
 class TopLayer extends Control:
 	var rv
 	func _draw() -> void:
+		rv._keep[get_instance_id()] = []
 		rv._draw_top(self)
+
+
+## The textures made while drawing (the XOR patches, the close button), by the canvas item
+## that drew them: kept until it draws again. A texture freed before the frame is rendered
+## draws as a plain white rectangle (the air fight's flash and line showed as white boxes).
+var _keep := {}
+
+
+func _kept(ci: CanvasItem, t: Texture2D) -> Texture2D:
+	var id := ci.get_instance_id()
+	if not _keep.has(id):
+		_keep[id] = []
+	_keep[id].append(t)
+	return t
 
 
 func _init() -> void:
@@ -140,6 +155,7 @@ func _text(t: String, x: float, y: float, code := 0xF0, fs := 12) -> void:
 
 
 func _draw() -> void:
+	_keep[get_instance_id()] = []
 	draw_rect(Rect2(0, 0, W, H), Color.BLACK)
 	var root: String = GameData.ROOT
 	var bg := tex(root + "/images/ido_g/00.bmp")
@@ -153,7 +169,7 @@ func _draw() -> void:
 		# 0x43E510(1): ido_gb.pac (72 x 16, 戻る) at (0x238, 0x180), its word translated
 		var bimg: Image = load("res://ui/game_window.gd").picture_image(root + "/images/ido_gb/00.bmp", "ido_gb")
 		if bimg:
-			draw_texture(ImageTexture.create_from_image(bimg), Vector2(0x238, 0x180))
+			draw_texture(_kept(self, ImageTexture.create_from_image(bimg)), Vector2(0x238, 0x180))
 			load("res://ui/game_window.gd").draw_picture_words(self, "ido_gb", Vector2(0x238, 0x180))
 	if snap.is_empty():
 		return
@@ -444,10 +460,10 @@ func _xor_cell(c: Vector2i, ops: Array, col: int, ci: CanvasItem) -> void:
 				if inside and xx - ox >= 0 and xx - ox < 24 and yy - oy >= 0 and yy - oy < 24:
 					var k := (yy - oy) * 24 + xx - ox
 					idx[k] = idx[k] ^ col
-	var img := Image.create(24, 24, false, Image.FORMAT_RGB8)
+	var img := Image.create(24, 24, false, Image.FORMAT_RGBA8)
 	for k in 24 * 24:
 		img.set_pixel(k % 24, k / 24, pal(idx[k]))
-	ci.draw_texture(ImageTexture.create_from_image(img), Vector2(ox, oy))
+	ci.draw_texture(_kept(ci, ImageTexture.create_from_image(img)), Vector2(ox, oy))
 
 
 func _xor(ops: Array, c: int, ci: CanvasItem = null) -> void:
@@ -460,7 +476,7 @@ func _xor(ops: Array, c: int, ci: CanvasItem = null) -> void:
 		pal16.append(pal(i))
 	var r: Array = load("res://ui/game_window.gd").xor_patch(layers, ops, c, pal16)   # (not static: -s tools compile this before the GameData autoload)
 	if not r.is_empty():
-		(ci if ci else self).draw_texture(r[0], r[1])
+		(ci if ci else self).draw_texture(_kept(ci if ci else self, r[0]), r[1])
 
 
 func _gui_input(ev: InputEvent) -> void:

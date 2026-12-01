@@ -22,6 +22,9 @@ extends SceneTree
 
 const OUT := "user://autoplay"
 var MAX_TURNS := 12
+# AUTOPLAY_FORCE=1: the old harness (a mission past MAX_TURNS or with a doll lost given the
+# cleared end code); otherwise the objectives are played and the mission withdrawn
+var FORCE := OS.get_environment("AUTOPLAY_FORCE") != ""
 var MAX_MISSIONS := 40
 # AUTOPLAY_ROUTE: "scenario:<mission>" (the title's scenario select, that mission), "rescue"
 # (a campaign played until a DASH sortie has a badly hurt ground crew: saved from the sortie,
@@ -335,6 +338,7 @@ func screen(tag: String) -> void:
 		await shot(tag)
 
 
+var air_shots := 0
 var ended_battle := 0            # the battle whose end was logged
 
 
@@ -347,6 +351,17 @@ func step() -> bool:
 			load("res://core/debrief.gd").campaign_mode(b0.w) if b0.w != null else -1])
 	if b0 != null and b0._fade_blocker != null and is_instance_valid(b0._fade_blocker) and b0._fade_blocker.visible:
 		return false                                   # (a fade: no input reaches anything)
+	var rvp = radar_view()
+	if rvp != null and str(rvp.pick) != "":
+		# the flight window asks for orders (ask_radar): the area map's close button (region
+		# 20: no orders), a cell pick cancelled (right click)
+		say("  flight window: a %s pick answered (%s)" % [rvp.pick, "close" if rvp.pick == "region" else "right click"])
+		if rvp.pick == "region":
+			await click_region(rvp, [0x24A, 0x181, 0x277, 0x18D, 2])
+		else:
+			await click_centre(rvp, MOUSE_BUTTON_RIGHT)
+		await frames(10)
+		return true
 	var ws := windows()
 	for i in range(ws.size() - 1, -1, -1):
 		var gw = ws[i]
@@ -711,6 +726,8 @@ func begin_mission(b) -> bool:
 	if b.get_instance_id() == mission_battle:
 		return false
 	mission_battle = b.get_instance_id()
+	obj_assign = {}
+	obj_done = {}
 	mission_key = "%s %d" % [b.campaign, b.script_no]
 	turns = 0
 	dolls_at_start = 0
@@ -732,9 +749,14 @@ func player_phase(b) -> void:
 		if b.w.active(u) and not b.w.is_enemy(u):
 			dolls += 1
 	dolls_at_start = maxi(dolls_at_start, dolls)
-	var lost := dolls < dolls_at_start and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
+	var lost := dolls < dolls_at_start and FORCE and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
 	if lost:
 		say("a doll was lost (%d of %d left)" % [dolls, dolls_at_start])
+	var plan := obj_plan(b)
+	if not FORCE and (plan.withdraw or turns > MAX_TURNS):
+		say("  %s: 撤退 (the withdraw)" % ("the objective is done" if plan.withdraw else "%d turns played" % (turns - 1)))
+		await do_withdraw(b)
+		return
 	if turns > MAX_TURNS or lost:
 		forced += 1
 		forced_now = true
@@ -748,13 +770,23 @@ func player_phase(b) -> void:
 	for u in 40:
 		if w.active(u) and not w.is_enemy(u):
 			units.append(u)
+	obj_assign_units(b, plan)
 	for u in units:
 		if b.mission_over or not w.active(u):
 			break
-		if w.sb(u, 0xE) < 4:
-			continue
-		await act(b, u)
-		await to_idle(b)
+		# (again while it has AP and its last action changed something: a move halted by a
+		# sighting goes on)
+		for again in 3:
+			if b.mission_over or not w.active(u) or w.sb(u, 0xE) < 4:
+				break
+			var before := [w.pos(u), w.sb(u, 0xE)]
+			if await obj_act(b, u):
+				await to_idle(b)
+			else:
+				await act(b, u, plan.hold)
+				await to_idle(b)
+			if not w.active(u) or [w.pos(u), w.sb(u, 0xE)] == before:
+				break
 	if b.mission_over:
 		return
 	# 終了 (the panel's region 14), then its question: execute
@@ -771,14 +803,21 @@ func player_phase(b) -> void:
 	await until(func(): return b.mission_over or not is_instance_valid(b) or (not b.busy and b.hex_pick.is_empty()), 20000)
 
 
-func act(b, u: int) -> void:
-	## fire at a spotted enemy in the target map, else move towards the nearest enemy
+func act(b, u: int, hold := false) -> void:
+	## fire at a spotted enemy in the target map, else move towards the nearest enemy (holding:
+	## the unit stays)
 	var w = b.w
 	var targets := spotted_enemies(b)
+	if int(b.script_no) == 8:
+		# (mission 8: units 40-45 first)
+		targets.sort_custom(func(a, c): return (a >= 40 and a < 46) and not (c >= 40 and c < 46))
 	if not targets.is_empty():
 		if await try_fire(b, u, targets):
 			return
 		await to_idle(b)
+	if hold:
+		say("  unit %d holds its ground" % u)
+		return
 	var goal := nearest_enemy(b, u)
 	enemy_goal = goal.x >= 0
 	var why := "the nearest enemy"
@@ -868,7 +907,7 @@ func answer_question(b, what: String) -> void:
 		say("  %s: no question came (busy %s, mode '%s')" % [what, b.busy, b.mode])
 
 
-func try_move(b, u: int, goal: Vector2i) -> void:
+func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 	if not await open_menu(b, u):
 		say("  unit %d: no command menu" % u)
 		return
@@ -878,8 +917,45 @@ func try_move(b, u: int, goal: Vector2i) -> void:
 		say("  unit %d: no move (mode '%s', %d destinations)" % [u, b.mode, b.move_dests.size()])
 		return
 	var w = b.w
+	if keep_at >= 0:
+		# (an objective: the reachable hex with the cheapest way left to the goal, or one at
+		# keep_at hexes from it)
+		var field := path_field(b, u, goal)
+		var at: Vector2i = w.pos(u)
+		var pick: Vector2i = at
+		var pd: int = field[at.x + 72 * at.y]
+		for dd in b.move_dests:
+			var hh: Vector2i = dd
+			var v: int = 0 if keep_at > 0 and w.hexdist(hh.x, hh.y, goal.x, goal.y) == keep_at else field[hh.x + 72 * hh.y]
+			if v < pd:
+				pd = v
+				pick = hh
+		if pick != at:
+			say("  unit %d moves (%d, %d) -> (%d, %d) on its way to (%d, %d) (%d AP left on the way)" % [u, at.x, at.y,
+				pick.x, pick.y, goal.x, goal.y, pd])
+			await click(await map_point(b, pick))
+			await frames(6)
+			await answer_question(b, "move")
+			await until(func(): return not b.busy, 3000)
+			say("  unit %d now at (%d, %d), AP %d" % [u, w.pos(u).x, w.pos(u).y, w.sb(u, 0xE)])
+			return
+		if field[at.x + 72 * at.y] >= (1 << 29):
+			var gi: int = goal.x + 72 * goal.y
+			var cat: int = w.umachine(u, 0) & 15
+			var near := []
+			for d in 6:
+				var a: Vector2i = MissionScripts.hex_step(goal.x, goal.y, d)
+				var ai: int = a.x + 72 * a.y
+				near.append([a.x, a.y, w.terrain[Move.S_MOVE_ROWS + 16 * cat + w.terrain[w.T[ai]]], Pd2World.s8(w.H[ai])])
+			say("  unit %d: no way to (%d, %d) on the map's terrain (cat %d, type %d; the goal: cost %d, H %d, T %d; around %s): as an enemy goal" % [
+				u, goal.x, goal.y, cat, Move.move_type(w, u), w.terrain[Move.S_MOVE_ROWS + 16 * cat + w.terrain[w.T[gi]]],
+				Pd2World.s8(w.H[gi]), w.T[gi], str(near)])
+		else:
+			say("  unit %d: no reachable hex nearer (%d, %d) this turn" % [u, goal.x, goal.y])
+			await to_idle(b)
+			return
 	# (towards an enemy: to about three hexes from it, not into it)
-	var keep := 3 if enemy_goal else 0
+	var keep := keep_at if keep_at >= 0 else (3 if enemy_goal else 0)
 	var best: Vector2i = w.pos(u)
 	var bd: int = absi(w.hexdist(best.x, best.y, goal.x, goal.y) - keep)
 	for d in b.move_dests:
@@ -969,6 +1045,10 @@ func _init() -> void:
 		else:
 			idle_frames += 1
 			await process_frame
+			var ba = battle()
+			if OS.get_environment("AUTOPLAY_AIR_SHOTS") != "" and ba != null and str(ba.waiting_on).contains("radar_air_anim") and air_shots < 24 and idle_frames % 4 == 0:
+				air_shots += 1
+				await shot("air_%02d" % air_shots)
 			if idle_frames == FLIGHT_IDLE:
 				# (the flight window waits for its click while the battle is busy: no window
 				# shows it)
@@ -982,7 +1062,7 @@ func _init() -> void:
 			idle_frames = 0
 			say("STUCK (%d): %s" % [stuck_tries, describe()])
 			await shot("stuck")
-			if stuck_tries > 3:
+			if stuck_tries > int(OS.get_environment("AUTOPLAY_STUCK_MAX") if OS.get_environment("AUTOPLAY_STUCK_MAX") != "" else "3"):
 				say("ABORT: stuck")
 				break
 			await click(Vector2(216, 200))
@@ -996,19 +1076,442 @@ func _init() -> void:
 	quit(0)
 
 
-func describe() -> String:
-	var b = battle()
-	var t := "windows %s" % str(windows().map(func(g): return [g.role, g.items.size(), g._waiting]))
+func radar_view():
 	var rv = find_one("radar_view.gd")
 	if rv == null:
 		for n in root.find_children("*", "Control", true, false):
 			if _script_is(n, "radar_view.gd"):
-				rv = n
+				return n
+	return rv
+
+
+func describe() -> String:
+	var b = battle()
+	var t := "windows %s" % str(windows().filter(func(g): return not g._all_regions.is_empty() or g._waiting).map(
+		func(g): return [g.role, g.items.size(), g._all_regions.size(), g._waiting, g.mouse_filter, g.global_position]))
+	if b != null and b._fade_blocker != null and is_instance_valid(b._fade_blocker):
+		t += "; fade cover %s (level %d)" % [b._fade_blocker.visible, b.fade_lvl]
+	var rv = radar_view()
 	if rv != null:
 		var rw = rv.waiting()
-		t += "; flight window visible %s, radio waiting %s" % [rv.is_visible_in_tree(),
+		t += "; flight window visible %s, pick '%s', radio waiting %s" % [rv.is_visible_in_tree(), rv.pick,
 			("'%s' visible %s at %s" % [wtext(rw), rw.is_visible_in_tree(), rw.global_position]) if rw != null else "no"]
 	if b != null and b.w != null:
 		t += "; battle %s script %d busy %s mode '%s' over %s hex_pick %d react %s" % [b.campaign, b.script_no,
 			b.busy, b.mode, b.mission_over, b.hex_pick.size(), b.react_panel != null]
+		t += " waiting on '%s'" % b.waiting_on
 	return t
+
+
+# --- the objectives ----------------------------------------------------------------
+# Per mission (RULES.md 5.8's sections): which doll goes where and what it does there
+# (the mission's command, entry 11; a charge, entry 7's pocket menu), when the dolls hold
+# instead of advancing, and when the objective is done and the mission is withdrawn
+# (撤退: the scripts' withdraw table 0x51F038 gives the end code from what was done).
+
+var obj_assign := {}             # unit -> [kind, hex] (kept from turn to turn)
+var obj_done := {}               # "kind x y" -> true: an action done there (not again)
+
+
+func own_units(b) -> Array:
+	var out := []
+	for u in 40:
+		if b.w.active(u) and not b.w.is_enemy(u) and b.w.sb(u, 9) > 0:
+			out.append(u)
+	return out
+
+
+func static_pt(w, addr: int) -> Vector2i:
+	return Vector2i(MissionScripts.static_s16(w, addr), MissionScripts.static_s16(w, addr + 2))
+
+
+func charge_pocket(w, u: int) -> int:
+	## the first pocket the pocket menu offers "set explosives" for, else -1
+	for p in 12:
+		if w.pocket_ammo(u, p) == -1:
+			continue
+		for e in Pockets.pocket_menu(w, u, p):
+			if int(e[0]) == Pockets.SET:
+				return p
+	return -1
+
+
+func is_standable(w, h: Vector2i) -> bool:
+	## a ground machine (category 0) can stand there (its move cost is not 0)
+	var g: int = h.x + 72 * h.y
+	return w.on_map(h.x, h.y) and w.H[g] != 0 and w.terrain[Move.S_MOVE_ROWS + w.terrain[w.T[g]]] != 0
+
+
+func standable(w, hexes: Array) -> Vector2i:
+	## the first of the hexes a ground machine can stand on
+	for h in hexes:
+		if is_standable(w, h):
+			return h
+	return hexes[0]
+
+
+func edge_hex(b, u: int, col: int) -> Vector2i:
+	## the hex of column col with the cheapest way from u (a ground machine standing there)
+	var w = b.w
+	var at: Vector2i = w.pos(u)
+	var best := Vector2i(col, clampi(at.y, 1, 70))
+	var bd := 1 << 30
+	for y in range(1, 71):
+		var h := Vector2i(col, y)
+		if not is_standable(w, h):
+			continue
+		var d: int = w.hexdist(at.x, at.y, col, y)
+		if d < bd:
+			bd = d
+			best = h
+	return best
+
+
+func task_key(t: Array) -> String:
+	return "%s %d %d" % [t[0], t[1].x, t[1].y]
+
+
+func obj_plan(b) -> Dictionary:
+	## {"tasks": [[kind, hex], ..] still to do, "withdraw": the objective done, "hold": the
+	## dolls hold their ground (they fire, they do not advance)}
+	var w = b.w
+	var tasks := []
+	var withdraw := false
+	var hold := false
+	match int(b.script_no):
+		1:   # indoor search on (47, 24) / (46, 24); the withdraw is 0x80
+			if w.ds8(0x50AD7A) & 1:
+				withdraw = true
+			else:
+				tasks.append(["cmd", standable(w, [Vector2i(47, 24), Vector2i(46, 24)])])
+		3:   # the target on (0x33, 0x35); found, the withdraw's code is 0x80 (its finder alive)
+			if w.ds8(0x50AD7A) & 1:
+				withdraw = true
+			else:
+				tasks.append(["cmd", standable(w, [Vector2i(0x33, 0x35), Vector2i(0x34, 0x35)])])
+		2:   # three charges on each bridge's six points (0x517F3C), blown at the turn's
+			# question (0xA8: 爆破); both down (DS:0x50AD78 bits 6 / 7), the withdraw is 0x80
+			if w.ds8(0x50AD78) & 0xC0 == 0xC0:
+				withdraw = true
+			for br in 2:
+				if w.ds8(0x50AD78) & (0x40 << br):
+					continue
+				var nset := 0
+				var free := []
+				for i in 6:
+					var st: int = w.ds8(0x50AD51 + 12 * br + 2 * i) & 15
+					if st == 1:
+						nset += 1
+					elif st == 0:
+						free.append(static_pt(w, 0x517F3C + 4 * (6 * br + i)))
+				for i in maxi(0, 3 - nset):
+					if i < free.size():
+						tasks.append(["charge", free[i]])
+		6:   # the trailers (units 42-49, +0 bit 1 inspected) from a hex next to each; all
+			# eight (or none left), the withdraw (m06_end: 0x80 with all inspected)
+			var left := 0
+			for o in range(0x2A, 0x32):
+				if w.active(o) and w.sb(o, 9) > 1 and w.sb(o, 9) < 0x45 and not w.ub(o, 0) & 2:
+					left += 1
+					tasks.append(["cmd_near", w.pos(o)])
+			withdraw = left == 0 or (w.ds8(0x50AD6F) & 15) >= 8
+		8:   # units 40-45 destroyed (fired at first); all six, the withdraw is 0x80
+			var left := 0
+			for o in range(40, 46):
+				if w.active(o) and w.sb(o, 9) > 0:
+					left += 1
+			withdraw = left == 0
+		16:  # the two buildings' surveys, five steps each (DS:0x50AD6E / 0x50AD70 bit 0);
+			# both done, the withdraw is 0x80
+			var done := 0
+			var bld := [Vector2i(0xE, 7), Vector2i(0x1C, 0x24)]
+			for k in 2:
+				if w.ds8(0x50AD6E + 2 * k) & 1:
+					done += 1
+				else:
+					tasks.append(["cmd", bld[k]])
+			withdraw = done == 2
+		17:  # three sites charged (fused); all three blown (DS:0x50AD50 / 52 / 54 bit 0),
+			# the withdraw is 0x80
+			var blown := 0
+			var sites := [Vector2i(0x22, 0xD), Vector2i(0x41, 0xB), Vector2i(0x27, 0x41)]
+			for k in 3:
+				if w.ds8(0x50AD50 + 2 * k) & 1:
+					blown += 1
+				elif not MissionScripts.m20_charge(w, k + 1):
+					tasks.append(["charge", sites[k]])
+			withdraw = blown == 3
+		20:  # a charge on one pillar point of each section (0x51DC28, two per section); the
+			# withdraw sets off each standing section's first charge (four down: 0x80)
+			var sections := 0
+			for s in 4:
+				var down: bool = w.ds8(0x50AD50 + 4 * s) & 1 != 0
+				if down or MissionScripts.m20_charge(w, 2 * s + 1) or MissionScripts.m20_charge(w, 2 * s + 2):
+					sections += 1
+				else:
+					tasks.append(["charge", static_pt(w, 0x51DC28 + 8 * s)])
+			withdraw = sections == 4
+		11:  # hold the bridges and the dam until the division's withdrawal is called
+			# (DS:0x50AD60 bit 0); then every doll leaves by column 1 (stage 1's 0xAA), and
+			# with nobody left the end check gives 0x80 / 0x83 (the withdraw sets the failed
+			# bit DS:0x50AD64 first: always 0x82)
+			hold = true
+			if w.ds8(0x50AD60) & 1:
+				for u in own_units(b):
+					tasks.append(["exit", edge_hex(b, u, 1)])
+		12, 14, 18:      # hold until the script ends the mission
+			hold = true
+	var out := []
+	for t in tasks:
+		if not obj_done.has(task_key(t)):
+			out.append(t)
+	return {"tasks": out, "withdraw": withdraw, "hold": hold}
+
+
+func obj_assign_units(b, plan: Dictionary) -> void:
+	## each task to the nearest free doll that can do it (a charge: a doll with one);
+	## assignments kept while their task stands
+	var w = b.w
+	var live := {}
+	for t in plan.tasks:
+		live[task_key(t)] = t
+	for u in obj_assign.keys():
+		if not w.active(u) or not live.has(task_key(obj_assign[u])):
+			obj_assign.erase(u)
+	var taken := {}
+	for u in obj_assign:
+		taken[task_key(obj_assign[u])] = true
+	for t in plan.tasks:
+		var key := task_key(t)
+		if taken.has(key):
+			continue
+		var best := -1
+		var bd := 1 << 30
+		for u in own_units(b):
+			if obj_assign.has(u) or (t[0] == "charge" and charge_pocket(w, u) == -1):
+				continue
+			var p: Vector2i = w.pos(u)
+			var d: int = w.hexdist(p.x, p.y, t[1].x, t[1].y)
+			if d < bd:
+				bd = d
+				best = u
+		if best != -1:
+			obj_assign[best] = t
+			taken[key] = true
+			say("  objective: unit %d -> %s at (%d, %d)" % [best, t[0], t[1].x, t[1].y])
+
+
+func obj_act(b, u: int) -> bool:
+	## the unit's task: done when on its hex (next to it for cmd_near), else a move to it;
+	## false without a task
+	if not obj_assign.has(u):
+		return false
+	var w = b.w
+	var t: Array = obj_assign[u]
+	var h: Vector2i = t[1]
+	var p: Vector2i = w.pos(u)
+	var d: int = w.hexdist(p.x, p.y, h.x, h.y)
+	var there: bool = d == 1 if t[0] == "cmd_near" else d == 0
+	if not there:
+		enemy_goal = false
+		say("  unit %d (AP %d) heads for its %s at (%d, %d)" % [u, w.sb(u, 0xE), t[0], h.x, h.y])
+		await try_move(b, u, h, 1 if t[0] == "cmd_near" else 0)
+		await to_idle(b)
+		p = w.pos(u)
+		d = w.hexdist(p.x, p.y, h.x, h.y)
+		there = d == 1 if t[0] == "cmd_near" else d == 0
+		if not there:
+			return true
+	match t[0]:
+		"cmd", "cmd_near":
+			await do_command(b, u)
+		"charge":
+			await do_charge(b, u)
+		"exit":
+			say("  unit %d waits on its exit (%d, %d)" % [u, h.x, h.y])
+			return false
+	obj_done[task_key(t)] = true
+	obj_assign.erase(u)
+	return true
+
+
+func do_command(b, u: int) -> void:
+	## the command menu's entry 11 (the mission's own), its windows answered
+	if not await open_menu(b, u):
+		return
+	var cw = command_window()
+	if cw.items.size() < 12:
+		say("  unit %d: no mission command in its menu (%s)" % [u, str(labels(cw))])
+		await click_centre(cw, MOUSE_BUTTON_RIGHT)
+		return
+	say("  unit %d: the mission's command (%s) at (%d, %d)" % [u, labels(cw)[11], b.w.pos(u).x, b.w.pos(u).y])
+	await click_item(cw, 11)
+	await settle_action(b, u)
+
+
+func do_charge(b, u: int) -> void:
+	## the command menu's entry 7 (機体状況), the pocket's row, the pocket menu's set
+	## explosives; its questions answered; the status window closed after
+	var w = b.w
+	var p := charge_pocket(w, u)
+	if p == -1 or not await open_menu(b, u):
+		return
+	await click_item(command_window(), 7)
+	var rows: Array = load("res://ui/status_view.gd").rows(b, u)
+	var ri := -1
+	for i in rows.size():
+		if int(rows[i][1]) == 10 + p:
+			ri = i
+	var found := [null]
+	await until(func():
+		for gw in windows():
+			if gw.items.size() == rows.size() and gw.role != "command":
+				found[0] = gw
+				return true
+		return false, 120)
+	var lst = found[0]
+	if lst == null or ri == -1:
+		say("  unit %d: no status row for pocket %d" % [u, p])
+		return
+	await click_item(lst, ri)
+	var menu: Array = Pockets.pocket_menu(w, u, p)
+	var mi := -1
+	for i in menu.size():
+		if int(menu[i][0]) == Pockets.SET:
+			mi = i
+	found[0] = null
+	await until(func():
+		for gw in windows():
+			if gw.items.size() == menu.size() + 1 and gw != lst:
+				found[0] = gw
+				return true
+		return false, 120)
+	var mw = found[0]
+	if mw == null:
+		say("  unit %d: no pocket menu" % u)
+		return
+	say("  unit %d: sets explosives at (%d, %d) (pocket %d)" % [u, w.pos(u).x, w.pos(u).y, p])
+	await click_item(mw, mi)
+	await settle_action(b, u, rows.size())
+
+
+func settle_action(b, u: int, status_rows := -1) -> void:
+	## the action's windows answered (their first answer; a map click: the marked hex nearest
+	## the unit) until the battle is idle again; the status window (it loops) closed
+	var quiet := 0
+	for i in 900:
+		await frames(2)
+		if b.mission_over:
+			return
+		var ws := windows()
+		var acted := false
+		for j in range(ws.size() - 1, -1, -1):
+			var gw = ws[j]
+			if gw._waiting:
+				await note_click(gw)
+				acted = true
+				break
+			if gw.role == "command":
+				continue
+			if not gw._all_regions.is_empty() and gw.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+				if status_rows >= 0 and gw.items.size() == status_rows:
+					await click_centre(gw, MOUSE_BUTTON_RIGHT)      # (the status window again: closed)
+					status_rows = -1
+				else:
+					await choose(gw)
+				acted = true
+				break
+		if acted:
+			quiet = 0
+			continue
+		if not b.hex_pick.is_empty():
+			var at: Vector2i = b.w.pos(u)
+			var best := at
+			var bd := 1 << 30
+			for h in b.hex_pick:
+				if h is Vector2i:
+					var d: int = b.w.hexdist(h.x, h.y, at.x, at.y)
+					if d < bd:
+						bd = d
+						best = h
+			say("  hex pick near unit %d: (%d, %d)" % [u, best.x, best.y])
+			await click(await map_point(b, best))
+			quiet = 0
+			continue
+		quiet += 1
+		if not b.busy and quiet > 15:
+			return
+
+
+func do_withdraw(b) -> void:
+	## 撤退 (the panel's region 11), its question (0x1DE) answered yes
+	var ip = b.info_panel
+	await click_region(ip, ip.REGIONS[11])
+	await frames(10)
+	await until(func(): return b.mission_over or windows().any(func(g): return not g._all_regions.is_empty()), 120)
+	for gw in windows():
+		if not gw._all_regions.is_empty() and not gw._waiting:
+			await click_item(gw, 0)
+			break
+	await until(func(): return b.mission_over, 3000)
+
+
+# --- paths (the driver's own judgement: a distance field from the goal) -------------
+
+var _fields := {}                # [battle, goal, cat, mtype] -> PackedInt32Array
+
+
+func path_field(b, u: int, goal: Vector2i) -> PackedInt32Array:
+	## the AP cost of the cheapest way from each hex to goal for u's kind of machine, by the
+	## move map's step rule (Move._expand: the terrain's cost by machine category, F bit 0
+	## doubles it, a ground machine climbs at most 1 and pays double for it); units ignored
+	var w = b.w
+	var cat: int = w.umachine(u, 0) & 15
+	var mtype: int = Move.move_type(w, u)
+	var key := "%d %d %d %d %d" % [b.get_instance_id(), goal.x, goal.y, cat, mtype]
+	if _fields.has(key):
+		return _fields[key]
+	var inf := 1 << 29
+	var dist := PackedInt32Array()
+	dist.resize(72 * 72)
+	dist.fill(inf)
+	var buckets := {}
+	dist[goal.x + 72 * goal.y] = 0
+	buckets[0] = [goal]
+	var level := 0
+	var left := 1
+	while left > 0 and level < 20000:
+		var bl: Array = buckets.get(level, [])
+		buckets.erase(level)
+		for n in bl:
+			left -= 1
+			if dist[n.x + 72 * n.y] != level:
+				continue
+			var hb: int = Pd2World.s8(w.H[n.x + 72 * n.y])
+			var g: int = n.x + 72 * n.y
+			var cost: int = w.terrain[Move.S_MOVE_ROWS + 16 * cat + w.terrain[w.T[g]]] if w.H[g] else 0
+			if cost == 0:
+				continue
+			if mtype == 0 and w.F[g] & 1:
+				cost *= 2
+			for d in 6:
+				var a: Vector2i = MissionScripts.hex_step(n.x, n.y, d)
+				if not w.on_map(a.x, a.y):
+					continue
+				var c: int = cost
+				if mtype == 0:
+					var dh: int = hb - Pd2World.s8(w.H[a.x + 72 * a.y])
+					if dh < -1 or dh > 1:
+						continue
+					if dh == 1:
+						c *= 2
+				var nd: int = level + c
+				if nd < dist[a.x + 72 * a.y]:
+					dist[a.x + 72 * a.y] = nd
+					if not buckets.has(nd):
+						buckets[nd] = []
+					buckets[nd].append(a)
+					left += 1
+		level += 1
+	_fields[key] = dist
+	return dist

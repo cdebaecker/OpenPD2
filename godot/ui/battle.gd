@@ -1781,8 +1781,9 @@ func _auto_sortie_actions() -> Array:
 	## kind 3: 8), a fighter (7 or 12) in a 0x60 group and none in a 0x30 / 0x40 one (the
 	## missions' deploy checks); a pilot without one gets it on the armament screen.
 	auto_sortie_plan = []
-	var ways := [[1, false, false], [3, false, false], [1, true, false], [3, true, false], [1, true, true],
-			[3, true, true], [1, false, true], [3, false, true], [6, true, true]]
+	# (the ways with air groups first: an escort for the transports in the approach)
+	var ways := [[1, true, false], [3, true, false], [1, true, true], [3, true, true], [1, false, false],
+			[3, false, false], [1, false, true], [3, false, true], [6, true, true]]
 	for way in ways:
 		var dry := w.duplicate_world()
 		Campaign.sortie_open(dry)
@@ -4364,7 +4365,9 @@ func ask_radar(kind: String, start := Vector2i(-1, -1)) -> Variant:
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return 20 if kind == "region" else null
 	call_deferred("_open_radar_pick", kind, start)
+	waiting_on = "_open_radar_pick"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -4387,7 +4390,9 @@ func ask_order(text: String, labels: Array, cols: int) -> Variant:
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return 0
 	call_deferred("_open_order", text, labels, cols)
+	waiting_on = "_open_order"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -5329,7 +5334,9 @@ func ask_choice(text: String, options: Array, default: Variant, kind := "list") 
 		push_error("ask_choice on the main thread: %s" % text)   # would wait forever
 		return default
 	call_deferred("_open_choice", text, options, kind)
+	waiting_on = "_open_choice"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -5534,7 +5541,9 @@ func ask_table(title: String, header: Array, rows: Array, cancel: int, cols := 0
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return cancel
 	call_deferred("_open_table", title, header, rows, cancel, cols)
+	waiting_on = "_open_table"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -5622,7 +5631,9 @@ func ask_hex(text: String, hexes: Array, default: Variant) -> Variant:
 		return default
 	say(text)
 	call_deferred("_open_map_click", hexes)
+	waiting_on = "_open_map_click"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -5677,6 +5688,7 @@ func _open_choice(text: String, options: Array, kind := "list") -> void:
 			gw.chosen.connect(func(v: int): _answer_reaction(cancel if v == -2 else vals[v]))
 
 
+var waiting_on := ""             # (tests: the main-thread window a worker waits for)
 var start_seed := -1              # tests: the RNG's seed at the battle's start (-1: the clock's)
 
 
@@ -7678,7 +7690,9 @@ class BattleFlightHooks extends Flight.Hooks:
 				# the line's window waits for its clicks ('@', a full window), as the game's
 				# printer does, before the flight engine goes on
 				battle.call_deferred("radar_say_wait", t, code)
+				battle.waiting_on = "radar_say_wait"
 				battle.react_sem.wait()
+				battle.waiting_on = ""
 		return 0
 
 	func radio_close(n: int) -> int:
@@ -7841,7 +7855,9 @@ func ask_map_click(hexes: Array) -> Variant:
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return -2
 	call_deferred("_open_map_click", hexes)
+	waiting_on = "_open_map_click"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -8198,7 +8214,9 @@ class BattleDebriefHooks extends Debrief.Hooks:
 		if not interactive:
 			return Campaign.new_campaign(w, crt, Campaign.Hooks.new())
 		battle.call_deferred("_debrief_screens_now", screens.slice(shown))
+		battle.waiting_on = "_debrief_screens_now"
 		battle.react_sem.wait()
+		battle.waiting_on = ""
 		shown = screens.size()
 		battle.pick_camp = "pd2" if w.campaign else "dash"
 		var ph := BattlePickHooks.new()
@@ -8259,7 +8277,9 @@ func script_window(fn: Callable) -> void:
 		fn.call()
 		return
 	call_deferred("_script_window_run", fn)
+	waiting_on = "_script_window_run: " + fn.get_method()
 	react_sem.wait()
+	waiting_on = ""
 
 
 func _script_window_run(fn: Callable) -> void:
@@ -8914,7 +8934,9 @@ func ask_status(u: int, rs: Array) -> int:
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return -2
 	call_deferred("_open_status", u, rs)
+	waiting_on = "_open_status"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -9063,20 +9085,26 @@ class BattlePickHooks extends Campaign.Hooks:
 		for i in entries.size():
 			rows.append(battle.pick_row(world, entries[i], picked[i]))
 		battle.call_deferred("_open_pick", rows, picked.duplicate())
+		battle.waiting_on = "_open_pick"
 		battle.react_sem.wait()
+		battle.waiting_on = ""
 		return battle.react_answer
 
 	func pick_ask(text: int, arg: Variant) -> int:
 		## 0x451E30: a message box of kind 1 in the start window; yes = 1
 		var t: String = GameData.exe_text(battle._pick_camp(), text, [arg] if arg != null else [])
 		battle.call_deferred("_open_pick_box", t)
+		battle.waiting_on = "_open_pick_box"
 		battle.react_sem.wait()
+		battle.waiting_on = ""
 		return battle.react_answer
 
 	func pick_note(text: int) -> int:
 		## 0x452170: a red line at y 0xAA, until a click
 		battle.call_deferred("_open_pick_note", GameData.exe_text(battle._pick_camp(), text))
+		battle.waiting_on = "_open_pick_note"
 		battle.react_sem.wait()
+		battle.waiting_on = ""
 		return 0
 
 
@@ -9223,7 +9251,9 @@ func ask_reaction(menu: Array, t: int, mode: int) -> Variant:
 	## Called on the computer's thread by Action.player_reactions: shows the menu on the
 	## main thread and waits for the answer (0 ignore the enemy, 1 done, [unit, [slot]]).
 	call_deferred("_open_reaction_menu", menu, t, mode)
+	waiting_on = "_open_reaction_menu"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -9449,7 +9479,9 @@ func ask_weapon(u: int, mode: int, dist: int) -> int:
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return -2
 	call_deferred("_open_weapon", u, mode, dist)
+	waiting_on = "_open_weapon"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 
@@ -9663,7 +9695,9 @@ func debug_ask(kind: String, data: Array) -> int:
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return -2 if kind == "pick" else 0
 	call_deferred("_debug_open", kind, data)
+	waiting_on = "_debug_open"
 	react_sem.wait()
+	waiting_on = ""
 	return react_answer
 
 

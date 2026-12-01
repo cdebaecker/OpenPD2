@@ -78,6 +78,7 @@ func _xor(ops: Array, c: int) -> void:
 		pal16.append(pal(i))
 	var r: Array = load("res://ui/game_window.gd").xor_patch(layers, ops, c, pal16)   # (not static: -s tools compile this before the GameData autoload)
 	if not r.is_empty():
+		_kept.append(r[0])                 # (kept until the next draw: freed, it draws white)
 		draw_texture(r[0], r[1])
 
 
@@ -184,7 +185,11 @@ func _frame(x: int, y: int, cols: int, rows: int, lh: int) -> void:
 	draw_rect(r, pal(15), false, 1.0)
 
 
+var _kept: Array = []             # the XOR patches drawn by the last _draw
+
+
 func _draw() -> void:
+	_kept = []
 	draw_rect(Rect2(0, 0, W, H), Color.BLACK)
 	var root: String = GameData.ROOT
 	var bg := tex(root + "/images/plan_g/00.bmp")
