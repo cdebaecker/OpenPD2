@@ -9,11 +9,16 @@ extends SceneTree
 ## through the hand-over into DASH, and stops at the title again (the ending or a game over).
 ##
 ## Harness shortcuts (logged, not input): the view is scrolled onto a hex before clicking
-## it (scroll_to_hex, as the minimap would); a mission still running after MAX_TURNS gets
-## the cleared end code 0x80 (as tests/campaign_run.gd sets it: "FORCED WIN" in the log).
+## it (scroll_to_hex, as the minimap would); a mission still running after MAX_TURNS, or
+## once a doll is lost, gets the cleared end code 0x80 (as tests/campaign_run.gd sets it:
+## "FORCED WIN" in the log); a refused sortie is formed by the battle's planner, whose
+## machines and pockets are set directly at their place in its steps.
 ##
 ## Output: user://autoplay/log.txt (also stdout) and a screenshot per new screen.
-##   godot --path engine/godot -s tests/autoplay.gd [-- max_turns [max_missions]]
+##   godot --path engine/godot -s tests/autoplay.gd [-- max_turns [max_missions [campaign:chunk]]]
+## Environment: AUTOPLAY_FLIGHT_IDLE (frames before the flight window is clicked, 300);
+## AUTOPLAY_KEEP_LOSSES=1 (a lost doll does not end the mission: its script may fail it,
+## and the failed mission is played again).
 
 const OUT := "user://autoplay"
 var MAX_TURNS := 12
@@ -453,10 +458,20 @@ func sortie_planned(b) -> void:
 				r = 0x49
 			"join":
 				r = 0x0C + 3 * int(a[1])
+				var i: int = b.sortie_pool_first + int(a[1])
+				var k: int = b.w.ds[2 + i] if i < b.w.crew_pool_n else -1
+				if k != int(a[2]):
+					say("    DRIFT: join row %d shows crew %d, the planner's copy had crew %d" % [int(a[1]), k, int(a[2])])
 			"drop":
 				r = 0x18 + 3 * int(a[1])
 			"start":
 				r = 0x47
+			"equip":
+				b._auto_equip(a)
+				b._sortie_draw()                       # (as on the armament screen's return)
+				await frames(4)
+				say("    %s (set directly: harness)" % str(a))
+				continue
 		if r < 0:
 			say("  sortie: no button for %s" % str(a))
 			continue
@@ -610,7 +625,7 @@ func player_phase(b) -> void:
 		if b.w.active(u) and not b.w.is_enemy(u):
 			dolls += 1
 	dolls_at_start = maxi(dolls_at_start, dolls)
-	var lost := dolls < dolls_at_start
+	var lost := dolls < dolls_at_start and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
 	if lost:
 		say("a doll was lost (%d of %d left)" % [dolls, dolls_at_start])
 	if turns > MAX_TURNS or lost:

@@ -1695,9 +1695,20 @@ func _sortie() -> void:
 	sortie_hooks = BattleSortieHooks.new()
 	sortie_hooks.battle = self
 	if auto_react or not sortie_window:
-		var sr: Array = Campaign.sortie_screen(w, sortie_hooks, _auto_sortie_actions() if auto_form else [["start"]])
-		auto_sortie_log = sr[1]
-		Plan.pre_battle_round(w, brief_code, plan_code, int(sr[0]))
+		var res: Variant = null
+		auto_sortie_log = []
+		Campaign.sortie_open(w)
+		var st := Campaign.sortie_state()
+		for a in (_auto_sortie_actions() if auto_form else [["start"]]):   # (Campaign.sortie_screen's loop)
+			if a[0] == "equip":
+				_auto_equip(a)
+				continue
+			res = Campaign.sortie_action(w, sortie_hooks, st, a, auto_sortie_log)
+			if res != null:
+				break
+		if res == null:
+			res = Campaign.sortie_back(sortie_hooks) & 0xFFFFFFFF
+		Plan.pre_battle_round(w, brief_code, plan_code, int(res))
 		_begin_battle()
 		return
 	Campaign.sortie_open(w)
@@ -1717,8 +1728,10 @@ func _sortie() -> void:
 func _auto_sortie_actions() -> Array:
 	## (tests, auto_form) a squad formed as a player would: several ways of forming it are
 	## tried on copies of the world, the game's own check (Campaign.sortie_check, with the
-	## mission's deploy hook) judging each; the first that passes is played on the screen
-	## (its pockets armed first through the armament screen, Equipment.screen). Each way:
+	## mission's deploy hook) judging each; the first that passes is played on the screen.
+	## Its ["equip", ..] steps (a machine or pockets given on the armament screen,
+	## Equipment.screen: _auto_equip) come in the order the copy took them, as a join
+	## refused for want of a machine and taken later shifts the pool's rows. Each way:
 	## the ground groups (even, 0-11) take ground pilots (PD2: Yao, crew 1, first), at most
 	## 3 a group when it flies in; a group that flies in (+3 bit 0) takes air pilots until
 	## their capacity (machine +9) covers its members' needs (+0xA), a machine-10 one first
@@ -1741,11 +1754,6 @@ func _auto_sortie_actions() -> Array:
 		var r: Array = Campaign.sortie_check(dry, dh)
 		auto_sortie_plan.append([way, r])
 		if r[0] == "start" or way == ways[-1]:
-			for a in plan.arm:
-				if a[0] is String and a[0] == "machine":
-					_auto_machine(w, int(a[1]), int(a[2]))
-				else:
-					_auto_arm(w, int(a[0]), int(a[1]))
 			return plan.acts + [["start"]]
 	return [["start"]]
 
@@ -1793,6 +1801,14 @@ class AutoMachineHooks extends Equipment.Hooks:
 		return -2
 
 
+func _auto_equip(a: Array) -> void:
+	## a planner's ["equip", "machine", unit, machine] or ["equip", "pockets", unit, n]
+	if a[1] == "machine":
+		_auto_machine(w, int(a[2]), int(a[3]))
+	else:
+		_auto_arm(w, int(a[2]), int(a[3]))
+
+
 func _auto_machine(wd: Pd2World, k: int, m: int) -> void:
 	## unit k given machine m on the armament screen
 	var hk := AutoMachineHooks.new()
@@ -1811,7 +1827,6 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 	var st := Campaign.sortie_state()
 	var log := []
 	var acts := []
-	var arm := []
 	var pool_of := func(pred: Callable) -> Array:
 		var out := []
 		for i in dry.crew_pool_n:
@@ -1842,12 +1857,12 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 				acts.append(d)
 				if st.scroll == was:
 					break
-			var a := ["join", at - st.scroll]
+			var a := ["join", at - st.scroll, dry.ds[2 + at]]     # (the pilot expected there)
 			var before := dry.crew_pool_n
 			Campaign.sortie_action(dry, sortie_hooks, st, a, log)
-			acts.append(a)
 			if dry.crew_pool_n == before:
-				break
+				break                                   # (refused: not played on the screen)
+			acts.append(a)
 			n += 1
 		return n
 	var formed := 0
@@ -1879,7 +1894,7 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 				for m in Equipment.machine_list(dry, k):
 					if Flight._machine_class(dry, m) == 0 and dry.mem8(Equipment.STOCK_MACH + m) > 0:
 						_auto_machine(dry, k, m)
-						arm.append(["machine", k, m])
+						acts.append(["equip", "machine", k, m])
 						join.call(g, func(q): return q == k, Flight.gb(dry, g, 5) + 1)
 						break
 			if Flight.gb(dry, g, 5) == 0:
@@ -1911,7 +1926,7 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 							for m in Equipment.machine_list(dry, k):
 								if mrec.call(m, 9) > 0 and dry.mem8(Equipment.STOCK_MACH + m) > 0:
 									_auto_machine(dry, k, m)
-									arm.append(["machine", k, m])
+									acts.append(["equip", "machine", k, m])
 									done = join.call(g, func(q): return q == k, Flight.gb(dry, g, 5) + 1) > 0
 									break
 							break
@@ -1928,7 +1943,7 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 					var n := mini(want, mrec.call(mach.call(m), 0x17))
 					if n > 0:
 						_auto_arm(dry, m, n)
-						arm.append([m, n])
+						acts.append(["equip", "pockets", m, n])
 						want -= n
 		elif air:
 			var hi := Flight.gb(dry, g, 0x21) & 0xF0
@@ -1959,10 +1974,10 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 					if to == -1:
 						continue
 					_auto_machine(dry, k, to)
-					arm.append(["machine", k, to])
+					acts.append(["equip", "machine", k, to])
 					join.call(g, func(q): return q == k, 1)
 					break
-	return {"acts": acts, "arm": arm}
+	return {"acts": acts, "log": log}
 
 
 func _sortie_draw(confirm := false) -> void:
