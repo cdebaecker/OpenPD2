@@ -1,0 +1,878 @@
+extends SceneTree
+## Autoplay: a whole campaign played through the game's own screens by mouse events only
+## (motion, press, release, pushed into the root viewport at the screen's points). The
+## driver reads the live windows to decide where to click: the waiting windows are
+## clicked on, the lists answered by their role (a logged default otherwise), the title's,
+## the plan's, the sortie's and the panel's regions clicked at their centres, and in the
+## battle each doll fires at a spotted enemy in its target map or moves towards the
+## nearest enemy, then the turn is ended (終了). It starts a new PD2 campaign, plays on
+## through the hand-over into DASH, and stops at the title again (the ending or a game over).
+##
+## Harness shortcuts (logged, not input): the view is scrolled onto a hex before clicking
+## it (scroll_to_hex, as the minimap would); a mission still running after MAX_TURNS gets
+## the cleared end code 0x80 (as tests/campaign_run.gd sets it: "FORCED WIN" in the log).
+##
+## Output: user://autoplay/log.txt (also stdout) and a screenshot per new screen.
+##   godot --path engine/godot -s tests/autoplay.gd [-- max_turns [max_missions]]
+
+const OUT := "user://autoplay"
+var MAX_TURNS := 12
+var MAX_MISSIONS := 40
+var FLIGHT_IDLE := int(OS.get_environment("AUTOPLAY_FLIGHT_IDLE")) if OS.get_environment("AUTOPLAY_FLIGHT_IDLE") != "" else 300
+
+var log_f: FileAccess
+var boot
+var started := false             # a campaign was started (the title again: the end)
+var shots := 0
+var last_screen := ""
+var turns := 0                   # the player phases of the current mission
+var missions := 0
+var mission_key := ""
+var forced := 0
+var idle_frames := 0
+var stuck_tries := 0
+var refusals := 0
+var done := false
+var results: Array = []          # [mission, turns, how it ended]
+var rng := RandomNumberGenerator.new()
+var last_note := ""
+var sortie_notes: Array = []
+var forced_sorties := 0
+var same_id := 0
+var same_clicks := 0
+var chose_id := 0
+var chose_same := 0
+var harness_arms := 0
+var enemy_goal := false
+var forced_now := false
+var dolls_at_start := 0
+
+
+func note_click(gw) -> void:
+	## a waiting window: its text logged (once), then clicked
+	var id: int = gw.get_instance_id()
+	same_clicks = same_clicks + 1 if id == same_id else 0
+	same_id = id
+	if same_clicks == 30:
+		say("STUCK: a waiting window takes no click (%s): %s" % [wtext(gw), describe()])
+		await shot("stuck_note")
+	if same_clicks > 60:
+		say("ABORT: stuck on a waiting window")
+		done = true
+		return
+	var t := wtext(gw)
+	if t != last_note:
+		last_note = t
+		say("  note: %s" % t)
+		if find_one("sortie_view.gd") != null:
+			sortie_notes.append(t)
+	await click_centre(gw)
+
+
+func wtext(gw) -> String:
+	## a window's printed text (its cells), rows joined by " / "
+	var rows := {}
+	for c in gw._cells:
+		var y: int = int(c[1])
+		rows[y] = str(rows.get(y, "")) + str(c[2])
+	var ks := rows.keys()
+	ks.sort()
+	return " / ".join(ks.map(func(k): return str(rows[k]).strip_edges()))
+
+
+# --- logging -----------------------------------------------------------------------
+
+func say(t: String) -> void:
+	var line := "[%7.1f] %s" % [Time.get_ticks_msec() / 1000.0, t]
+	print(line)
+	if log_f:
+		log_f.store_line(line)
+		log_f.flush()
+
+
+func shot(tag: String) -> void:
+	await process_frame
+	var img := root.get_texture().get_image()
+	shots += 1
+	var p := "%s/%04d_%s.png" % [OUT, shots, tag]
+	img.save_png(p)
+	say("shot %s" % p.get_file())
+
+
+# --- input -------------------------------------------------------------------------
+
+func frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _ev_button(p: Vector2, button: int, pressed: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.pressed = pressed
+	e.position = p
+	e.global_position = p
+	e.button_mask = (1 << (button - 1)) if pressed else 0
+	return e
+
+
+func click(p: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	## a motion to p, a press, a release (the viewport's own coordinates)
+	var mv := InputEventMouseMotion.new()
+	mv.position = p
+	mv.global_position = p
+	root.push_input(mv, true)
+	await frames(2)
+	root.push_input(_ev_button(p, button, true), true)
+	await frames(2)
+	root.push_input(_ev_button(p, button, false), true)
+	await frames(3)
+
+
+func vp_point(ci: CanvasItem, local: Vector2) -> Vector2:
+	return ci.get_global_transform_with_canvas() * local
+
+
+func click_region(ci: CanvasItem, r: Array, button := MOUSE_BUTTON_LEFT) -> void:
+	var c := Vector2((float(r[0]) + float(r[2])) / 2.0, (float(r[1]) + float(r[3])) / 2.0)
+	await click(vp_point(ci, c), button)
+
+
+func click_centre(c: Control, button := MOUSE_BUTTON_LEFT) -> void:
+	await click(vp_point(c, c.size / 2.0), button)
+
+
+# --- the scene ---------------------------------------------------------------------
+
+func _script_is(n: Node, file: String) -> bool:
+	var s = n.get_script()
+	return s != null and str(s.resource_path).ends_with(file)
+
+
+func find_all(file: String) -> Array:
+	var out := []
+	_find(root, file, out)
+	return out
+
+
+func _find(n: Node, file: String, out: Array) -> void:
+	if n is CanvasItem and not (n as CanvasItem).is_visible_in_tree():
+		return
+	if _script_is(n, file):
+		out.append(n)
+	for c in n.get_children():
+		_find(c, file, out)
+
+
+func find_one(file: String):
+	var a := find_all(file)
+	return a[-1] if not a.is_empty() else null
+
+
+const VIEWS := ["info_panel.gd", "sortie_view.gd", "equip_view.gd"]
+
+
+func windows() -> Array:
+	## the game's windows on screen (GameWindow and its kind), the views excepted, in tree order
+	var out := []
+	_win(root, out)
+	return out
+
+
+func _win(n: Node, out: Array) -> void:
+	if n is CanvasItem and not (n as CanvasItem).is_visible_in_tree():
+		return
+	if n is Control and n.get("_all_regions") != null and n.is_inside_tree():
+		var view := false
+		for v in VIEWS:
+			view = view or _script_is(n, v)
+		if not view:
+			out.append(n)
+	for c in n.get_children():
+		_win(c, out)
+
+
+func battle():
+	for n in root.get_children():
+		if _script_is(n, "battle.gd"):
+			return n
+	return null
+
+
+func labels(gw) -> Array:
+	var out := []
+	for t in gw.items:
+		out.append(str(t).strip_edges())
+	return out
+
+
+# --- choosing ----------------------------------------------------------------------
+
+var want := {}                   # role -> the index the battle's intent wants next
+
+
+func choose(gw) -> void:
+	var role: String = gw.role
+	var its := labels(gw)
+	var id: int = gw.get_instance_id()
+	chose_same = chose_same + 1 if id == chose_id else 0
+	chose_id = id
+	if chose_same >= 3:
+		say("  [%s] answered %d times without effect: right click" % [role, chose_same])
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		if chose_same >= 8:
+			say("STUCK: [%s] takes no answer: %s" % [role, describe()])
+			await shot("stuck_list")
+			done = true
+		return
+	var n: int = its.size() if not its.is_empty() else gw.regions.size()
+	var pick := 0
+	var why := "default"
+	if want.has(role):
+		pick = want[role]
+		want.erase(role)
+		why = "intent"
+	elif role == "command" or role == "units" or role == "arms" or role == "all":
+		# (a menu the driver did not ask for: closed)
+		say("  %s menu not asked for: right click" % role)
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		return
+	elif role == "debrief_list":
+		# the debrief's results: a right click goes on (a row shows its details)
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		return
+	elif role == "pick":
+		# the new campaign's / the hand-over's pilots: the rest chosen automatically
+		say("  pick list: right click (the rest chosen automatically)")
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		return
+	else:
+		for i in its.size():
+			if its[i].findn("MIDI") != -1:
+				pick = i
+				why = "MIDI"
+	if pick < 0:
+		say("  %s: right click (%s)" % [role, why])
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		return
+	say("  choose [%s] %d of %s (%s)" % [role, pick, str(its.slice(0, 12)), why])
+	await click_item(gw, pick)
+	await settle(gw)
+
+
+func settle(gw) -> void:
+	## until the answered window has blinked and gone (or 40 frames)
+	for i in 40:
+		if not is_instance_valid(gw) or not gw.is_visible_in_tree() or not gw.is_inside_tree():
+			return
+		if not gw._acting and i > 4:
+			return
+		await process_frame
+
+
+func click_item(gw, i: int) -> void:
+	## item i (or region i of a window without items), scrolled into view by the arrows
+	var nreg: int = gw.regions.size()
+	if gw.items.is_empty():
+		await click_region(gw, gw._all_regions[i])
+		return
+	var shown := mini(gw.items.size(), 10)
+	var guard := 0
+	while (i < gw.scroll or i >= gw.scroll + shown) and guard < 60:
+		guard += 1
+		var arrow: int = nreg + shown + (0 if i < gw.scroll else 2)
+		await click_region(gw, gw._all_regions[arrow])
+		await frames(8)
+		if not is_instance_valid(gw):
+			return
+	await click_region(gw, gw._all_regions[nreg + i - gw.scroll])
+
+
+# --- the screens -------------------------------------------------------------------
+
+func screen(tag: String) -> void:
+	if tag != last_screen:
+		last_screen = tag
+		say("screen: %s" % tag)
+		await shot(tag)
+
+
+func step() -> bool:
+	## one action if something asks for one; false when nothing did
+	var b0 = battle()
+	if b0 != null and b0._fade_blocker != null and is_instance_valid(b0._fade_blocker) and b0._fade_blocker.visible:
+		return false                                   # (a fade: no input reaches anything)
+	var ws := windows()
+	for i in range(ws.size() - 1, -1, -1):
+		var gw = ws[i]
+		if gw._waiting:
+			await note_click(gw)
+			await frames(4)
+			return true
+	for i in range(ws.size() - 1, -1, -1):
+		var gw = ws[i]
+		if not gw._all_regions.is_empty() and gw.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			await choose(gw)
+			await frames(10)
+			return true
+	var bh = battle()
+	if bh != null and bh.w != null and not bh.hex_pick.is_empty():
+		# a question on the map (the drop zone, a target, a site): the allowed hex nearest the
+		# map's centre
+		var best := Vector2i(35, 35)
+		if not (bh.hex_pick.size() == 1 and str(bh.hex_pick[0]) == "any"):
+			var bd := 1 << 30
+			for h in bh.hex_pick:
+				if h is Vector2i:
+					var d: int = bh.w.hexdist(h.x, h.y, 35, 35)
+					if d < bd:
+						bd = d
+						best = h
+		say("  hex pick (%d allowed): (%d, %d)" % [bh.hex_pick.size(), best.x, best.y])
+		await click(await map_point(bh, best))
+		await frames(10)
+		return true
+	var tv = find_one("title_view.gd")
+	if tv != null:
+		if started and tv.menu_on:
+			say("the title again: the campaign is over")
+			done = true
+			return true
+		await screen("title")
+		if tv.menu_on:
+			started = true
+			await click_region(tv, tv.regions[0])          # START
+			await frames(10)
+			return true
+		await click_centre(tv)                             # (the logos, the opening)
+		await frames(10)
+		return true
+	var dv = find_one("debrief_view.gd")
+	if dv != null:
+		if last_screen != "debrief":
+			var bb = battle()
+			if bb != null and bb.w != null:
+				var ec: int = bb.w.ds8(0x50ADF2)
+				var how := "cleared" if ec == 0x80 else ("failed" if ec == 0x82 else "end code 0x%X" % ec)
+				if mission_key != "" and not results.any(func(r): return r[0] == mission_key):
+					results.append([mission_key, turns, how + (" (forced)" if forced_now else "")])
+				say("mission %s over: %s after %d turn(s)%s" % [mission_key, how, turns, " (forced)" if forced_now else ""])
+				forced_now = false
+		await screen("debrief")
+		await click_centre(dv)
+		await frames(10)
+		return true
+	var pv = find_one("plan_view.gd")
+	if pv != null:
+		await screen("briefing")
+		if pv.blink != null or pv.note != "" or pv.maps_i >= 0 or pv.orders == "open":
+			await click_centre(pv)
+		else:
+			var r: Rect2i = pv.REGIONS[6]                  # 出撃 (done: the sortie)
+			await click_region(pv, [r.position.x, r.position.y, r.end.x, r.end.y])
+		await frames(10)
+		return true
+	var sv = find_one("sortie_view.gd")
+	if sv != null:
+		await screen("sortie")
+		refusals += 1
+		if refusals > 12:
+			say("ABORT: the sortie is refused again and again")
+			done = true
+			return true
+		if refusals > 3:
+			# (the mission's own requirements: a plan type, a machine, a load the driver does
+			# not work out) the start's question asked without the check
+			forced_sorties += 1
+			say("FORCED SORTIE (refused %d times; the last notes: %s)" % [refusals - 1, str(sortie_notes.slice(-3))])
+			sortie_notes = []
+			refusals = 0
+			battle()._sortie_question(true)
+			await frames(10)
+			return true
+		if refusals == 2:
+			# (the first start was refused: its notes clicked away) the battle's own planner
+			# (_auto_sortie_actions: ways tried on copies against the game's check) gives the
+			# screen's buttons; they are clicked in
+			await sortie_planned(battle())
+			return true
+		if refusals > 2:
+			await sortie_form(battle(), sv, mini(refusals, 5))
+		say("  sortie: start (try %d)" % refusals)
+		await sortie_click(0x47)                           # 開始
+		await frames(10)
+		return true
+	var ev = find_one("equip_view.gd")
+	if ev != null:
+		await screen("equip")
+		await click_centre(ev, MOUSE_BUTTON_RIGHT)
+		await frames(10)
+		return true
+	var b = battle()
+	if b != null and b.w != null and not b.busy and not b.mission_over:
+		var rv = find_one("radar_view.gd")
+		if rv != null:
+			await click_centre(rv)
+			await frames(10)
+			return true
+		if b.hex_pick.is_empty() and b.react_panel == null and battle_ready(b):
+			await player_phase(b)
+			return true
+	return false
+
+
+# --- the sortie --------------------------------------------------------------------
+
+func sortie_click(r: int) -> void:
+	## (the sortie's view is made anew at each redraw: found again for each click)
+	var sv = find_one("sortie_view.gd")
+	if sv != null:
+		await click_region(sv, sv._all_regions[r])
+		# (its blink, then the screen drawn anew: the next press waits for it)
+		for i in 45:
+			if not is_instance_valid(sv) or not sv.is_inside_tree() or (not sv._acting and i > 20):
+				break
+			await process_frame
+
+
+func sortie_planned(b) -> void:
+	var acts: Array = b._auto_sortie_actions()
+	var way = b.auto_sortie_plan[-1] if not b.auto_sortie_plan.is_empty() else []
+	say("  sortie: the planner's way %s -> %s; %d buttons (its pockets / machines set directly: harness)" % [
+		str(way[0]) if way else "?", str(way[1][0]) if way else "?", acts.size()])
+	harness_arms += 1
+	for a in acts:
+		var r := -1
+		match str(a[0]):
+			"select":
+				var g: int = int(a[1]) & ~1 if int(a[1]) < 12 else int(a[1])
+				r = (g + 0x68) / 2 if g <= 10 else g + 0x2E
+			"pool_up":
+				r = 0x48
+			"pool_down":
+				r = 0x49
+			"join":
+				r = 0x0C + 3 * int(a[1])
+			"drop":
+				r = 0x18 + 3 * int(a[1])
+			"start":
+				r = 0x47
+		if r < 0:
+			say("  sortie: no button for %s" % str(a))
+			continue
+		await until(func(): return not windows().any(func(x): return x._waiting), 120)
+		await sortie_click(r)
+		await frames(8)
+		var counts := []
+		for g in [0, 2, 4, 6, 8, 10]:
+			counts.append(Flight.gb(b.w, g, 5))
+		say("    %s -> region 0x%X: sel %d, pool first %d, free %d, members %s" % [str(a), r, b.sortie_sel,
+			b.sortie_pool_first, b.w.crew_pool_n, str(counts)])
+	await frames(10)
+
+
+func sortie_form(b, sv, target: int) -> void:
+	## each formable group (+2 bit 0) given pilots from the free list's first card (region
+	## 0x0C: join) until it has target members, the free list is empty or a join is refused
+	var w = b.w
+	for g in 11:
+		if not (Flight.gb(w, g, 2) & 1):
+			continue
+		var r := (g + 0x68) / 2 if g <= 10 else g + 0x2E
+		if g <= 10 and g % 2 == 1:
+			continue
+		await sortie_click(r)
+		await frames(6)
+		var tries := 0
+		var misses := 0
+		while Flight.gb(w, g, 5) < target and w.crew_pool_n > 0 and tries < target + 4:
+			tries += 1
+			await until(func(): return not windows().any(func(x): return x._waiting), 120)
+			var before: int = Flight.gb(w, g, 5)
+			await sortie_click(0x0C)
+			await frames(10)
+			await until(func(): return not windows().any(func(x): return x._waiting), 120)
+			if Flight.gb(w, g, 5) == before:
+				misses += 1
+				if misses >= 2:
+					break                              # (refused twice: its note)
+		say("  sortie: group %d has %d member(s) (target %d, %d free)" % [g, Flight.gb(w, g, 5), target, w.crew_pool_n])
+
+
+# --- the battle --------------------------------------------------------------------
+
+func battle_ready(b) -> bool:
+	## the player's phase on screen: no fade over it, an own doll on the map
+	var fr = b._fade_rect
+	if fr != null and is_instance_valid(fr) and fr.color.a > 0.01:
+		return false
+	for u in 40:
+		if b.w.active(u) and not b.w.is_enemy(u):
+			return true
+	return false
+
+
+func until(cond: Callable, max_frames := 600) -> bool:
+	for i in max_frames:
+		if cond.call():
+			return true
+		# (a line or a note waiting for its click meanwhile)
+		for gw in windows():
+			if gw._waiting:
+				await note_click(gw)
+				break
+		await process_frame
+	return false
+
+
+func map_point(b, h: Vector2i) -> Vector2:
+	## the hex's centre on the screen, the view scrolled onto it when near the window's edge
+	var p: Vector2 = (b.hex_center(h) - b.view_tl()) * b.cam.zoom
+	var ms: Vector2 = b._map_size()
+	var inner := Rect2(Vector2(64, 56), ms - Vector2(128, 112))
+	if not inner.has_point(p):
+		b.scroll_to_hex(h.x, h.y)
+		await frames(3)
+		p = (b.hex_center(h) - b.view_tl()) * b.cam.zoom
+	return p
+
+
+func command_window():
+	for gw in windows():
+		if gw.role == "command":
+			return gw
+	return null
+
+
+func to_idle(b) -> void:
+	for k in 8:
+		if b.busy:
+			await until(func(): return not b.busy, 1200)
+		var cw = command_window()
+		if cw != null:
+			await click_centre(cw, MOUSE_BUTTON_RIGHT)
+			await frames(6)
+			continue
+		if b.mode != "":
+			var ms: Vector2 = b._map_size()
+			await click(ms / 2.0, MOUSE_BUTTON_RIGHT)
+			await frames(6)
+			continue
+		return
+
+
+func spotted_enemies(b) -> Array:
+	var w = b.w
+	var out := []
+	for o in 254:
+		if w.active(o) and w.sb(o, 0x36) >= 3 and w.ub(o, 0) & 0x10:
+			out.append(o)
+	return out
+
+
+func nearest_enemy(b, u: int) -> Vector2i:
+	var w = b.w
+	var p: Vector2i = w.pos(u)
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for o in 254:
+		if w.active(o) and w.sb(o, 0x36) >= 3:
+			var q: Vector2i = w.pos(o)
+			var d: int = w.hexdist(p.x, p.y, q.x, q.y)
+			if d < bd:
+				bd = d
+				best = q
+	return best
+
+
+func open_menu(b, u: int) -> bool:
+	var h: Vector2i = b.w.pos(u)
+	var p := await map_point(b, h)
+	await click(p)
+	return await until(func(): return command_window() != null, 120)
+
+
+func player_phase(b) -> void:
+	var key := "%s %d" % [b.campaign, b.script_no]
+	if key != mission_key:
+		mission_key = key
+		turns = 0
+		dolls_at_start = 0
+		missions += 1
+		refusals = 0
+		say("=== mission %d: %s chunk %d, script %d" % [missions, b.campaign, b.mission_index + 1, b.script_no])
+		await shot("battle_%s_%02d" % [b.campaign, b.script_no])
+	turns += 1
+	last_screen = "battle"
+	say("turn %d (%s)" % [turns, key])
+	var dolls := 0
+	for u in 40:
+		if b.w.active(u) and not b.w.is_enemy(u):
+			dolls += 1
+	dolls_at_start = maxi(dolls_at_start, dolls)
+	var lost := dolls < dolls_at_start
+	if lost:
+		say("a doll was lost (%d of %d left)" % [dolls, dolls_at_start])
+	if turns > MAX_TURNS or lost:
+		forced += 1
+		forced_now = true
+		say("FORCED WIN after %d turns%s (end code 0x80 set, as campaign_run)" % [turns - 1, ", a doll lost" if lost else ""])
+		b.w.set_ds8(0x50ADF2, 0x80)
+		b._after_command()
+		await frames(10)
+		return
+	var w = b.w
+	var units: Array = []
+	for u in 40:
+		if w.active(u) and not w.is_enemy(u):
+			units.append(u)
+	for u in units:
+		if b.mission_over or not w.active(u):
+			break
+		if w.sb(u, 0xE) < 4:
+			continue
+		await act(b, u)
+		await to_idle(b)
+	if b.mission_over:
+		return
+	# 終了 (the panel's region 14), then its question: execute
+	var ip = b.info_panel
+	await click_region(ip, ip.REGIONS[14])
+	await frames(10)
+	await until(func(): return b.busy or b.mission_over or windows().any(func(g): return not g._all_regions.is_empty()), 120)
+	for gw in windows():
+		if not gw._all_regions.is_empty() and not gw._waiting:
+			say("  end the turn: execute")
+			await click_item(gw, 0)
+			break
+	# the computer's phase: until the player's next phase or the mission's end
+	await until(func(): return b.mission_over or not is_instance_valid(b) or (not b.busy and b.hex_pick.is_empty()), 20000)
+
+
+func act(b, u: int) -> void:
+	## fire at a spotted enemy in the target map, else move towards the nearest enemy
+	var w = b.w
+	var targets := spotted_enemies(b)
+	if not targets.is_empty():
+		if await try_fire(b, u, targets):
+			return
+		await to_idle(b)
+	var goal := nearest_enemy(b, u)
+	enemy_goal = goal.x >= 0
+	var why := "the nearest enemy"
+	if goal.x < 0:
+		goal = marked_hex(b, u)
+		why = "a target mark"
+	if goal.x < 0:
+		goal = Vector2i(35, 35)
+		why = "the map's centre"
+	say("  unit %d (AP %d) heads for %s %s" % [u, w.sb(u, 0xE), why, goal])
+	await try_move(b, u, goal)
+
+
+func marked_hex(b, u: int) -> Vector2i:
+	var w = b.w
+	var p: Vector2i = w.pos(u)
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for y in range(1, 71):
+		for x in range(1, 71):
+			if w.on_map(x, y) and MissionScripts.target_mark_at(w, x, y):
+				var d: int = w.hexdist(p.x, p.y, x, y)
+				if d < bd and d > 0:
+					bd = d
+					best = Vector2i(x, y)
+	return best
+
+
+func try_fire(b, u: int, targets: Array) -> bool:
+	if not await open_menu(b, u):
+		return false
+	await click_item(command_window(), 3)             # 射撃 (normal fire)
+	await until(func(): return command_window() == null, 60)
+	# the weapon picker: its first row
+	var got := await until(func(): return b.mode == "fire" or windows().any(func(g): return g.role == "weapon"), 120)
+	if not got:
+		return false
+	var ok: Array = Action.weapon_choices(b.w, u, b.FIRE_MODES["fire"], 0)
+	var slot := -1
+	for k in ok:
+		if int(k) < 4:
+			slot = int(k)
+			break
+	for gw in windows():
+		if gw.role == "weapon":
+			if slot < 0:
+				say("  unit %d: no slot to fire (%s): the picker cancelled" % [u, str(ok)])
+				await click_centre(gw, MOUSE_BUTTON_RIGHT)
+				return false
+			say("  unit %d: weapon slot %d" % [u, slot])
+			await click_region(gw, gw._all_regions[slot])
+			break
+	await until(func(): return b.mode == "fire" and b.fire_map != null, 120)
+	if b.fire_map == null:
+		return false
+	for o in targets:
+		var h: Vector2i = b.w.pos(o)
+		if b.fire_map.cell(h.x, h.y) == 1:
+			say("  unit %d fires at %d (%d, %d)" % [u, o, h.x, h.y])
+			await click(await map_point(b, h))
+			await frames(6)
+			# its question (0x1AD / 0x1AC): execute
+			await answer_question(b, "fire")
+			await until(func(): return not b.busy, 3000)
+			return true
+	say("  unit %d: no spotted enemy in its target map" % u)
+	return false
+
+
+func question(b):
+	## the confirmation up (a window of two or more regions, not the command menu)
+	for gw in windows():
+		if gw.role != "command" and gw._all_regions.size() >= 2 and not gw._waiting:
+			return gw
+	return null
+
+
+func answer_question(b, what: String) -> void:
+	## its first answer (移動 / 射撃 ...)
+	await until(func(): return question(b) != null or b.busy, 120)
+	var q = question(b)
+	if q != null:
+		say("  %s: %s" % [what, str(labels(q)) if not q.items.is_empty() else "%d regions" % q._all_regions.size()])
+		await click_item(q, 0)
+		await settle(q)
+	else:
+		say("  %s: no question came (busy %s, mode '%s')" % [what, b.busy, b.mode])
+
+
+func try_move(b, u: int, goal: Vector2i) -> void:
+	if not await open_menu(b, u):
+		say("  unit %d: no command menu" % u)
+		return
+	await click_item(command_window(), 1)             # 通常 (normal move)
+	await until(func(): return b.mode == "move", 120)
+	if b.mode != "move" or b.move_dests.is_empty():
+		say("  unit %d: no move (mode '%s', %d destinations)" % [u, b.mode, b.move_dests.size()])
+		return
+	var w = b.w
+	# (towards an enemy: to about three hexes from it, not into it)
+	var keep := 3 if enemy_goal else 0
+	var best: Vector2i = w.pos(u)
+	var bd: int = absi(w.hexdist(best.x, best.y, goal.x, goal.y) - keep)
+	for d in b.move_dests:
+		var h: Vector2i = d
+		var dd: int = absi(w.hexdist(h.x, h.y, goal.x, goal.y) - keep)
+		if dd < bd:
+			bd = dd
+			best = h
+	if best == w.pos(u) and enemy_goal and bd == 0:
+		say("  unit %d holds at %d hexes from (%d, %d)" % [u, keep, goal.x, goal.y])
+		return
+	if best == w.pos(u):
+		best = b.move_dests[rng.randi() % b.move_dests.size()]
+		say("  unit %d: no destination nearer (%d, %d): a random one" % [u, goal.x, goal.y])
+	say("  unit %d moves (%d, %d) -> (%d, %d), towards (%d, %d)" % [u, w.pos(u).x, w.pos(u).y, best.x, best.y, goal.x, goal.y])
+	await click(await map_point(b, best))
+	await frames(6)
+	await answer_question(b, "move")                  # 移動 (move)
+	await until(func(): return not b.busy, 3000)
+	say("  unit %d now at (%d, %d), AP %d" % [u, w.pos(u).x, w.pos(u).y, w.sb(u, 0xE)])
+
+
+# --- the run -----------------------------------------------------------------------
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 0:
+		MAX_TURNS = int(args[0])
+	if args.size() > 1:
+		MAX_MISSIONS = int(args[1])
+	var start_at := args[2] if args.size() > 2 else ""      # "dash:0": that chunk's battle, no title
+	rng.seed = 1
+	await process_frame
+	DirAccess.make_dir_recursive_absolute(OUT)
+	for f in DirAccess.get_files_at(OUT):
+		if f.ends_with(".png"):
+			DirAccess.remove_absolute(OUT + "/" + f)
+	log_f = FileAccess.open(OUT + "/log.txt", FileAccess.WRITE)
+	var st = root.get_node_or_null("/root/Settings")
+	if st:
+		st.path = OUT + "/settings.cfg"
+		st.pace = 2
+		st.skip_logos = true
+		st.music = 0
+		st.sfx = 0
+		st.auto_text = false
+		st.language = "en"
+	say("autoplay: max %d turns a mission" % MAX_TURNS)
+	var hb := Timer.new()
+	hb.wait_time = 30.0
+	hb.autostart = true
+	hb.timeout.connect(func(): say("heartbeat: %s" % describe()))
+	root.add_child(hb)
+	if start_at != "":
+		var b = load("res://ui/battle.tscn").instantiate()
+		b.campaign = start_at.get_slice(":", 0)
+		b.mission_index = int(start_at.get_slice(":", 1))
+		root.add_child(b)
+		current_scene = b
+		started = true
+		say("started at %s" % start_at)
+	else:
+		boot = load("res://ui/boot.tscn").instantiate()
+		root.add_child(boot)
+		current_scene = boot
+	await frames(10)
+	var t0 := Time.get_ticks_msec()
+	while not done:
+		var acted := await step()
+		if acted:
+			idle_frames = 0
+			stuck_tries = 0
+		else:
+			idle_frames += 1
+			await process_frame
+			if idle_frames == FLIGHT_IDLE:
+				# (the flight window waits for its click while the battle is busy: no window
+				# shows it)
+				var rv = find_one("radar_view.gd")
+				if rv != null:
+					say("  flight window: a click (%s)" % describe())
+					await shot("flight_wait")
+					await click_centre(rv)
+		if idle_frames > 1800:
+			stuck_tries += 1
+			idle_frames = 0
+			say("STUCK (%d): %s" % [stuck_tries, describe()])
+			await shot("stuck")
+			if stuck_tries > 3:
+				say("ABORT: stuck")
+				break
+			await click(Vector2(216, 200))
+		if missions > MAX_MISSIONS:
+			say("ABORT: more than %d missions" % MAX_MISSIONS)
+			break
+	for r in results:
+		say("  %-10s %2d turn(s)  %s" % [r[0], r[1], r[2]])
+	say("=== done in %.0f s: %d missions, %d forced wins, %d forced sorties, %d planned sorties" % [
+		(Time.get_ticks_msec() - t0) / 1000.0, missions, forced, forced_sorties, harness_arms])
+	quit(0)
+
+
+func describe() -> String:
+	var b = battle()
+	var t := "windows %s" % str(windows().map(func(g): return [g.role, g.items.size(), g._waiting]))
+	var rv = find_one("radar_view.gd")
+	if rv == null:
+		for n in root.find_children("*", "Control", true, false):
+			if _script_is(n, "radar_view.gd"):
+				rv = n
+	if rv != null:
+		var rw = rv.waiting()
+		t += "; flight window visible %s, radio waiting %s" % [rv.is_visible_in_tree(),
+			("'%s' visible %s at %s" % [wtext(rw), rw.is_visible_in_tree(), rw.global_position]) if rw != null else "no"]
+	if b != null and b.w != null:
+		t += "; battle %s script %d busy %s mode '%s' over %s hex_pick %d react %s" % [b.campaign, b.script_no,
+			b.busy, b.mode, b.mission_over, b.hex_pick.size(), b.react_panel != null]
+	return t

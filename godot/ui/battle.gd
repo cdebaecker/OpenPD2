@@ -1976,6 +1976,7 @@ func _sortie_draw(confirm := false) -> void:
 	sortie_panel.size = Vector2(MAIN_W, MAIN_H)
 	sortie_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_win_root().add_child(sortie_panel)
+	_holds_on_top()
 	var under := ColorRect.new()          # (the screen past the 640 x 400 window)
 	under.color = Color.BLACK
 	under.size = Vector2(MAIN_W, 480)
@@ -3078,6 +3079,7 @@ func _equip_draw() -> void:
 	sortie_panel.size = Vector2(MAIN_W, MAIN_H)
 	sortie_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_win_root().add_child(sortie_panel)
+	_holds_on_top()
 	var under := ColorRect.new()          # (the screen past the 640 x 400 window)
 	under.color = Color.BLACK
 	under.size = Vector2(MAIN_W, 480)
@@ -5878,9 +5880,19 @@ func _hold(wins: Array) -> Control:
 	hold.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed:
 			top.outside(ev.button_index))
+	hold.set_meta("hold", true)
 	r.add_child(hold)
 	react_panel = hold
 	return hold
+
+
+func _holds_on_top() -> void:
+	## (the game's windows are modal: a screen drawn anew under a waiting one, as the sortie's
+	## after a join's note, stays under it)
+	var r := _win_root()
+	for c in r.get_children():
+		if c.has_meta("hold"):
+			r.move_child(c, -1)
 
 
 func _close_window(gw: GameWindow) -> void:
@@ -8353,11 +8365,31 @@ func fade_to(level: int) -> void:
 		_fade_rect.size = get_viewport().get_visible_rect().size
 		_fade_rect.color = Color(0, 0, 0, 0)
 		hud_layer.add_child(_fade_rect)
+	_fade_block(fade_lvl != level)
 	while fade_lvl != level:
 		fade_lvl = int(move_toward(fade_lvl, level, 5))
 		_fade_rect.color = Color(0, 0, 0, (100 - fade_lvl) / 100.0) if fade_lvl <= 100 else Color(1, 1, 1, (fade_lvl - 100) / 100.0)
 		hud_layer.move_child(_fade_rect, -1)
 		await get_tree().create_timer(0.017).timeout
+	_fade_block(false)
+
+
+var _fade_blocker: Control = null
+
+
+func _fade_block(on: bool) -> void:
+	## (0x4875D0 runs inside the game's own loop: no click reaches a window or the map while
+	## the palette steps; here a cover over every layer takes them for the fade's length)
+	if _fade_blocker == null or not is_instance_valid(_fade_blocker):
+		var layer := CanvasLayer.new()
+		layer.layer = 120
+		add_child(layer)
+		_fade_blocker = Control.new()
+		_fade_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+		_fade_blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_fade_blocker.size = get_viewport().get_visible_rect().size
+		layer.add_child(_fade_blocker)
+	_fade_blocker.visible = on
 
 
 func _fade_now(level: int) -> void:
@@ -8425,9 +8457,11 @@ func _show_debrief(lines: Array, nxt: Array, screens := []) -> void:
 		var dv := DebriefView.new()
 		dv.battle = self
 		dv.screens = screens
+		var under := _screen_under()      # (the screen past the 640 x 400 window: black)
 		_win_root().add_child(dv)
 		await dv.play()
 		dv.queue_free()
+		under.queue_free()
 	else:
 		for s in screens:                # (no screens shown: the tunes still start in turn)
 			if s[0] == "music":
@@ -8443,6 +8477,17 @@ func _show_debrief(lines: Array, nxt: Array, screens := []) -> void:
 		_to_title()
 
 
+func _screen_under() -> ColorRect:
+	## a black cover behind a 640 x 400 screen of the main window (the sortie's, the
+	## debrief's): the battle's map is not seen past it
+	var under := ColorRect.new()
+	under.color = Color.BLACK
+	under.size = Vector2(MAIN_W, 480)
+	under.mouse_filter = Control.MOUSE_FILTER_STOP
+	_win_root().add_child(under)
+	return under
+
+
 func _to_title() -> void:
 	## game_mode_loop's title (StartWindow) again
 	get_tree().change_scene_to_file("res://ui/boot.tscn")
@@ -8454,9 +8499,11 @@ func _debrief_screens_now(screens: Array) -> void:
 		var dv := DebriefView.new()
 		dv.battle = self
 		dv.screens = screens
+		var under := _screen_under()      # (the screen past the 640 x 400 window: black)
 		_win_root().add_child(dv)
 		await dv.play()
 		dv.queue_free()
+		under.queue_free()
 	react_sem.post()
 
 

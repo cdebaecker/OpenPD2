@@ -889,6 +889,12 @@ func _gui_input(ev: InputEvent) -> void:
 			_armed = -1                    # (moving off the row clears the press)
 			queue_redraw()
 		return
+	if _acting:
+		# (the release's blink runs inside the game's click loop: no input reaches the window
+		# until it has answered)
+		if ev is InputEventMouseButton:
+			accept_event()
+		return
 	if ev is InputEventMouseButton and not ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 		# the release (0x40BD30 / 0x437AC0): over the row pressed, it answers; a region of a
 		# type other than 0 blinks twice first
@@ -898,6 +904,7 @@ func _gui_input(ev: InputEvent) -> void:
 			_armed = -1
 			return
 		_armed = -1
+		_acting = true
 		if int(_all_regions[r0][4]) != 0:
 			for k in 2:
 				_hover = -1
@@ -912,6 +919,7 @@ func _gui_input(ev: InputEvent) -> void:
 					return
 			_hover = -1
 			queue_redraw()
+		_acting = false
 		_act(r0, ev.position)
 		return
 	if not (ev is InputEventMouseButton and ev.pressed):
@@ -943,6 +951,7 @@ func _gui_input(ev: InputEvent) -> void:
 
 
 var _armed := -1                 # the region pressed, answered on its release
+var _acting := false             # the release's blink running (the window answers after it)
 var blink_ms := 60               # the release's blink: 0x40C090's windows 60 ms, 0x452A10's lists 50
 
 
