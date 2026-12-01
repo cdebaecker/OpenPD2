@@ -720,8 +720,15 @@ func _draw_list() -> void:
 		var gw := GameWindow.new()
 		# (engine-side: a longer translation widens it, by the 12 px font's 6 px half-width
 		# letters against the window's 8 px columns)
-		gw.cols = maxi(e[2], ceili(GameWindow.text_cols(str(e[3])) * 6 / 8.0))
-		gw.wrap_cols = maxi(gw.cols, GameWindow.text_cols(str(e[3])))
+		var tc := GameWindow.text_cols(str(e[3]))
+		if e[0] == 0x1F8 and tc * 6 > e[2] * 8:
+			# (the type: the original's one kanji fills its 2 columns; a longer translation
+			# keeps the field, its letters closer: 3 letters 5 px apart)
+			gw.cols = e[2]
+			gw.pitch = (e[2] * 8) / tc
+		else:
+			gw.cols = maxi(e[2], ceili(tc * 6 / 8.0))
+		gw.wrap_cols = maxi(gw.cols, tc)
 		gw.rows = 1
 		gw.lh = 12
 		gw.framed = false

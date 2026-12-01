@@ -35,6 +35,7 @@ var wrap_cols := -1        # (engine-side) the letters a line holds when not col
                            # widened for a translation (its letters step 6 px, its columns 8)
 var rows := 1
 var lh := 16
+var pitch := 0                   # (engine-side: px a text column; 0: TextOut's lh / 2)
 var framed := true
 var code := 0x71              # (flags & 3) << 2 | 0x71
 var header := true            # a text window at the top (false: items only)
@@ -1046,7 +1047,7 @@ func _draw() -> void:
 	for c in _cells:
 		# (the 8 px font's half-width characters, FONT_ANK, step 8 px a column; TextOut's lh / 2)
 		var ank: bool = ((int(c[3]) >> 2) & 3) >= 2 and half_width(c[2]) and ank_code(str(c[2])) >= 0
-		_draw_char(o.x + c[0] * (8 if ank else lh / 2), o.y + c[1] * lh, c[2], c[3])
+		_draw_char(o.x + c[0] * (8 if ank else (pitch if pitch > 0 else lh / 2)), o.y + c[1] * lh, c[2], c[3])
 	if not items.is_empty():
 		# the items printed in turn into the item window ("%0Ns": cut and padded to the item
 		# columns, colour codes kept and carried from one item to the next; flags 1: 12 px)
