@@ -1784,6 +1784,10 @@ func _auto_sortie_actions() -> Array:
 	# (the ways with air groups first: an escort for the transports in the approach)
 	var ways := [[1, true, false], [3, true, false], [1, true, true], [3, true, true], [1, false, false],
 			[3, false, false], [1, false, true], [3, false, true], [6, true, true]]
+	if script_no in [11, 12, 14, 18]:
+		# (the missions held against an attack: as many drop groups as the check takes;
+		# charges in the first, for DASH 11's bridges and dam)
+		ways = [[6, true, true], [3, true, true], [6, true, false], [3, true, false]] + ways
 	for way in ways:
 		var dry := w.duplicate_world()
 		Campaign.sortie_open(dry)

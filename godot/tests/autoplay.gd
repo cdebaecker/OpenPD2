@@ -56,6 +56,8 @@ var same_id := 0
 var same_clicks := 0
 var chose_id := 0
 var chose_same := 0
+var chose_seen := {}             # a window's rows -> times answered this phase
+var react_tries := {}             # a reaction menu's labels -> the dolls tried on it
 var harness_arms := 0
 var enemy_goal := false
 var forced_now := false
@@ -231,6 +233,16 @@ func choose(gw) -> void:
 	var id: int = gw.get_instance_id()
 	chose_same = chose_same + 1 if id == chose_id else 0
 	chose_id = id
+	# (a window of the same rows answered again and again, through others between: a loop,
+	# e.g. the status list and its slot menu; a right click backs out)
+	var lk := role + str(its)
+	if its.size() >= 3 and not role in ["reaction", "fuse", "title_list"]:
+		chose_seen[lk] = chose_seen.get(lk, 0) + 1
+		if chose_seen[lk] >= 4:
+			chose_seen.erase(lk)
+			say("  [%s] the same rows answered 4 times: right click" % role)
+			await click_centre(gw, MOUSE_BUTTON_RIGHT)
+			return
 	if chose_same >= 3:
 		say("  [%s] answered %d times without effect: right click" % [role, chose_same])
 		await click_centre(gw, MOUSE_BUTTON_RIGHT)
@@ -246,6 +258,14 @@ func choose(gw) -> void:
 		pick = want[role]
 		want.erase(role)
 		why = "intent"
+	elif role == "reaction" and its.size() > 2:
+		# (a doll answers the sighting: reaction fire; the menu back again (no weapon in
+		# range: the picker's right click), the next doll, then ignore)
+		var k := str(its)
+		var n_try: int = react_tries.get(k, 0)
+		react_tries[k] = n_try + 1
+		pick = 2 + n_try if 2 + n_try < its.size() else 0
+		why = "react" if pick else "react: none can"
 	elif role == "title_list" and ROUTE == "rescue" and route_stage in [1, 2] and not "MIDI" in its:
 		pick = 2 if route_stage == 1 else 0           # START's list: the rescue mission; then the save
 		why = "route: the rescue mission" if route_stage == 1 else "route: the saved campaign"
@@ -380,11 +400,22 @@ func step() -> bool:
 		# a question on the map (the drop zone, a target, a site): the allowed hex nearest the
 		# map's centre
 		var best := Vector2i(35, 35)
+		var hold: bool = int(bh.script_no) in [11, 12, 14, 18]
+		# (a held mission: a hex 8 or more from every enemy seen, the nearest to the goal
+		# (DASH 11: bridge A, west of the pursuit); else the farthest from them)
+		var goal := Vector2i(0x1B, 0x24) if int(bh.script_no) == 11 else Vector2i(35, 35)
 		if not (bh.hex_pick.size() == 1 and str(bh.hex_pick[0]) == "any"):
 			var bd := 1 << 30
 			for h in bh.hex_pick:
 				if h is Vector2i:
-					var d: int = bh.w.hexdist(h.x, h.y, 35, 35)
+					var d: int = bh.w.hexdist(h.x, h.y, goal.x, goal.y)
+					if hold:
+						var ed := 99
+						for o in 254:
+							if bh.w.active(o) and bh.w.sb(o, 0x36) >= 3 and bh.w.ub(o, 0) & 0x10:
+								var op: Vector2i = bh.w.pos(o)
+								ed = mini(ed, bh.w.hexdist(h.x, h.y, op.x, op.y))
+						d += 0 if ed >= 8 else 1000 - 10 * ed
 					if d < bd:
 						bd = d
 						best = h
@@ -742,6 +773,8 @@ func player_phase(b) -> void:
 	if begin_mission(b):
 		await shot("battle_%s_%02d" % [b.campaign, b.script_no])
 	turns += 1
+	chose_seen = {}
+	react_tries = {}
 	last_screen = "battle"
 	say("turn %d (%s)" % [turns, key])
 	var dolls := 0
@@ -857,8 +890,20 @@ func try_fire(b, u: int, targets: Array) -> bool:
 		return false
 	var ok: Array = Action.weapon_choices(b.w, u, b.FIRE_MODES["fire"], 0)
 	var slot := -1
+	# (a slot the game would not refuse on a target: an aircraft takes no direct fire in
+	# this mode, Action.fire_check's 0x1AA)
 	for k in ok:
-		if int(k) < 4:
+		if int(k) >= 4:
+			continue
+		if slot < 0:
+			slot = int(k)
+		var fits := false
+		for o in targets:
+			var h0: Vector2i = b.w.pos(o)
+			if Action.fire_check(b.w, u, int(k), b.FIRE_MODES["fire"], h0.x, h0.y)[0] != Action.FIRE_REFUSED:
+				fits = true
+				break
+		if fits:
 			slot = int(k)
 			break
 	for gw in windows():
@@ -875,7 +920,7 @@ func try_fire(b, u: int, targets: Array) -> bool:
 		return false
 	for o in targets:
 		var h: Vector2i = b.w.pos(o)
-		if b.fire_map.cell(h.x, h.y) == 1:
+		if b.fire_map.cell(h.x, h.y) == 1 and Action.fire_check(b.w, u, slot, b.FIRE_MODES["fire"], h.x, h.y)[0] != Action.FIRE_REFUSED:
 			say("  unit %d fires at %d (%d, %d)" % [u, o, h.x, h.y])
 			await click(await map_point(b, h))
 			await frames(6)
@@ -1057,6 +1102,9 @@ func _init() -> void:
 					say("  flight window: a click (%s)" % describe())
 					await shot("flight_wait")
 					await click_centre(rv)
+		var anim: bool = battle() != null and str(battle().waiting_on).contains("radar_air_anim")
+		if idle_frames > 1800 and anim:
+			idle_frames = 0          # (the approach's air fights: about 70 s, not stuck)
 		if idle_frames > 1800:
 			stuck_tries += 1
 			idle_frames = 0
@@ -1111,6 +1159,7 @@ func describe() -> String:
 
 var obj_assign := {}             # unit -> [kind, hex] (kept from turn to turn)
 var obj_done := {}               # "kind x y" -> true: an action done there (not again)
+var obj_extra := []              # [["goto", hex, unit]]: a doll sent clear (off a charged bridge)
 
 
 func own_units(b) -> Array:
@@ -1255,17 +1304,65 @@ func obj_plan(b) -> Dictionary:
 			# (DS:0x50AD60 bit 0); then every doll leaves by column 1 (stage 1's 0xAA), and
 			# with nobody left the end check gives 0x80 / 0x83 (the withdraw sets the failed
 			# bit DS:0x50AD64 first: always 0x82)
+			# The pursuit is cut first (RULES.md, DASH mission 11): a charge on each bridge
+			# (A on (0x1A-0x1C, 0x24), B on (0x1D-0x1F, 0x3A); set: DS:0x50AD50 / 52 bit 0;
+			# down: DS:0x50AD56 bit 7 / DS:0x50AD57's low nibble) and two on the dam (two
+			# hexes of (0x14-0x17, 0x15); DS:0x50AD54 bits 6 / 7, the first's column in bits
+			# 1-5), blown at stage 1's question 0xAC (the first answer, yes): the flood
+			# destroys every unit on a hex of height 0x1E, so the dolls on one move off first.
 			hold = true
 			if w.ds8(0x50AD60) & 1:
 				for u in own_units(b):
 					tasks.append(["exit", edge_hex(b, u, 1)])
+			else:
+				if not w.ds8(0x50AD56) & 0x80 and not w.ds8(0x50AD50) & 1:
+					tasks.append(["charge", standable(w, [Vector2i(0x1B, 0x24), Vector2i(0x1A, 0x24), Vector2i(0x1C, 0x24)])])
+				if not w.ds8(0x50AD57) & 0xF and not w.ds8(0x50AD52) & 1:
+					tasks.append(["charge", standable(w, [Vector2i(0x1E, 0x3A), Vector2i(0x1D, 0x3A), Vector2i(0x1F, 0x3A)])])
+				var dam: int = w.ds8(0x50AD54)
+				if not w.ds8(0x50AD56) & 0x40:
+					var free := []
+					for x in range(0x14, 0x18):
+						if not (dam & 0x40 and x == (dam >> 1) & 0x1F) and is_standable(w, Vector2i(x, 0x15)):
+							free.append(Vector2i(x, 0x15))
+					if not dam & 0x40 and free.size() >= 2:
+						tasks.append(["charge", free[0]])
+						tasks.append(["charge", free[1]])
+					elif dam & 0x40 and not dam & 0x80 and not free.is_empty():
+						tasks.append(["charge", free[0]])
+					if dam & 0x80:
+						for u in own_units(b):
+							var p: Vector2i = w.pos(u)
+							if w.H[p.x + 72 * p.y] == 0x1E:
+								tasks.append(["goto", safe_hex(b, u, p), u])
 		12, 14, 18:      # hold until the script ends the mission
 			hold = true
 	var out := []
-	for t in tasks:
+	for t in tasks + obj_extra:
 		if not obj_done.has(task_key(t)):
 			out.append(t)
 	return {"tasks": out, "withdraw": withdraw, "hold": hold}
+
+
+func safe_hex(b, u: int, from: Vector2i) -> Vector2i:
+	## (DASH 11) the nearest hex to the unit, 2 or more from `from`, where a ground machine
+	## stands clear of the flood (height not 0x1E) and of the bridges' rows
+	var w = b.w
+	var at: Vector2i = w.pos(u)
+	var best := at
+	var bd := 1 << 30
+	for dy in range(-8, 9):
+		for dx in range(-8, 9):
+			var h := at + Vector2i(dx, dy)
+			if not is_standable(w, h) or w.H[h.x + 72 * h.y] == 0x1E or h.y in [0x24, 0x3A]:
+				continue
+			if w.hexdist(h.x, h.y, from.x, from.y) < 2:
+				continue
+			var d: int = w.hexdist(at.x, at.y, h.x, h.y)
+			if d < bd:
+				bd = d
+				best = h
+	return best
 
 
 func obj_assign_units(b, plan: Dictionary) -> void:
@@ -1284,6 +1381,13 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 	for t in plan.tasks:
 		var key := task_key(t)
 		if taken.has(key):
+			continue
+		if t.size() > 2:
+			# (a task for one doll: it drops what it had)
+			if w.active(t[2]):
+				obj_assign[t[2]] = t
+				taken[key] = true
+				say("  objective: unit %d -> %s at (%d, %d)" % [t[2], t[0], t[1].x, t[1].y])
 			continue
 		var best := -1
 		var bd := 1 << 30
@@ -1327,6 +1431,11 @@ func obj_act(b, u: int) -> bool:
 			await do_command(b, u)
 		"charge":
 			await do_charge(b, u)
+			if int(b.script_no) == 11 and h.y in [0x24, 0x3A]:
+				# (DASH 11: a bridge's charge destroys what stands on it: the doll moves clear)
+				obj_extra.append(["goto", safe_hex(b, u, h), u])
+		"goto":
+			pass
 		"exit":
 			say("  unit %d waits on its exit (%d, %d)" % [u, h.x, h.y])
 			return false
@@ -1375,20 +1484,28 @@ func do_charge(b, u: int) -> void:
 		return
 	await click_item(lst, ri)
 	var menu: Array = Pockets.pocket_menu(w, u, p)
-	var mi := -1
-	for i in menu.size():
-		if int(menu[i][0]) == Pockets.SET:
-			mi = i
+	var set_text := ""
+	for m in menu:
+		if int(m[0]) == Pockets.SET:
+			set_text = b.pocket_action_text(Pockets.SET, int(m[1]))
 	found[0] = null
 	await until(func():
 		for gw in windows():
-			if gw.items.size() == menu.size() + 1 and gw != lst:
+			if gw != lst and gw.role != "command" and not gw.items.is_empty():
 				found[0] = gw
 				return true
 		return false, 120)
 	var mw = found[0]
-	if mw == null:
-		say("  unit %d: no pocket menu" % u)
+	var mi: int = -1 if mw == null else labels(mw).find(set_text)
+	if mi == -1:
+		# (not the menu expected: closed, the status window too)
+		say("  unit %d: no set-explosives entry for pocket %d (row %d): %s" % [u, p, ri, str(labels(mw)) if mw != null else "no menu"])
+		for i in 4:
+			var ws := windows().filter(func(g): return g.role != "command" and not g.items.is_empty())
+			if ws.is_empty():
+				break
+			await click_centre(ws[-1], MOUSE_BUTTON_RIGHT)
+			await frames(6)
 		return
 	say("  unit %d: sets explosives at (%d, %d) (pocket %d)" % [u, w.pos(u).x, w.pos(u).y, p])
 	await click_item(mw, mi)
