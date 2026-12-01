@@ -18,7 +18,7 @@ extends SceneTree
 ##   godot --path engine/godot -s tests/autoplay.gd [-- max_turns [max_missions [campaign:chunk]]]
 ## Environment: AUTOPLAY_FLIGHT_IDLE (frames before the flight window is clicked, 300);
 ## AUTOPLAY_KEEP_LOSSES=1 (a lost doll does not end the mission: its script may fail it,
-## and the failed mission is played again).
+## and the campaign goes on with the failure: PD2 to its next step, DASH as its table says).
 
 const OUT := "user://autoplay"
 var MAX_TURNS := 12
@@ -33,6 +33,7 @@ var last_screen := ""
 var turns := 0                   # the player phases of the current mission
 var missions := 0
 var mission_key := ""
+var mission_battle := 0          # the battle node of the current mission (a new one each mission)
 var forced := 0
 var idle_frames := 0
 var stuck_tries := 0
@@ -357,7 +358,10 @@ func step() -> bool:
 		if last_screen != "debrief":
 			var bb = battle()
 			if bb != null and bb.w != null:
-				var ec: int = bb.w.ds8(0x50ADF2)
+				begin_mission(bb)
+				# (the battle's end code: the debrief may have changed the world by now, as
+				# PD2's last debrief starts DASH's campaign)
+				var ec: int = bb.end_code
 				var how := "cleared" if ec == 0x80 else ("failed" if ec == 0x82 else "end code 0x%X" % ec)
 				if mission_key != "" and not results.any(func(r): return r[0] == mission_key):
 					results.append([mission_key, turns, how + (" (forced)" if forced_now else "")])
@@ -607,15 +611,24 @@ func open_menu(b, u: int) -> bool:
 	return await until(func(): return command_window() != null, 120)
 
 
+func begin_mission(b) -> bool:
+	## a new mission's battle (also one that ends before its first player phase, as a
+	## transport shot down in the approach): false when it is the current one
+	if b.get_instance_id() == mission_battle:
+		return false
+	mission_battle = b.get_instance_id()
+	mission_key = "%s %d" % [b.campaign, b.script_no]
+	turns = 0
+	dolls_at_start = 0
+	missions += 1
+	refusals = 0
+	say("=== mission %d: %s chunk %d, script %d" % [missions, b.campaign, b.mission_index + 1, b.script_no])
+	return true
+
+
 func player_phase(b) -> void:
 	var key := "%s %d" % [b.campaign, b.script_no]
-	if key != mission_key:
-		mission_key = key
-		turns = 0
-		dolls_at_start = 0
-		missions += 1
-		refusals = 0
-		say("=== mission %d: %s chunk %d, script %d" % [missions, b.campaign, b.mission_index + 1, b.script_no])
+	if begin_mission(b):
 		await shot("battle_%s_%02d" % [b.campaign, b.script_no])
 	turns += 1
 	last_screen = "battle"

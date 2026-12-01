@@ -21,6 +21,7 @@ var debrief_lines: Array = []      # the debrief's lines (the tests read them)
 var debrief_next: Array = []       # the next mission [campaign flag, chunk], or none
 var debrief_done := false          # the debrief shown (the tests' runs stop there)
 var debrief_result := -1        # the debrief's code (0x80 next mission, 0x81 the title), -1 none yet
+var end_code := 0               # (tests) the mission's end code as mission_loop left it
 
 var w: Pd2World
 var rng: Pd2Random
@@ -8064,6 +8065,7 @@ func _end_mission(code: int, exited := false) -> void:
 	mission_over = true
 	if not exited:
 		code = Debrief.mission_exit(w, code)
+	end_code = code
 	say("[b]%s[/b]" % uif("UI_MISSION_END", ["0x%X" % code]))
 	w.set_ds16(0x50AD90, rng.state)            # random()'s word goes into the save
 	if code < 0x80 or code == 0x81:
