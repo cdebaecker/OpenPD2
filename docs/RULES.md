@@ -2004,7 +2004,8 @@ and leave by air). Emulated 1,300 / 1,300:
   7's); the mission ends when no rescue group waits and nobody is left (the exact test
   in `m16_turn`): 0x80 with both buildings done, 0x83 with only the second after three
   steps of the first, else 0x82, and the fates (0x4C1FE0, mission 7's for VTOLs and
-  transports). Deploy (0x4C0900): 0x128 for a rescue group with the wrong machines, 0x127
+  transports). Deploy (0x4C0900): 0x128 (naming the group: its call sign, DS:0x50C7E5 by its +1) for a
+  rescue group with the wrong machines, 0x127
   with none. Init: camera (3, 4), DS:0x506651 = 0x66.
 
 **DASH mission 6** (script 17, DASH chunk 6: three demolitions on the tidal flats, then away
@@ -2021,7 +2022,7 @@ by air). Emulated 1,300 / 1,300:
 - **Stage 1:** groups 25, 23 (with group 26's flags: a quirk), 26 (tide level 5 or 6) and
   27 (site 1 blown) are sent to the camera point; the rescue groups and the end test as
   mission 5's. The unit command only boards (mission 5's). The deploy check wants three
-  rounds 12 in groups 0, 2, 4 (0x12E) and mission 5's rescue groups (0x130 / 0x12F).
+  rounds 12 in groups 0, 2, 4 (0x12E) and mission 5's rescue groups (0x130, naming the group by its call sign / 0x12F).
   Init: camera (7, 0xB), DS:0x506651 = 0x30.
 
 **DASH mission 7** (script 18, DASH chunk 7: hold the trenches until the 24th Combat Unit
@@ -2205,7 +2206,9 @@ test pilot's X4S, 0x2E its carrier; the counters are bits 1-5 of the flag bytes.
   (+4 = step + 1, 0x12D) while in service; every unit not out on foot or in a class-0
   machine gives back machine 6, launchers 6 / 7 / 0x15 and rounds 0xF / 0x10 / 0x29.
 - **Deploy** (0x4B19C0): groups 0 and 2 each formed (0x12A) with two or three ground
-  crews (0x12C / 0x12B); with unit 0 in service 0x12D. Menu: 時間確認 (DS:0x51C6F0)
+  crews (0x12C / 0x12B); with unit 0 in service 0x12D. 0x12A, 0x12B and 0x12C name the
+  group (its call sign: DS:0x50C7E5 indexed by the group's +1); 0x12A's two %s both get it
+  (0x4B1A42 pushes it twice; the decompiler shows one argument). Menu: 時間確認 (DS:0x51C6F0)
   before the escape; the command says the minutes left (0x12A, (12 - clock) x 5).
 - **Stage 0:** the clock (DS:0x50AD4E) + 1 each turn; at 12 time is up (0x12E: 0x82, the
   destroyed units' crews hurt unless random(100) & 3 is 2); 0x11D the minutes left,
@@ -2247,7 +2250,7 @@ Emulated 1,300 / 1,300 (three skips: occupant reads and a mine off the layer):
 - **Load / init:** the cells' points (0x51EA48 from 0x51EA78, 12 × (x, y)); camera (4, 4),
   the player's drop points (0xE, 7–9), DS:0x50ADB1 / 0x50ADD1 from 0x51E9F8 / 0x51EA18,
   DS:0x506651 = 0x60.
-- **Deploy** (0x4DB6C0): the rescue groups 12–19 as DASH mission 10's (0x128 for a misfit),
+- **Deploy** (0x4DB6C0): the rescue groups 12–19 as DASH mission 10's (0x128, naming the group by its call sign, for a misfit),
   1 with a transport or VTOL among them, else 0x127.
 - **The first call** (stage 2, DS:0x50AD4E bit 0 clear): the group scan, the speech
   window, every cell emptied (DS:0x50AD50 + 2 i bits 1–5 = 31); each crew with +6 bit 0

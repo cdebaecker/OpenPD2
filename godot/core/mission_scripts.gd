@@ -30,8 +30,9 @@ class Hooks:
 	func message(msg: int, args := []) -> int:
 		return 0
 
-	## 0x4DD390: -100, -101 or -102
-	func end_dialog(msg: int) -> int:
+	## 0x4DD390: -100, -101 or -102; sign: the call sign (DS:0x50C7E5) its text is formatted
+	## with (a group's +1), or -1
+	func end_dialog(msg: int, sign := -1) -> int:
 		return -100
 
 	## the mission's speech hook (table 0x51EEB8), run by the turn script
@@ -4665,13 +4666,13 @@ static func m16_deploy(w: Pd2World, hooks: Hooks) -> int:
 			if mach == 0xC or mach == 7:
 				if t == 0x30 or t == 0x40:
 					bad = true
-					var r0 := hooks.end_dialog(0x128)
+					var r0 := hooks.end_dialog(0x128, g(w, grp, 1))
 					if r0 in [-100, -101, -102]:
 						return DEPLOY_RESULT[r0]
 				n += 1
 			elif t == 0x60:
 				bad = true
-				var r1 := hooks.end_dialog(0x128)
+				var r1 := hooks.end_dialog(0x128, g(w, grp, 1))
 				if r1 in [-100, -101, -102]:
 					return DEPLOY_RESULT[r1]
 	if bad:
@@ -5249,13 +5250,13 @@ static func m17_deploy(w: Pd2World, hooks: Hooks) -> int:
 			if table_byte(w, 55 * m + 0xC) in [0xC, 7]:
 				if t == 0x30 or t == 0x40:
 					bad = true
-					var r0 := hooks.end_dialog(0x130)
+					var r0 := hooks.end_dialog(0x130, g(w, grp, 1))
 					if r0 in [-100, -101, -102]:
 						return DEPLOY_RESULT[r0]
 				k += 1
 			elif t == 0x60:
 				bad = true
-				var r1 := hooks.end_dialog(0x130)
+				var r1 := hooks.end_dialog(0x130, g(w, grp, 1))
 				if r1 in [-100, -101, -102]:
 					return DEPLOY_RESULT[r1]
 	if bad:
@@ -7260,14 +7261,14 @@ static func m21_deploy(w: Pd2World, hooks: Hooks) -> int:
 			if table_byte(w, 55 * m + 0xC) in [0xC, 7]:
 				if t == 0x30 or t == 0x40:
 					bad = true
-					var r0 := hooks.end_dialog(0x128)
+					var r0 := hooks.end_dialog(0x128, g(w, grp, 1))
 					if r0 in [-100, -101, -102]:
 						return DEPLOY_RESULT[r0]
 					ok = 0
 				k += 1
 			elif t == 0x60:
 				bad = true
-				var r1 := hooks.end_dialog(0x128)
+				var r1 := hooks.end_dialog(0x128, g(w, grp, 1))
 				if r1 in [-100, -101, -102]:
 					return DEPLOY_RESULT[r1]
 				ok = 0
@@ -8336,13 +8337,13 @@ static func m22_deploy(w: Pd2World, hooks: Hooks) -> int:
 			if table_byte(w, 55 * m + 0xC) in [0xC, 7]:
 				if t == 0x30 or t == 0x40:
 					bad = true
-					var r0 := hooks.end_dialog(0x128)
+					var r0 := hooks.end_dialog(0x128, g(w, grp, 1))
 					if r0 in [-100, -101, -102]:
 						return DEPLOY_RESULT[r0]
 				k += 1
 			elif t == 0x60:
 				bad = true
-				var r1 := hooks.end_dialog(0x128)
+				var r1 := hooks.end_dialog(0x128, g(w, grp, 1))
 				if r1 in [-100, -101, -102]:
 					return DEPLOY_RESULT[r1]
 	if bad:
@@ -8686,7 +8687,7 @@ static func m13_deploy(w: Pd2World, hooks: Hooks) -> int:
 	var ok := 1
 	for grp: int in [0, 2]:
 		if g(w, grp, 5) == 0:
-			var c0: int = M13_END.get(hooks.end_dialog(0x12A), 0)
+			var c0: int = M13_END.get(hooks.end_dialog(0x12A, g(w, grp, 1)), 0)
 			if c0:
 				return c0
 			ok = 0
@@ -8696,12 +8697,12 @@ static func m13_deploy(w: Pd2World, hooks: Hooks) -> int:
 			if m != 0xFF and w.mem8(0x506734 + 16 * m + 3) == 0:
 				n += 1
 		if n > 3:
-			var c1: int = M13_END.get(hooks.end_dialog(0x12B), 0)
+			var c1: int = M13_END.get(hooks.end_dialog(0x12B, g(w, grp, 1)), 0)
 			if c1:
 				return c1
 			ok = 0
 		if n < 2:
-			var c2: int = M13_END.get(hooks.end_dialog(0x12C), 0)
+			var c2: int = M13_END.get(hooks.end_dialog(0x12C, g(w, grp, 1)), 0)
 			if c2:
 				return c2
 			ok = 0

@@ -266,9 +266,6 @@ func _ready() -> void:
 		# briefing (0x4DD2F0: the SCN_MIS record, the mission's init), the plan, the sortie
 		Plan.pre_battle_begin(w)
 		GameAudio.music_start(9)         # 0x416CF0's first call: music_start(9) (RULES.md 5.26)
-	if not resume:
-		brief_code = Plan.briefing(w, doc.get("record", PackedByteArray()), mission_hooks)
-		pre_battle_rounds += 1
 	if script_no == 1:
 		for p in doc.get("exits", []):       # its load script's exit table (0x519FE8)
 			w.exits.append(Vector2i(int(p[0]), int(p[1])))
@@ -300,7 +297,47 @@ func _ready() -> void:
 	if resume:
 		_resume_battle()
 	else:
+		brief_code = await _briefing(doc.get("record", PackedByteArray()))
+		pre_battle_rounds += 1
 		_plan()
+
+
+func _briefing(record: PackedByteArray) -> int:
+	## 0x4DD2F0 (Plan.briefing): the mission's record and its init. An init with windows
+	## (DASH mission 13's 0x12E / 0x12D, mission 10's note) runs on a worker thread as the
+	## scripts do, its windows waiting for their clicks over a black screen (0x416CF0 draws
+	## nothing before it: the title faded out)
+	if auto_react or _headless():
+		return Plan.briefing(w, record, mission_hooks)
+	briefing_now = true
+	var under := _screen_under()
+	var th := Thread.new()
+	th.start(func(): return Plan.briefing(w, record, mission_hooks))
+	while th.is_alive():
+		await get_tree().process_frame
+	var code: int = th.wait_to_finish()
+	under.queue_free()
+	briefing_now = false
+	return code
+
+
+func dialog_wait(t: String) -> void:
+	## 0x4DD390 with no choices outside the sortie (an init's message): the framed window at
+	## (0x98, 0x90), 40 x 5 of 12 px (flags 1), the text and a '@' unless it ends with one,
+	## then a click
+	var tw := GameWindow.text_window(0x98, 0x90, 0x28, 5, 1)
+	tw.lh = 12
+	tw._layout()
+	tw.role = "sortie_dialog"
+	tw.waits = true
+	_hold([tw])
+	var x := t
+	if GameWindow.translated(x):
+		x = GameWindow.fit(x, 0x28)
+	if not x.ends_with("@"):
+		x += "@"
+	await tw.print_text(x)
+	_close_window(tw)
 
 
 func _scene_setup() -> void:
@@ -717,6 +754,7 @@ func sortie_say(t: String) -> void:
 
 
 var sortie_dialogs: Array = []    # 0x4DD390's message windows (no choices) to show on the sortie
+var briefing_now := false         # the briefing's init runs (its 0x4DD390 windows shown at once)
 
 
 # --- the briefing (0x4DD2F0) and the operation plan (0x443F60, "plan_g.pac") ------------
@@ -7385,10 +7423,18 @@ class BattleMissionHooks extends MissionScripts.Hooks:
 		## the arrival scenes, 0x499830)
 		return MissionScripts.run_speech(battle.w, battle.rng, self)
 
-	func end_dialog(msg: int) -> int:
-		## 0x4DD390 with no choices in the sortie (the deploy hook's refusal, MES.PCK): its
-		## window on the sortie screen; the hook looks only at the abort codes
-		battle.sortie_dialogs.append(battle.mes(msg))
+	func end_dialog(msg: int, sign := -1) -> int:
+		## 0x4DD390 with no choices in the sortie (the deploy hook's refusal, MES.PCK, with
+		## a group's call sign for its %s): its window on the sortie screen; the hook looks
+		## only at the abort codes. In the briefing (an init's message) it is shown at once.
+		# (mission 13's 0x12A names the group twice: 0x4B1A3B pushes the call sign two times)
+		var name: String = battle.sortie_arg(["sign", sign]) if sign >= 0 else ""
+		var t: String = battle.mes(msg, [name, name])
+		if battle.briefing_now:
+			battle.say(t)
+			battle.script_window(battle.dialog_wait.bind(t))
+			return 0
+		battle.sortie_dialogs.append(t)
 		return 0
 
 	func box(msg: int, args: Array, kind: int) -> int:
@@ -9410,6 +9456,7 @@ func ask_weapon(u: int, mode: int, dist: int) -> int:
 func _open_weapon(u: int, mode: int, dist: int, then := Callable()) -> void:
 	var ok := Action.weapon_choices(w, u, mode, dist)
 	var gw := open_weapon_picker(u, mode, dist)
+	gw.set_meta("choices", ok)                    # (tests/autoplay.gd: the answers it takes)
 	gw.chosen.connect(func(v: int):
 		if v >= 0 and not v in ok:
 			return                               # refused: the picker stays

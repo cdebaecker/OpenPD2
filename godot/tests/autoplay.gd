@@ -23,6 +23,11 @@ extends SceneTree
 const OUT := "user://autoplay"
 var MAX_TURNS := 12
 var MAX_MISSIONS := 40
+# AUTOPLAY_ROUTE: "scenario:<mission>" (the title's scenario select, that mission), "rescue"
+# (a campaign played until a DASH sortie has a badly hurt ground crew: saved from the sortie,
+# the operation aborted, then the title's rescue mission on that save) or ""
+var ROUTE := OS.get_environment("AUTOPLAY_ROUTE")
+var route_stage := 0
 var FLIGHT_IDLE := int(OS.get_environment("AUTOPLAY_FLIGHT_IDLE")) if OS.get_environment("AUTOPLAY_FLIGHT_IDLE") != "" else 300
 
 var log_f: FileAccess
@@ -238,6 +243,33 @@ func choose(gw) -> void:
 		pick = want[role]
 		want.erase(role)
 		why = "intent"
+	elif role == "title_list" and ROUTE == "rescue" and route_stage in [1, 2] and not "MIDI" in its:
+		pick = 2 if route_stage == 1 else 0           # START's list: the rescue mission; then the save
+		why = "route: the rescue mission" if route_stage == 1 else "route: the saved campaign"
+		route_stage += 1
+	elif role == "title_list" and ROUTE.begins_with("scenario:") and route_stage < 2 and not "MIDI" in its:
+		if route_stage == 0:
+			pick = 1                                  # START's list: the scenario select
+			why = "route: the scenario select"
+		else:
+			# the scenario list (0x46D780 "2": the steps' missions whose flag is set)
+			var m := int(ROUTE.get_slice(":", 1))
+			var lst := []
+			var tw = load("res://ui/save_files.gd").title_world()
+			var title_gd = load("res://core/title.gd")
+			var steps: int = load("res://core/debrief.gd").PD2_STEPS
+			for step in range(1, 0x17):
+				var mm: int = tw.mem8(steps + step)
+				if tw.mem8(title_gd.SCENARIO_OK + mm):
+					lst.append(mm)
+			pick = lst.find(m)
+			why = "route: mission %d in %s" % [m, str(lst)]
+		route_stage += 1
+	elif role == "weapon" and gw.has_meta("choices"):
+		# the weapon picker (a reaction's, a command's): the first answer it takes, else cancel
+		var ok: Array = gw.get_meta("choices")
+		pick = int(ok[0]) if not ok.is_empty() else -1
+		why = "allowed %s" % str(ok)
 	elif role == "command" or role == "units" or role == "arms" or role == "all":
 		# (a menu the driver did not ask for: closed)
 		say("  %s menu not asked for: right click" % role)
@@ -303,9 +335,16 @@ func screen(tag: String) -> void:
 		await shot(tag)
 
 
+var ended_battle := 0            # the battle whose end was logged
+
+
 func step() -> bool:
 	## one action if something asks for one; false when nothing did
 	var b0 = battle()
+	if b0 != null and b0.mission_over and b0.get_instance_id() != ended_battle:
+		ended_battle = b0.get_instance_id()
+		say("battle over: end code 0x%X, debrief result %d, mode word %d" % [b0.end_code, b0.debrief_result,
+			load("res://core/debrief.gd").campaign_mode(b0.w) if b0.w != null else -1])
 	if b0 != null and b0._fade_blocker != null and is_instance_valid(b0._fade_blocker) and b0._fade_blocker.visible:
 		return false                                   # (a fade: no input reaches anything)
 	var ws := windows()
@@ -340,7 +379,7 @@ func step() -> bool:
 		return true
 	var tv = find_one("title_view.gd")
 	if tv != null:
-		if started and tv.menu_on:
+		if started and tv.menu_on and not (ROUTE == "rescue" and route_stage == 1):
 			say("the title again: the campaign is over")
 			done = true
 			return true
@@ -384,6 +423,9 @@ func step() -> bool:
 	var sv = find_one("sortie_view.gd")
 	if sv != null:
 		await screen("sortie")
+		if ROUTE == "rescue" and route_stage == 0 and rescue_ready(battle()):
+			await rescue_save()
+			return true
 		refusals += 1
 		if refusals > 12:
 			say("ABORT: the sortie is refused again and again")
@@ -442,6 +484,58 @@ func sortie_click(r: int) -> void:
 			if not is_instance_valid(sv) or not sv.is_inside_tree() or (not sv._acting and i > 20):
 				break
 			await process_frame
+
+
+func rescue_ready(b) -> bool:
+	## a DASH campaign whose save the title's rescue mission takes (0x46D780 "3"): a crew with
+	## +4 up to the step it will have (step - 1), +2 below 3, +7 not 0xFF, +6 bit 0, +3 = 0
+	if b == null or b.w == null or b.campaign != "dash":
+		return false
+	var t: int = b.w.ds16(0x50AD8E) - 1
+	for c in 64:
+		if b.w.cb(c, 4) <= t and b.w.cb(c, 2) < 3 and b.w.cb(c, 7) != 0xFF and b.w.cb(c, 6) & 1 and b.w.cb(c, 3) == 0:
+			say("  rescue: crew %d is badly hurt (+6 %d, +7 %d): the campaign is saved for the rescue mission" % [
+				c, b.w.cb(c, 6), b.w.cb(c, 7)])
+			return true
+	return false
+
+
+func rescue_save() -> void:
+	## the sortie's system list: ＳＡＶＥ into a new slot, then 作戦中止 (the title)
+	want["sortie_system"] = 1
+	want["sortie_slots"] = 0
+	route_stage = -1                               # (saving: the sortie not played meanwhile)
+	await sortie_click(0x45)
+	await answer_windows(240)                      # the list, the slots, the question
+	say("  rescue: saves %s" % str(DirAccess.get_files_at(OUT + "/saves")))
+	route_stage = 1
+	for tries in 4:                                # 作戦中止 (once the screen is drawn again)
+		await until(func(): return windows().is_empty() and find_one("sortie_view.gd") != null, 300)
+		await frames(20)
+		want["sortie_system"] = 0
+		await sortie_click(0x45)
+		if await until(func(): return windows().any(func(x): return x.role == "sortie_system"), 60):
+			break
+		say("  rescue: the system list did not open (try %d)" % (tries + 1))
+	await answer_windows(120)                      # the list, the abort's question
+
+
+func answer_windows(n: int) -> void:
+	## the windows only (no screen's buttons) for n frames
+	for i in n:
+		var ws := windows()
+		var acted := false
+		for j in range(ws.size() - 1, -1, -1):
+			var gw = ws[j]
+			if gw._waiting:
+				await note_click(gw)
+				acted = true
+				break
+			if not gw._all_regions.is_empty() and gw.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+				await choose(gw)
+				acted = true
+				break
+		await frames(4 if acted else 1)
 
 
 func sortie_planned(b) -> void:
@@ -824,6 +918,20 @@ func _init() -> void:
 		if f.ends_with(".png"):
 			DirAccess.remove_absolute(OUT + "/" + f)
 	log_f = FileAccess.open(OUT + "/log.txt", FileAccess.WRITE)
+	# (the game's saves in the driver's own folder, emptied: the player's are not touched)
+	var save_files = load("res://ui/save_files.gd")
+	save_files.DIR = OUT + "/saves"
+	DirAccess.make_dir_recursive_absolute(OUT + "/saves")
+	for f in DirAccess.get_files_at(OUT + "/saves"):
+		DirAccess.remove_absolute(OUT + "/saves/" + f)
+	var from := OS.get_environment("AUTOPLAY_SAVES")      # (saves to start with, e.g. a rescue's)
+	if from != "":
+		for f in DirAccess.get_files_at(from):
+			DirAccess.copy_absolute(from.path_join(f), OUT + "/saves/" + f)
+		if ROUTE == "rescue" and FileAccess.file_exists(OUT + "/saves/PD2REC01.BIN"):
+			route_stage = 1
+			started = true
+			say("rescue: the saves of %s, the title's rescue mission" % from)
 	var st = root.get_node_or_null("/root/Settings")
 	if st:
 		st.path = OUT + "/settings.cfg"

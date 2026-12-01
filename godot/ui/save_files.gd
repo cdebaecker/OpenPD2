@@ -3,7 +3,7 @@ extends RefCounted
 ## The game's save files in user://saves (the game folder's PD2RECnn.BIN, MEMBERnn.DAT,
 ## KEMURInn.DAT and savedata.tmp) and the lines its slot lists show (0x498070).
 
-const DIR := "user://saves"
+static var DIR := "user://saves"     # (tests/autoplay.gd: its own folder, the player's saves untouched)
 
 
 static func read(name: String) -> Variant:
@@ -103,7 +103,7 @@ class Writer extends Title.SaveHooks:
 ## A save file's modified time as the local date (FindFirstFile's ftLastWriteTime through
 ## FileTimeToLocalFileTime): {} without the file.
 static func modified_time(name: String) -> Dictionary:
-	var p := "user://saves/" + name
+	var p := DIR.path_join(name)
 	if not FileAccess.file_exists(p):
 		return {}
 	var t := FileAccess.get_modified_time(p)
