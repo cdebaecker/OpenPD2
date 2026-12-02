@@ -14,14 +14,14 @@ extends SceneTree
 ## "FORCED WIN" in the log); a refused sortie is formed by the battle's planner, whose
 ## machines and pockets are set directly at their place in its steps.
 ##
-## Output: user://autoplay/log.txt (also stdout) and a screenshot per new screen.
+## Output: user://autoplay/log.txt (AUTOPLAY_OUT another folder; also stdout) and a screenshot per new screen.
 ##   godot --path engine/godot -s tests/autoplay.gd [-- max_turns [max_missions [campaign:chunk]]]
 ## Environment: AUTOPLAY_FORCE_ONLY (missions given the forced win, e.g. "pd2,dash 11");
 ## AUTOPLAY_FLIGHT_IDLE (frames before the flight window is clicked, 300);
 ## AUTOPLAY_KEEP_LOSSES=1 (a lost doll does not end the mission: its script may fail it,
 ## and the campaign goes on with the failure: PD2 to its next step, DASH as its table says).
 
-const OUT := "user://autoplay"
+var OUT := OS.get_environment("AUTOPLAY_OUT") if OS.get_environment("AUTOPLAY_OUT") != "" else "user://autoplay"
 var MAX_TURNS := 12
 # AUTOPLAY_FORCE=1: the old harness (a mission past MAX_TURNS or with a doll lost given the
 # cleared end code); otherwise the objectives are played and the mission withdrawn
@@ -61,6 +61,8 @@ var same_id := 0
 var same_clicks := 0
 var chose_id := 0
 var chose_same := 0
+var weapon_last := ""
+var weapon_same := 0
 var chose_seen := {}             # a window's rows -> times answered this phase
 var react_tries := {}             # a reaction menu's labels -> the dolls tried on it
 var harness_arms := 0
@@ -271,6 +273,7 @@ func choose(gw) -> void:
 		react_tries[k] = n_try + 1
 		pick = 2 + n_try if 2 + n_try < its.size() else 0
 		why = "react" if pick else "react: none can"
+		weapon_last = ""                # (a new reaction: its picker starts afresh)
 	elif role == "title_list" and ROUTE == "rescue" and route_stage in [1, 2] and not "MIDI" in its:
 		pick = 2 if route_stage == 1 else 0           # START's list: the rescue mission; then the save
 		why = "route: the rescue mission" if route_stage == 1 else "route: the saved campaign"
@@ -298,6 +301,15 @@ func choose(gw) -> void:
 		var ok: Array = gw.get_meta("choices")
 		pick = int(ok[0]) if not ok.is_empty() else -1
 		why = "allowed %s" % str(ok)
+		# (the picker back with the same choices: the weapon reached nothing ("no enemy
+		# seen in range"); a third time it is backed out of)
+		weapon_same = weapon_same + 1 if str(ok) == weapon_last else 0
+		weapon_last = str(ok)
+		if weapon_same >= 2:
+			weapon_same = 0
+			weapon_last = ""
+			pick = -1
+			why = "the same choices again: none reaches"
 	elif role == "command" or role == "units" or role == "arms" or role == "all":
 		# (a menu the driver did not ask for: closed)
 		say("  %s menu not asked for: right click" % role)
@@ -719,6 +731,16 @@ func to_idle(b) -> void:
 			await click_centre(cw, MOUSE_BUTTON_RIGHT)
 			await frames(6)
 			continue
+		# (a fire's picker back after "no enemy seen in range" (0x1AB): cancelled, or the
+		# turn's end would answer it)
+		var pk = null
+		for gw in windows():
+			if gw.role == "weapon":
+				pk = gw
+		if pk != null:
+			await click_centre(pk, MOUSE_BUTTON_RIGHT)
+			await frames(6)
+			continue
 		if b.mode != "":
 			var ms: Vector2 = b._map_size()
 			await click(ms / 2.0, MOUSE_BUTTON_RIGHT)
@@ -809,8 +831,12 @@ func player_phase(b) -> void:
 	var lost := dolls < dolls_at_start and force and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
 	if lost:
 		say("a doll was lost (%d of %d left)" % [dolls, dolls_at_start])
+	if not b.log_hook.is_valid():
+		b.log_hook = func(t): say("    | " + t)
 	if int(b.script_no) == 11:
 		d11_status(b)
+	elif b.campaign == "dash":
+		dash_status(b)
 	var plan := obj_plan(b)
 	if not force and (plan.withdraw or turns > MAX_TURNS):
 		say("  %s: 撤退 (the withdraw)" % ("the objective is done" if plan.withdraw else "%d turns played" % (turns - 1)))
@@ -827,7 +853,8 @@ func player_phase(b) -> void:
 	var w = b.w
 	var units: Array = []
 	for u in 40:
-		if w.active(u) and not w.is_enemy(u):
+		# (only the squad's units open a command menu (0x4EF600): DASH 15's trailers do not)
+		if w.active(u) and not w.is_enemy(u) and u in b.squad:
 			units.append(u)
 	obj_assign_units(b, plan)
 	for u in units:
@@ -841,6 +868,8 @@ func player_phase(b) -> void:
 			var before := [w.pos(u), w.sb(u, 0xE)]
 			if await obj_act(b, u):
 				await to_idle(b)
+			elif b.campaign == "dash" and int(b.script_no) == 15 and u in TRAILERS:
+				break                           # (a trailer: no fight; it waits for its way)
 			else:
 				await act(b, u, plan.hold)
 				await to_idle(b)
@@ -897,6 +926,56 @@ func d11_status(b) -> void:
 		say("  d11: computer's own side (unit:side(x,y)): %s" % " ".join(allies))
 
 
+func dash_status(b) -> void:
+	## (DASH 12, 15, 16, 18) what the mission's end checks read, each player phase
+	var w = b.w
+	var MS = MissionScripts
+	var dolls := []
+	for u in own_units(b):
+		dolls.append("%d(%d,%d)%dAP" % [u, w.pos(u).x, w.pos(u).y, w.sb(u, 0xE)])
+	var comp := 0
+	for o in range(40, 254):
+		if w.active(o) and w.sb(o, 9) > 0 and w.is_enemy(o):
+			comp += 1
+	say("  status: turn %d, dolls %s, computer units on the map %d" % [w.mission_turn, " ".join(dolls), comp])
+	match int(b.script_no):
+		12:
+			var past := 0
+			for o in range(40, 254):
+				if w.active(o) and w.is_enemy(o) and w.sb(o, 9) > 0x3D and w.sb(o, 10) > 0x37:
+					past += 1
+			say("  d12: past (0x3D, 0x37) %d (5 lose), retreat %d, sappers 21 0x%02X/%02X 26 0x%02X/%02X, blasts %d/%d, 0x7D %d 0x7F %d 0x81 %d" % [
+				past, w.ds8(0x50AD76) & 1, w.ds8(0x50AD50), w.ds8(0x50AD51), w.ds8(0x50AD52), w.ds8(0x50AD53),
+				w.ds8(0x50AD8A), w.ds8(0x50AD8C), w.ds8(0x50AD7D), w.ds8(0x50AD7F), w.ds8(0x50AD81)])
+		15:
+			var tr := []
+			for k in range(27, 31):
+				tr.append("%d(%d,%d)->(%d,%d) side %d +0 0x%02X cond %d" % [k, w.sb(k, 9), w.sb(k, 10), w.ub(k, 7), w.ub(k, 8),
+					w.sb(k, 0x36), w.ub(k, 0), w.ub(k, 0xD)])
+			say("  d15: 0x68 0x%02X (bit 0 called, 6 A open, 7 B open, 1-5 away), bridges A 0x%02X/%02X B 0x%02X/%02X, gates blown 0x%02X 0x%02X" % [
+				w.ds8(0x50AD68), w.ds8(0x50AD50), w.ds8(0x50AD51), w.ds8(0x50AD52), w.ds8(0x50AD53), w.ds8(0x50AD64), w.ds8(0x50AD66)])
+			say("  d15: trailers %s" % "; ".join(tr))
+		16:
+			var rg := []
+			for grp in range(12, 20):
+				if MS.g(w, grp, 5):
+					rg.append("%d: +2 0x%02X +0x20 %d +0x21 0x%02X at (%d,%d)" % [grp, MS.g(w, grp, 2), MS.g(w, grp, 0x20), MS.g(w, grp, 0x21),
+						MS.g(w, grp, 0x16), MS.g(w, grp, 0x17)])
+			say("  d16: surveys 0x%02X 0x%02X, self-destruct 0x%02X 0x%02X, blown 0x%02X 0x%02X; rescue groups %s" % [
+				w.ds8(0x50AD6E), w.ds8(0x50AD70), w.ds8(0x50AD72), w.ds8(0x50AD74), w.ds8(0x50AD62), w.ds8(0x50AD64), " | ".join(rg)])
+		18:
+			var held := []
+			for z in MS.m18_zone_hexes():
+				var n := 0
+				for h in z:
+					var o: int = w.O[h.x + 72 * h.y] - 1
+					if o != -1 and w.sb(o, 0x36) == 3:
+						n += 1
+				held.append(n)
+			say("  d18: through %d (21 lose), group 19 +2 0x%02X at (%d,%d) members %d; enemy in the six zones %s" % [
+				(w.ds8(0x50AD5A) >> 1) & 0x1F, MS.g(w, 19, 2), MS.g(w, 19, 0x16), MS.g(w, 19, 0x17), MS.g(w, 19, 5), str(held)])
+
+
 func act(b, u: int, hold := false) -> void:
 	## fire at a spotted enemy in the target map, else move towards the nearest enemy (holding:
 	## the unit stays)
@@ -910,6 +989,13 @@ func act(b, u: int, hold := false) -> void:
 			return
 		await to_idle(b)
 	if hold:
+		# (holding: concealed (entry 9, 6 AP, 3 with the skill), which doubles its cover and
+		# its hiding; firing again gives it away)
+		if not w.ub(u, 0) & 0x20 and w.sb(u, 0xE) >= 6 and await open_menu(b, u):
+			say("  unit %d holds its ground, concealed (AP %d)" % [u, w.sb(u, 0xE)])
+			await click_item(command_window(), 9)
+			await settle_action(b, u)
+			return
 		say("  unit %d holds its ground" % u)
 		return
 	var goal := nearest_enemy(b, u)
@@ -1218,6 +1304,7 @@ func describe() -> String:
 # instead of advancing, and when the objective is done and the mission is withdrawn
 # (撤退: the scripts' withdraw table 0x51F038 gives the end code from what was done).
 
+const TRAILERS := [27, 28, 29, 30]   # (DASH 15: the trailers, the player's once called)
 var obj_assign := {}             # unit -> [kind, hex] (kept from turn to turn)
 var obj_done := {}               # "kind x y" -> true: an action done there (not again)
 var obj_extra := []              # [["goto", hex, unit]]: a doll sent clear (off a charged bridge)
@@ -1226,7 +1313,7 @@ var obj_extra := []              # [["goto", hex, unit]]: a doll sent clear (off
 func own_units(b) -> Array:
 	var out := []
 	for u in 40:
-		if b.w.active(u) and not b.w.is_enemy(u) and b.w.sb(u, 9) > 0:
+		if b.w.active(u) and not b.w.is_enemy(u) and b.w.sb(u, 9) > 0 and u in b.squad:
 			out.append(u)
 	return out
 
@@ -1407,6 +1494,31 @@ func obj_plan(b) -> Dictionary:
 							var p: Vector2i = w.pos(u)
 							if w.H[p.x + 72 * p.y] == 0x1E:
 								tasks.append(["goto", safe_hex(b, u, p), u])
+		15:  # the trailers (units 27-30) wait off the map's play until called by the unit
+			# command "通信 10AP" off the gate hexes (DS:0x50AD68 bit 0); called, they are the
+			# player's (side 0, in the squad) and leave by column 1 (stage 1; bits 1-5 count
+			# them). The gates first: the unit command on a gate's hex (A (0x34, 0x28) bit 6, B
+			# (0x13, 0x1C) bit 7; 20 AP) opens it while its bridge and gate stand; then the
+			# call; then each trailer drives for column 1 (the dolls fight; the trailers never)
+			var gates_left := 0
+			for gk in [1, 0]:
+				var gd: Array = MissionScripts.M15_GATE[gk]
+				if not w.ds8(0x50AD68) & gd[2] and not w.ds8(gd[3]) & 1 and not w.ds8(gd[4]) & 1:
+					tasks.append(["cmd", gd[0]])
+					gates_left += 1
+			if not w.ds8(0x50AD68) & 1:
+				if gates_left == 0:
+					var caller := -1
+					for u in own_units(b):
+						if not u in TRAILERS and w.sb(u, 0xE) >= 10 and not w.pos(u) in [Vector2i(0x34, 0x28), Vector2i(0x13, 0x1C)]:
+							caller = u
+							break
+					if caller != -1:
+						tasks.append(["cmd", w.pos(caller), caller])
+			else:
+				for k in TRAILERS:
+					if w.active(k) and w.sb(k, 9) > 0:
+						tasks.append(["exit", edge_hex(b, k, 1), k])
 		12, 14, 18:      # hold until the script ends the mission
 			hold = true
 	var out := []
@@ -1466,6 +1578,8 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 		for u in own_units(b):
 			if obj_assign.has(u) or (t[0] == "charge" and charge_pocket(w, u) == -1):
 				continue
+			if int(b.script_no) == 15 and u in TRAILERS:
+				continue
 			var p: Vector2i = w.pos(u)
 			var d: int = w.hexdist(p.x, p.y, t[1].x, t[1].y)
 			if d < bd:
@@ -1500,6 +1614,16 @@ func obj_act(b, u: int) -> bool:
 			return true
 	match t[0]:
 		"cmd", "cmd_near":
+			if int(b.script_no) == 15:
+				# (DASH 15: the plan reads the game's flags, so a command is not marked done:
+				# its task goes when the flag is set; a gate wants 20 AP, the call 10)
+				var need := 10 if t.size() > 2 else 20
+				if w.sb(u, 0xE) < need:
+					say("  unit %d waits on its %s at (%d, %d): %d AP, %d needed" % [u, t[0], h.x, h.y, w.sb(u, 0xE), need])
+					return true                 # (it stays on its hex)
+				await do_command(b, u)
+				obj_assign.erase(u)
+				return true
 			await do_command(b, u)
 		"charge":
 			var need := charge_ap(w, u)
@@ -1636,7 +1760,8 @@ func settle_action(b, u: int, status_rows := -1) -> void:
 			quiet = 0
 			continue
 		quiet += 1
-		if not b.busy and quiet > 15:
+		# (a script's box comes a moment later: the battle waits on it (waiting_on))
+		if not b.busy and b.waiting_on == "" and quiet > 15:
 			return
 
 
