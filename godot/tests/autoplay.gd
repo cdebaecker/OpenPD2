@@ -16,7 +16,8 @@ extends SceneTree
 ##
 ## Output: user://autoplay/log.txt (also stdout) and a screenshot per new screen.
 ##   godot --path engine/godot -s tests/autoplay.gd [-- max_turns [max_missions [campaign:chunk]]]
-## Environment: AUTOPLAY_FLIGHT_IDLE (frames before the flight window is clicked, 300);
+## Environment: AUTOPLAY_FORCE_ONLY (missions given the forced win, e.g. "pd2,dash 11");
+## AUTOPLAY_FLIGHT_IDLE (frames before the flight window is clicked, 300);
 ## AUTOPLAY_KEEP_LOSSES=1 (a lost doll does not end the mission: its script may fail it,
 ## and the campaign goes on with the failure: PD2 to its next step, DASH as its table says).
 
@@ -25,6 +26,10 @@ var MAX_TURNS := 12
 # AUTOPLAY_FORCE=1: the old harness (a mission past MAX_TURNS or with a doll lost given the
 # cleared end code); otherwise the objectives are played and the mission withdrawn
 var FORCE := OS.get_environment("AUTOPLAY_FORCE") != ""
+# AUTOPLAY_FORCE_ONLY="dash 11,pd2 3": the old harness for those missions only (campaign and
+# script number, as the log's "turn n (dash 11)", or a whole campaign: "pd2"); the others
+# played
+var FORCE_ONLY := OS.get_environment("AUTOPLAY_FORCE_ONLY").split(",", false)
 var MAX_MISSIONS := 40
 # AUTOPLAY_ROUTE: "scenario:<mission>" (the title's scenario select, that mission), "rescue"
 # (a campaign played until a DASH sortie has a badly hurt ground crew: saved from the sortie,
@@ -365,6 +370,8 @@ var ended_battle := 0            # the battle whose end was logged
 func step() -> bool:
 	## one action if something asks for one; false when nothing did
 	var b0 = battle()
+	if b0 != null and not b0.end_code_hook.is_valid():
+		b0.end_code_hook = forced_end.bind(b0)
 	if b0 != null and b0.mission_over and b0.get_instance_id() != ended_battle:
 		ended_battle = b0.get_instance_id()
 		say("battle over: end code 0x%X, debrief result %d, mode word %d" % [b0.end_code, b0.debrief_result,
@@ -751,6 +758,22 @@ func open_menu(b, u: int) -> bool:
 	return await until(func(): return command_window() != null, 120)
 
 
+func forced_mission(b) -> bool:
+	var key := "%s %d" % [b.campaign, b.script_no]
+	return FORCE or Array(FORCE_ONLY).any(func(k): return k.strip_edges() in [key, str(b.campaign)])
+
+
+func forced_end(code: int, b) -> int:
+	## (the battle's end_code_hook) a forced mission's failure (0x82), also one before any
+	## player phase (its transports shot down, a sortie with no rescue unit), cleared: 0x80
+	if code != 0x82 or not forced_mission(b) or OS.get_environment("AUTOPLAY_KEEP_LOSSES") != "":
+		return code
+	forced += 1
+	forced_now = true
+	say("FORCED WIN at the mission's end (%s %d: 0x82 given as 0x80)" % [b.campaign, b.script_no])
+	return 0x80
+
+
 func begin_mission(b) -> bool:
 	## a new mission's battle (also one that ends before its first player phase, as a
 	## transport shot down in the approach): false when it is the current one
@@ -782,13 +805,14 @@ func player_phase(b) -> void:
 		if b.w.active(u) and not b.w.is_enemy(u):
 			dolls += 1
 	dolls_at_start = maxi(dolls_at_start, dolls)
-	var lost := dolls < dolls_at_start and FORCE and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
+	var force := forced_mission(b)
+	var lost := dolls < dolls_at_start and force and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
 	if lost:
 		say("a doll was lost (%d of %d left)" % [dolls, dolls_at_start])
 	if int(b.script_no) == 11:
 		d11_status(b)
 	var plan := obj_plan(b)
-	if not FORCE and (plan.withdraw or turns > MAX_TURNS):
+	if not force and (plan.withdraw or turns > MAX_TURNS):
 		say("  %s: 撤退 (the withdraw)" % ("the objective is done" if plan.withdraw else "%d turns played" % (turns - 1)))
 		await do_withdraw(b)
 		return

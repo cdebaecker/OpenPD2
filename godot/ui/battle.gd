@@ -8135,6 +8135,7 @@ func _withdraw() -> void:
 	_end_mission(code, true)
 
 
+var end_code_hook: Callable       # (tests: the end code given to the debrief, a harness's forced win)
 func _end_mission(code: int, exited := false) -> void:
 	## mission_loop's exit (Debrief.mission_exit: the mission's end, 0x4373B0 / 0x4374C0),
 	## then game_mode_loop: a result from 0x80 up (but 0x81) goes to the debrief 0x48FA40
@@ -8144,6 +8145,8 @@ func _end_mission(code: int, exited := false) -> void:
 	mission_over = true
 	if not exited:
 		code = Debrief.mission_exit(w, code)
+	if end_code_hook.is_valid():
+		code = end_code_hook.call(code)
 	end_code = code
 	say("[b]%s[/b]" % uif("UI_MISSION_END", ["0x%X" % code]))
 	w.set_ds16(0x50AD90, rng.state)            # random()'s word goes into the save
