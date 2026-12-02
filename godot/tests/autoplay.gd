@@ -4,8 +4,11 @@ extends SceneTree
 ## driver reads the live windows to decide where to click: the waiting windows are
 ## clicked on, the lists answered by their role (a logged default otherwise), the title's,
 ## the plan's, the sortie's and the panel's regions clicked at their centres, and in the
-## battle each doll fires at a spotted enemy in its target map or moves towards the
-## nearest enemy, then the turn is ended (終了). It starts a new PD2 campaign, plays on
+## battle each doll takes its best shot (hit chance x mean damage against the target's
+## condition left: damaged targets first), else moves to the best hex of its move map (a
+## shot from there, few spotted enemies in reach, cover, the squad close) or, hurt, pulls
+## back and conceals; with no enemy in sight it heads for the nearest one; then the turn
+## is ended (終了). It starts a new PD2 campaign, plays on
 ## through the hand-over into DASH, and stops at the title again (the ending or a game over).
 ##
 ## Harness shortcuts (logged, not input): the view is scrolled onto a hex before clicking
@@ -804,6 +807,7 @@ func begin_mission(b) -> bool:
 	mission_battle = b.get_instance_id()
 	obj_assign = {}
 	obj_done = {}
+	_ranges = {}
 	mission_key = "%s %d" % [b.campaign, b.script_no]
 	turns = 0
 	dolls_at_start = 0
@@ -976,18 +980,274 @@ func dash_status(b) -> void:
 				(w.ds8(0x50AD5A) >> 1) & 0x1F, MS.g(w, 19, 2), MS.g(w, 19, 0x16), MS.g(w, 19, 0x17), MS.g(w, 19, 5), str(held)])
 
 
+# --- tactics (the driver's own choices: no rule of the game; read-only, no random draw) ---
+
+const RETREAT_COND := 35         # a doll at this condition or less pulls back
+const MIN_HIT := 25              # a shot below this chance is not worth its AP
+
+
+func dmg_mean(w, s: int, slot: int, t: int, mode: int) -> float:
+	## Fire.fire_damage's mean (0x413A90), without its draws
+	var wh: int = w.warhead(s, slot)
+	var dclass: int = Fire.DAMAGE_CLASS[w.armour(t)][wh]
+	var a: int = Fire.attack_power(w, s, slot, t, mode)
+	if a == 0:
+		return 0.0
+	var div: int = Fire.cover_divisor(w, t, dclass)
+	var arm: int = w.umachine(t, 5 if w.unit_class(s) > 1 else 4)
+	var cd: int = Pd2World.s8(w.ucrew(t, 13))
+	var d: float
+	if dclass == 200:
+		var n: int = (((a - cd) / div) * (100 - arm)) / 100
+		d = 0.75 * maxi(0, n - 1)
+	else:
+		d = ((a - cd) * (100 - arm) * dclass) / 10000.0 + 0.5
+	if w.sb(t, 0x36) >= 3:
+		var c: int = w.ub(t, 0xD)
+		d *= 2.0 if c < 11 else (1.5 if c < 21 else 1.0)
+	return maxf(d, 1.0)
+
+
+func hit_pct(w, s: int, t: int, slot: int, mode: int) -> int:
+	if w.weapon_range(s, slot) == 0:
+		return 0
+	var terms: Dictionary = Fire.hit_terms(w, s, t, slot, mode, -1)
+	if terms.has("error"):
+		return 0
+	return maxi(0, Fire.hit_chance(terms))
+
+
+func shot_value(w, u: int, slot: int, t: int, mode: int) -> float:
+	## the share of the target's condition one shot takes, on average (a kill counts
+	## double): damaged targets come first, so the dolls finish what they hit
+	var h := hit_pct(w, u, t, slot, mode)
+	if h < MIN_HIT:
+		return 0.0
+	var cond: int = maxi(1, w.ub(t, 0xD))
+	var dm := dmg_mean(w, u, slot, t, mode)
+	var frac := minf(1.0, dm / cond)
+	var v := (h / 100.0) * frac * (2.0 if dm >= cond else 1.0)
+	# (a target that shoots back weighs more than one that cannot)
+	if Ai.ai_longest_range(w, t) > 0:
+		v *= 1.3
+	return v
+
+
+var shot_why := {}               # best_shot's refusals (logged)
+
+func best_shot(b, u: int, targets: Array) -> Array:
+	## [slot, target, value] of the best shot from where the doll stands, or [-1, -1, 0]
+	var w = b.w
+	var mode: int = b.FIRE_MODES["fire"]
+	var ok: Array = Action.weapon_choices(w, u, mode, 0)
+	var best := [-1, -1, 0.0]
+	shot_why = {}
+	var back := return_fire(b, u)
+	for k in ok:
+		var slot := int(k)
+		if slot >= 4 or Move.fire_ap(w, u, slot, mode) > w.sb(u, 0xE):
+			shot_why["ap/slot"] = shot_why.get("ap/slot", 0) + 1
+			continue
+		var fm = Action.fire_target_map(w, u, slot, mode)
+		var ap: int = maxi(1, Move.fire_ap(w, u, slot, mode))
+		for o in targets:
+			var h: Vector2i = w.pos(o)
+			if fm.cell(h.x, h.y) != 1 or Action.fire_check(w, u, slot, mode, h.x, h.y)[0] == Action.FIRE_REFUSED:
+				shot_why["map"] = shot_why.get("map", 0) + 1
+				continue
+			# (an area weapon (launcher +9 & 7, Action.player_fire) hits every unit in its
+			# blast, the shooter too: none of the squad in it; each other enemy in it adds)
+			var r: int = w.launcher(w.launcher_id(u, slot), 9) & 7
+			var v := shot_value(w, u, slot, o, mode)
+			var own_hit := false
+			if r > 0:
+				for q in Ai.blast_area(w, h.x, h.y, r):
+					var occ: int = w.O[q.x + 72 * q.y] - 1
+					if occ == -1 or occ == o:
+						continue
+					if not w.is_enemy(occ):
+						own_hit = true
+					elif occ in targets:
+						v += 0.5 * shot_value(w, u, slot, occ, mode)
+			if own_hit:
+				shot_why["own in blast"] = shot_why.get("own in blast", 0) + 1
+				continue
+			if v <= 0.0:
+				shot_why["hit %d%%" % hit_pct(w, u, o, slot, mode)] = 1
+				continue
+			# (the return fire it draws (Action.player_fire -> Move.ai_reactions): a shot
+			# that costs the doll more of its condition than it takes off the target is
+			# left, unless it likely kills)
+			var kill: bool = dmg_mean(w, u, slot, o, mode) >= w.ub(o, 0xD) and hit_pct(w, u, o, slot, mode) >= 50
+			if v < 0.7 * back and not kill:
+				shot_why["return fire %.2f > %.2f" % [back, v]] = 1
+				continue
+			# (per AP: the shots the doll can afford)
+			v *= mini(4, w.sb(u, 0xE) / ap)
+			if v > best[2]:
+				best = [slot, o, v]
+	return best
+
+
+func return_fire(b, u: int) -> float:
+	## the share of u's condition the reactions to its shot take, on average: each
+	## reaction candidate (Sight.reaction_candidates) fires with 0x80's chance (80% for
+	## a shot, Move.ai_reactions) its reaction weapon (Move.reaction_weapon)
+	var w = b.w
+	var loss := 0.0
+	for r in Sight.reaction_candidates(w, u, b.alert, w.units.size() / 55):
+		var slot: int = Move.reaction_weapon(w, r, u)
+		if slot == -1:
+			continue
+		var p := 1.0 if w.ub(r, 0xD) < 40 else 0.8
+		loss += p * hit_pct(w, r, u, slot, 5) / 100.0 * dmg_mean(w, r, slot, u, 5)
+	return loss / maxi(1, w.ub(u, 0xD))
+
+
+func cover_at(w, u: int, h: Vector2i) -> int:
+	## the hit chance's cover term for this unit at h (Fire.hit_terms, not concealed)
+	return w.terrain[608 + 16 * (5 + w.unit_class(u)) + w.terrain[w.layer(w.T, h.x, h.y)]]
+
+
+var _ranges := {}
+
+func threat_at(b, h: Vector2i, foes: Array) -> float:
+	## the spotted enemies that reach h: in range now (1.0), a step or two short (0.5)
+	var w = b.w
+	var t := 0.0
+	for o in foes:
+		if not _ranges.has(o):
+			_ranges[o] = Ai.ai_longest_range(w, o)
+		var r: int = _ranges[o]
+		if r <= 0:
+			continue
+		var q: Vector2i = w.pos(o)
+		var d: int = w.hexdist(h.x, h.y, q.x, q.y)
+		if d <= r:
+			t += 1.0
+		elif d <= r + 2:
+			t += 0.5
+	return t
+
+
+func reach_value(b, u: int, h: Vector2i, ap_left: int, foes: Array) -> float:
+	## from h with ap_left: the best shot's rough value (range only, no sight line)
+	var w = b.w
+	var mode: int = b.FIRE_MODES["fire"]
+	var best := 0.0
+	for slot in 4:
+		if w.launcher_id(u, slot) == -1:
+			continue
+		var ap: int = Move.fire_ap(w, u, slot, mode)
+		var r: int = w.weapon_range(u, slot)
+		if ap <= 0 or ap > ap_left or r <= 0 or Move.final_attack(w, u, slot, false) == 0:
+			continue
+		for o in foes:
+			if w.unit_class(o) >= 2:
+				continue
+			var q: Vector2i = w.pos(o)
+			if w.hexdist(h.x, h.y, q.x, q.y) <= r:
+				best = maxf(best, shot_value(w, u, slot, o, mode) * mini(4, ap_left / ap))
+	return best
+
+
+func doll_spread(b, u: int, h: Vector2i) -> int:
+	## hexes from h to the nearest other doll beyond 4 (the squad keeps together)
+	var w = b.w
+	var nd := 99
+	for k in own_units(b):
+		if k != u:
+			var q: Vector2i = w.pos(k)
+			nd = mini(nd, w.hexdist(h.x, h.y, q.x, q.y))
+	return 0 if nd == 99 else maxi(0, nd - 4)
+
+
+func pick_hex(b, u: int, foes: Array, retreat: bool, goal: Vector2i) -> Vector2i:
+	## the destination with the best score among the move map's (the doll's own hex
+	## included): a shot to take from there, little threat, good cover, the squad close,
+	## the goal nearer; pulling back: threat and cover only
+	var w = b.w
+	var at: Vector2i = w.pos(u)
+	var ap: int = w.sb(u, 0xE)
+	var score := func(h: Vector2i, cost: int) -> float:
+		var thr := threat_at(b, h, foes)
+		var cov := cover_at(w, u, h)
+		if retreat:
+			return -40.0 * thr + 2.0 * cov - 0.2 * cost
+		var s := 60.0 * reach_value(b, u, h, ap - cost, foes) - 15.0 * thr + 1.5 * cov - 3.0 * doll_spread(b, u, h)
+		if goal.x >= 0:
+			s -= 2.0 * w.hexdist(h.x, h.y, goal.x, goal.y)
+		return s
+	var best := at
+	var bs: float = score.call(at, 0)
+	if b.mm == null:
+		return at
+	for d in b.move_dests:
+		var h: Vector2i = d
+		var c: int = b.mm.cell(h.x, h.y)
+		if c < 0 or c == 0xFF:
+			continue
+		var s: float = score.call(h, c)
+		if s > bs + 0.01:
+			bs = s
+			best = h
+	return best
+
+
+func conceal(b, u: int, why: String) -> bool:
+	var w = b.w
+	if w.ub(u, 0) & 0x20 or w.sb(u, 0xE) < 6:
+		return false
+	if not await open_menu(b, u):
+		return false
+	say("  unit %d conceals itself (%s, AP %d)" % [u, why, w.sb(u, 0xE)])
+	await click_item(command_window(), 9)
+	await settle_action(b, u)
+	return true
+
+
 func act(b, u: int, hold := false) -> void:
-	## fire at a spotted enemy in the target map, else move towards the nearest enemy (holding:
-	## the unit stays)
+	## the best shot from where it stands (focus on damaged targets); hurt: pull back to
+	## cover; else to the best hex (a shot from there, low threat, cover, the squad close),
+	## and concealed when it stays
 	var w = b.w
 	var targets := spotted_enemies(b)
 	if int(b.script_no) == 8:
 		# (mission 8: units 40-45 first)
 		targets.sort_custom(func(a, c): return (a >= 40 and a < 46) and not (c >= 40 and c < 46))
-	if not targets.is_empty():
-		if await try_fire(b, u, targets):
+	var hurt: bool = w.ub(u, 0xD) <= RETREAT_COND
+	if not targets.is_empty() and not (hurt and threat_at(b, w.pos(u), targets) > 0):
+		var bs := [-1, -1, 0.0]
+		if int(b.script_no) == 8:
+			# (mission 8: units 40-45 first)
+			bs = best_shot(b, u, targets.filter(func(o): return o >= 40 and o < 46))
+		if bs[0] < 0:
+			bs = best_shot(b, u, targets)
+		if bs[0] < 0:
+			say("  unit %d: no shot worth taking at %d spotted (%s)" % [u, targets.size(), str(shot_why)])
+		if bs[0] >= 0:
+			if await try_fire(b, u, [bs[1]], bs[0]):
+				return
+			await to_idle(b)
+	if not targets.is_empty() and not hold:
+		# (enemies in sight: the best hex)
+		if not await open_menu(b, u):
 			return
-		await to_idle(b)
+		await click_item(command_window(), 1)             # 通常 (normal move)
+		await until(func(): return b.mode == "move", 120)
+		var goal := nearest_enemy(b, u)
+		var h: Vector2i = pick_hex(b, u, targets, hurt, goal) if b.mode == "move" else w.pos(u)
+		if h == w.pos(u):
+			await to_idle(b)
+			await conceal(b, u, "pulled back" if hurt else "its hex is the best")
+			return
+		say("  unit %d %s (%d, %d) -> (%d, %d): threat %.1f -> %.1f, cover %d -> %d" % [u, "pulls back" if hurt else "moves",
+			w.pos(u).x, w.pos(u).y, h.x, h.y, threat_at(b, w.pos(u), targets), threat_at(b, h, targets), cover_at(w, u, w.pos(u)), cover_at(w, u, h)])
+		await click(await map_point(b, h))
+		await frames(6)
+		await answer_question(b, "move")
+		await until(func(): return not b.busy, 3000)
+		return
 	if hold:
 		# (holding: concealed (entry 9, 6 AP, 3 with the skill), which doubles its cover and
 		# its hiding; firing again gives it away)
@@ -1026,7 +1286,7 @@ func marked_hex(b, u: int) -> Vector2i:
 	return best
 
 
-func try_fire(b, u: int, targets: Array) -> bool:
+func try_fire(b, u: int, targets: Array, want_slot := -1) -> bool:
 	if not await open_menu(b, u):
 		return false
 	await click_item(command_window(), 3)             # 射撃 (normal fire)
@@ -1053,6 +1313,8 @@ func try_fire(b, u: int, targets: Array) -> bool:
 		if fits:
 			slot = int(k)
 			break
+	if want_slot >= 0 and want_slot in ok.map(func(x): return int(x)):
+		slot = want_slot
 	for gw in windows():
 		if gw.role == "weapon":
 			if slot < 0:

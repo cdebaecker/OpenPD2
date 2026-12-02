@@ -5898,7 +5898,11 @@ func _fire_done(u: int, before: Dictionary) -> void:
 	for q in w.n_units:
 		if w.ub(q, 0xD) < before[q]:
 			hit = true
-			say("%s hits %s: %d damage" % [unit_name(u), unit_name(q), before[q] - w.ub(q, 0xD)])
+			if w.is_enemy(q) == w.is_enemy(u):
+				# (its own side: the return fire on it (Move.ai_reactions) or its blast)
+				say("%s takes %d damage" % [unit_name(q), before[q] - w.ub(q, 0xD)])
+			else:
+				say("%s hits %s: %d damage" % [unit_name(u), unit_name(q), before[q] - w.ub(q, 0xD)])
 	if not hit:
 		say("%s fires: no hit." % unit_name(u))
 	# cmd_fire's target loop goes on while the AP, the rounds and the unit last (option
