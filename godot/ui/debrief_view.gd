@@ -607,10 +607,12 @@ func play() -> void:
 					await _fade(1.0)
 					var gw := _text_window(0, 0, 0x1F, 0x14, 1, false)
 					for id in data:
-						var t: String = GameData.debrief_text(battle.campaign, int(id))
+						# as written: each text's 0x0C clears the window and its '@' waits
+						# (a stripped text ran on after the last one and wrapped mid-word)
+						var t := GameData.debrief_raw(battle.campaign, int(id))
 						if GameWindow.translated(t):
-							t = GameWindow.fit(t, 0x1F)
-						await gw.print_text(t)
+							t = GameWindow.fit(t.replace("\r", "\n"), 0x1F)
+						await gw.print_text(SortieView.fmt(t, []))
 					await _fade(0.0)
 					_clear_windows()
 				else:

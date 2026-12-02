@@ -51,6 +51,21 @@ import missions  # noqa: E402
 import pd2dt     # noqa: E402
 import pd2exe    # noqa: E402
 import pac       # noqa: E402
+import codecs    # noqa: E402
+
+
+def _win932(e):
+    """cp932 decoding as Windows does it for the game's TextOut (MultiByteToWideChar 932):
+    a lead byte and its trail byte with no character (RMES 0x66's 86 A2) are one '・'
+    (U+30FB), not '?' and a half-width kana"""
+    b = e.object
+    if 0x81 <= b[e.start] <= 0x9F or 0xE0 <= b[e.start] <= 0xFC:
+        if e.start + 1 < len(b) and 0x40 <= b[e.start + 1] <= 0xFC and b[e.start + 1] != 0x7F:
+            return ('・', e.start + 2)
+    return ('�', e.start + 1)
+
+
+codecs.register_error('win932', _win932)
 
 KNOWN = json.load(open(os.path.join(HERE, 'versions.json'), encoding='utf-8'))
 CAMPAIGNS = ('pd2', 'dash')
@@ -291,7 +306,7 @@ def _exe_str(exe, va):
     n = 0
     while n < 160 and exe_va(exe, va + n, 1) != b'\0':
         n += 1
-    return exe_va(exe, va, n).decode('cp932', 'replace')
+    return exe_va(exe, va, n).decode('cp932', 'win932')
 
 
 def _map_chg(game, camp):
@@ -418,14 +433,14 @@ def export_messages(game, out):
             entries = []
             for c in pd2dt.split_pck(open(fs[name], 'rb').read()):
                 dc = pd2dt.decode_chunk(c)
-                entries.append([t.decode('cp932', 'replace') for t in dc.split(b'\0')] if dc else [])
+                entries.append([t.decode('cp932', 'win932') for t in dc.split(b'\0')] if dc else [])
             doc[key] = entries
         if 'RMES.SLD' in fs:
             dc = pd2dt.decode_chunk(open(fs['RMES.SLD'], 'rb').read())
-            doc['rmes'] = [t.decode('cp932', 'replace') for t in dc.split(b'\0')] if dc else []
+            doc['rmes'] = [t.decode('cp932', 'win932') for t in dc.split(b'\0')] if dc else []
         if 'MES0.SLD' in fs:          # the title's notes (0x471990 loads it; message_text reads it there)
             dc = pd2dt.decode_chunk(open(fs['MES0.SLD'], 'rb').read())
-            doc['mes0'] = [t.decode('cp932', 'replace') for t in dc.split(b'\0')] if dc else []
+            doc['mes0'] = [t.decode('cp932', 'win932') for t in dc.split(b'\0')] if dc else []
         os.makedirs(os.path.join(out, camp), exist_ok=True)
         with open(os.path.join(out, camp, 'messages.json'), 'w', encoding='utf-8') as f:
             json.dump(doc, f, ensure_ascii=False)

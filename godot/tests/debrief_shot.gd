@@ -37,6 +37,35 @@ func _init() -> void:
 		root.get_viewport().get_texture().get_image().save_png("%s_card.png" % args[1])
 		quit(0)
 		return
+	if args.size() > 3 and args[3] == "ending":
+		# PD2's ending text (step 10: RMES 0x66-0x69 over end0.pac): a picture at each wait
+		# for a click, <prefix>_ending1.png .. (the cards that follow are not taken)
+		b.w.set_ds16(0x50AD8E, 10)
+		var v = load("res://ui/debrief_view.gd").new()
+		v.battle = b
+		v.screens = [["ending", [0x66, 0x67, 0x68, 0x69]]]
+		b._win_root().add_child(v)
+		v.play()
+		for k in 5:
+			var gw = null
+			for i in 900:
+				await process_frame
+				for c in v.get_children():
+					if c.get("_waiting") and c.role != "debrief_list":
+						gw = c
+				if gw and v._bright >= 1.0:
+					break
+			if gw == null:
+				break
+			for i in 10:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			root.get_viewport().get_texture().get_image().save_png("%s_ending%d.png" % [args[1], k + 1])
+			gw.outside(MOUSE_BUTTON_LEFT)
+			for i in 5:
+				await process_frame
+		quit(0)
+		return
 	if args.size() > 3 and args[3] in ["items", "recruits", "handover"]:
 		# the new step's screens over kabe0.pac: the new items (machines 0-1, launchers 0-1,
 		# rounds 0-1) or the recruits (crews 1-4); args[4] clicks taken first
