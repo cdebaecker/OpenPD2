@@ -785,6 +785,8 @@ func player_phase(b) -> void:
 	var lost := dolls < dolls_at_start and FORCE and OS.get_environment("AUTOPLAY_KEEP_LOSSES") == ""
 	if lost:
 		say("a doll was lost (%d of %d left)" % [dolls, dolls_at_start])
+	if int(b.script_no) == 11:
+		d11_status(b)
 	var plan := obj_plan(b)
 	if not FORCE and (plan.withdraw or turns > MAX_TURNS):
 		say("  %s: 撤退 (the withdraw)" % ("the objective is done" if plan.withdraw else "%d turns played" % (turns - 1)))
@@ -809,7 +811,7 @@ func player_phase(b) -> void:
 			break
 		# (again while it has AP and its last action changed something: a move halted by a
 		# sighting goes on)
-		for again in 3:
+		for again in 12:
 			if b.mission_over or not w.active(u) or w.sb(u, 0xE) < 4:
 				break
 			var before := [w.pos(u), w.sb(u, 0xE)]
@@ -834,6 +836,41 @@ func player_phase(b) -> void:
 			break
 	# the computer's phase: until the player's next phase or the mission's end
 	await until(func(): return b.mission_over or not is_instance_valid(b) or (not b.busy and b.hex_pick.is_empty()), 20000)
+
+
+func d11_status(b) -> void:
+	## (DASH 11) the escaped count (DS:0x50AD62; 20 lose), the computer's units by column
+	## band, the division's call, the bridges' and dam's state, the dolls' hexes
+	var w = b.w
+	if not b.log_hook.is_valid():
+		b.log_hook = func(t): say("    | " + t)
+	var bands := [0, 0, 0, 0, 0, 0, 0, 0]
+	var n := 0
+	var allies := []
+	for o in range(40, 254):
+		if w.active(o) and w.sb(o, 9) > 0:
+			if not w.is_enemy(o):
+				allies.append("%d:%d(%d,%d)" % [o, w.sb(o, 0x36), w.sb(o, 9), w.sb(o, 10)])
+				continue
+			n += 1
+			bands[mini(7, w.sb(o, 9) / 9)] += 1
+	var dolls := []
+	for u in own_units(b):
+		dolls.append("%d(%d,%d)" % [u, w.pos(u).x, w.pos(u).y])
+	say("  d11: escaped %d, computer %d by 9-col band %s, call %d, A %s B %s dam 0x%02X; dolls %s" % [
+		w.ds8(0x50AD62), n, str(bands), w.ds8(0x50AD60) & 1,
+		"down" if w.ds8(0x50AD56) & 0x80 else ("set" if w.ds8(0x50AD50) & 1 else "-"),
+		"down" if w.ds8(0x50AD57) & 0xF else ("set" if w.ds8(0x50AD52) & 1 else "-"),
+		w.ds8(0x50AD54), " ".join(dolls)])
+	var groups := []
+	for gg in range(0x13, 0x40):
+		if Flight.group_alive(w, gg):
+			groups.append("%d:(%d,%d)" % [gg, MissionScripts.g(w, gg, 0x16), MissionScripts.g(w, gg, 0x17)])
+	say("  d11: the division (group 19) at (%d, %d), its step counter +0x1D %d (turn %d)" % [
+		MissionScripts.g(w, 0x13, 0x16), MissionScripts.g(w, 0x13, 0x17), MissionScripts.g(w, 0x13, 0x1D), w.mission_turn])
+	say("  d11: camera (%d, %d); groups %s" % [w.ds8(0x50AD95), w.ds8(0x50AD97), " ".join(groups)])
+	if not allies.is_empty():
+		say("  d11: computer's own side (unit:side(x,y)): %s" % " ".join(allies))
 
 
 func act(b, u: int, hold := false) -> void:
@@ -1185,6 +1222,17 @@ func charge_pocket(w, u: int) -> int:
 	return -1
 
 
+func charge_ap(w, u: int) -> int:
+	## the AP of setting the charge pocket's explosives (its menu entry)
+	var p := charge_pocket(w, u)
+	if p == -1:
+		return 0
+	for e in Pockets.pocket_menu(w, u, p):
+		if int(e[0]) == Pockets.SET:
+			return int(e[1])
+	return 0
+
+
 func is_standable(w, h: Vector2i) -> bool:
 	## a ground machine (category 0) can stand there (its move cost is not 0)
 	var g: int = h.x + 72 * h.y
@@ -1430,7 +1478,15 @@ func obj_act(b, u: int) -> bool:
 		"cmd", "cmd_near":
 			await do_command(b, u)
 		"charge":
+			var need := charge_ap(w, u)
+			if w.sb(u, 0xE) < need:
+				say("  unit %d waits on its charge at (%d, %d): %d AP, %d needed" % [u, h.x, h.y, w.sb(u, 0xE), need])
+				return false
+			var ap0: int = w.sb(u, 0xE)
 			await do_charge(b, u)
+			if w.sb(u, 0xE) == ap0:
+				say("  unit %d: the charge was not set" % u)
+				return false
 			if int(b.script_no) == 11 and h.y in [0x24, 0x3A]:
 				# (DASH 11: a bridge's charge destroys what stands on it: the doll moves clear)
 				obj_extra.append(["goto", safe_hex(b, u, h), u])

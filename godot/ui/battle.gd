@@ -152,6 +152,16 @@ class SandboxHooks extends AiTurnHooks:
 			return Action.reaction_shot(w, rng, b, s, t, f, self, easy)
 		return Move.ai_reactions(w, rng, reactors, u, flag, shot)
 
+	func fire(u: int, slot: int, x: int, y: int) -> int:
+		# (engine-side: the shot logged, for the battle log and the tests)
+		var o := w.O[x + 72 * y] - 1 if w.on_map(x, y) else -1
+		var hp0 := w.ub(o, 0xD) if o >= 0 else 0
+		var res := super(u, slot, x, y)
+		battle.say("%s fires (slot %d) at %s (%d, %d): %s" % [battle.unit_name(u), slot,
+				battle.unit_name(o) if o >= 0 else "-", x, y,
+				"%d damage" % (hp0 - w.ub(o, 0xD)) if o >= 0 else "no unit"])
+		return res
+
 	func melee(u: int, o: int) -> int:
 		var res := Melee.melee(w, rng, u, o, battle.alert, easy)
 		battle.say("%s charges %s: %s" % [battle.unit_name(u), battle.unit_name(o),
@@ -3769,12 +3779,15 @@ func _build_hud() -> void:
 	panel_refresh()
 
 
+var log_hook: Callable             # (tests: each battle log line)
 func say(t: String) -> void:
 	if OS.get_thread_caller_id() != OS.get_main_thread_id():
 		call_deferred("say", t)
 		return
 	if log_box:
 		log_box.append_text(t + "\n")
+	if log_hook.is_valid():
+		log_hook.call(t)
 
 
 func unit_name(u: int) -> String:
