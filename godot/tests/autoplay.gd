@@ -808,8 +808,22 @@ func nearest_enemy(b, u: int) -> Vector2i:
 func open_menu(b, u: int) -> bool:
 	var h: Vector2i = b.w.pos(u)
 	var p := await map_point(b, h)
+	# (the last command still running, or its question come late (a mission command's
+	# script asks after its animation): settled first, the map takes no click till then)
+	if b.busy or question(b) != null:
+		say("  (unit %d waits: the last command still running%s)" % [u, ", its question open" if question(b) != null else ""])
+		await settle_action(b, u)
 	await click(p)
-	return await until(func(): return command_window() != null, 120)
+	if await until(func(): return command_window() != null, 120):
+		return true
+	# (why: the hex the click found, its occupant, and the control under the cursor: a window
+	# left open takes the map's clicks)
+	var at: Vector2i = b.hex_at(b.view_tl() + p / b.cam.zoom)
+	var c = b.get_viewport().gui_get_hovered_control()
+	say("  (menu miss: unit %d at %s, click %s on hex %s holding %d, busy %s, mode '%s', under the cursor %s, windows %s)" % [u, h, p, at,
+		b.w.O[at.x + 72 * at.y] - 1, b.busy, b.mode, c.get_path() if c else "the map",
+		str(windows().map(func(g): return "%s%s" % [g.role, g.get_global_rect()]))])
+	return false
 
 
 func forced_mission(b) -> bool:
@@ -1238,6 +1252,9 @@ func conceal(b, u: int, why: String) -> bool:
 		return false
 	say("  unit %d conceals itself (%s, AP %d)" % [u, why, w.sb(u, 0xE)])
 	await click_item(command_window(), 9)
+	# (its question, 0x1B0 at the cursor, comes after the menu closes: answered here, or it
+	# stays over the map and takes the next unit's click)
+	await answer_question(b, "conceal")
 	await settle_action(b, u)
 	return true
 
@@ -1287,10 +1304,7 @@ func act(b, u: int, hold := false) -> void:
 	if hold:
 		# (holding: concealed (entry 9, 6 AP, 3 with the skill), which doubles its cover and
 		# its hiding; firing again gives it away)
-		if not w.ub(u, 0) & 0x20 and w.sb(u, 0xE) >= 6 and await open_menu(b, u):
-			say("  unit %d holds its ground, concealed (AP %d)" % [u, w.sb(u, 0xE)])
-			await click_item(command_window(), 9)
-			await settle_action(b, u)
+		if await conceal(b, u, "holding its ground"):
 			return
 		say("  unit %d holds its ground" % u)
 		return
