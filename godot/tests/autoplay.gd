@@ -641,6 +641,8 @@ func sortie_planned(b) -> void:
 	say("  sortie: the planner's way %s -> %s; %d buttons (its pockets / machines set directly: harness)" % [
 		str(way[0]) if way else "?", str(way[1][0]) if way else "?", acts.size()])
 	harness_arms += 1
+	for tried in b.auto_sortie_plan.slice(0, -1):
+		say("    (way %s refused by the check: %s)" % [str(tried[0]), str(tried[1])])
 	for a in acts:
 		var r := -1
 		match str(a[0]):

@@ -1790,6 +1790,9 @@ func _auto_sortie_actions() -> Array:
 	## each whose machine suits the group: what its plan asks for (kind 2 / 8: 7 or 12,
 	## kind 3: 8), a fighter (7 or 12) in a 0x60 group and none in a 0x30 / 0x40 one (the
 	## missions' deploy checks); a pilot without one gets it on the armament screen.
+	## A way's optional 4th and 5th fields: full (a group takes the most the game allows: 16,
+	## or 12 when it flies in, the largest carriers first) and upgrade (_auto_upgrade: each
+	## ground member in the stock's best-armoured machine, its weapons fitted again).
 	auto_sortie_plan = []
 	# (the ways with air groups first: an escort for the transports in the approach)
 	var ways := [[1, true, false], [3, true, false], [1, true, true], [3, true, true], [1, false, false],
@@ -1799,10 +1802,15 @@ func _auto_sortie_actions() -> Array:
 		# many drop groups as the check takes; charges in the first, for DASH 11's bridges
 		# and dam)
 		ways = [[6, true, true], [3, true, true], [6, true, false], [3, true, false]] + ways
+	if campaign == "dash" and script_no in [12, 15, 16, 18]:
+		# (the four the planner's squads lost: every ground pilot in, the most in a group the
+		# game takes, the machines with the most armour in stock; then as before)
+		ways = [[6, true, true, true, true], [1, true, true, true, true], [6, true, false, true, true],
+				[6, false, true, true, true], [3, true, true, false, true]] + ways
 	for way in ways:
 		var dry := w.duplicate_world()
 		Campaign.sortie_open(dry)
-		var plan := _auto_plan(dry, int(way[0]), bool(way[1]), bool(way[2]))
+		var plan := _auto_plan(dry, int(way[0]), bool(way[1]), bool(way[2]), way.size() > 3 and way[3], way.size() > 4 and way[4])
 		var dh := AutoSortieHooks.new()
 		dh.dw = dry
 		dh.battle = self
@@ -1856,12 +1864,119 @@ class AutoMachineHooks extends Equipment.Hooks:
 		return -2
 
 
+class AutoPickHooks extends Equipment.Hooks:
+	## the armament screen's pickers answered from want (kind -> the entry; once each)
+	var want := {}
+
+	func pick(kind: String, entries: Array) -> int:
+		if not want.has(kind):
+			return -2
+		var v: Variant = want[kind]
+		want.erase(kind)
+		var i := entries.find(v)
+		if i < 0:
+			return -2
+		return i + {"slot": 0xD, "item": 7, "pocket": 0, "machine": 6}[kind]
+
+
 func _auto_equip(a: Array) -> void:
-	## a planner's ["equip", "machine", unit, machine] or ["equip", "pockets", unit, n]
-	if a[1] == "machine":
-		_auto_machine(w, int(a[2]), int(a[3]))
-	else:
-		_auto_arm(w, int(a[2]), int(a[3]))
+	## a planner's ["equip", "machine", unit, machine], ["equip", "pockets", unit, n],
+	## ["equip", "slot", unit, slot, [launcher, round]] or ["equip", "pocket", unit, pocket,
+	## launcher, round] (a spare magazine)
+	match str(a[1]):
+		"machine":
+			_auto_machine(w, int(a[2]), int(a[3]))
+		"slot":
+			_auto_slot(w, int(a[2]), int(a[3]), a[4])
+		"pocket":
+			_auto_mag(w, int(a[2]), int(a[3]), int(a[4]), int(a[5]))
+		_:
+			_auto_arm(w, int(a[2]), int(a[3]))
+
+
+func _auto_slot(wd: Pd2World, k: int, s: int, e: Array) -> void:
+	## unit k's slot s given launcher e[0] with round e[1] on the armament screen
+	var hk := AutoPickHooks.new()
+	hk.want = {"slot": e}
+	Equipment.screen(wd, k, hk, [["slot", s], "close"])
+
+
+func _auto_mag(wd: Pd2World, k: int, p: int, lid: int, a: int) -> void:
+	## unit k's pocket p given a spare magazine a of launcher lid on the armament screen
+	var hk := AutoPickHooks.new()
+	hk.want = {"pocket": ["magazine", lid], "item": a}
+	Equipment.screen(wd, k, hk, [["pocket", p], "close"])
+
+
+func _auto_upgrade(dry: Pd2World, k: int) -> Array:
+	## (tests, a planner's "upgrade" way) ground unit k moved into the machine of its class 0
+	## list with the most ground armour (+4) in stock, when better than its own; its slots
+	## fitted again (a machine change empties them: Equipment's free_all): its old weapons
+	## first where a slot takes them, else the strongest in stock (launcher +3 + round +1,
+	## Fire.attack_power's ground value); its pockets given spare magazines of its fitted
+	## magazine launchers (launcher +9 bit 3). The steps, for the screen.
+	var acts := []
+	var m := Campaign._machine(dry, k)
+	if m < 0 or dry.cb(k, 3) != 0 or Flight._machine_class(dry, m) != 0:
+		return acts
+	var arm := func(c: int) -> int: return dry.mem8(Equipment.MACHS + 31 * c + 4)
+	var best := m
+	for c in Equipment.machine_list(dry, k):
+		if Flight._machine_class(dry, c) == 0 and dry.mem8(Equipment.STOCK_MACH + c) > 0 and arm.call(c) > arm.call(best):
+			best = c
+	if best == m:
+		return acts
+	var base := Equipment.UNITS + 55 * k
+	var old := []
+	for s in 6:
+		var lid := Flight.s8(dry.mem8(base + 0xF + 2 * s))
+		if lid != -1:
+			old.append([lid, Flight.s8(dry.mem8(base + 0x1B + 2 * (s + 6)))])
+	_auto_machine(dry, k, best)
+	if Campaign._machine(dry, k) != best:
+		return acts
+	acts.append(["equip", "machine", k, best])
+	var value := func(e: Array) -> int:
+		return dry.mem8(Equipment.LAUNS + 17 * int(e[0]) + 3) + dry.mem8(Equipment.AMMOS + 12 * int(e[1]) + 1)
+	for s in 6:
+		var in_stock := func(e: Array) -> bool:
+			return dry.mem8(Equipment.STOCK_LAUN + int(e[0])) > 0 and dry.mem8(Equipment.STOCK_AMMO + int(e[1])) > 0
+		var ents := Equipment.slot_list(dry, k, s).filter(in_stock)
+		if ents.is_empty():
+			continue
+		var pick: Array = []
+		for e in ents:
+			if e in old and (pick.is_empty() or value.call(e) > value.call(pick)):
+				pick = e
+		if pick.is_empty():
+			for e in ents:
+				if pick.is_empty() or value.call(e) > value.call(pick):
+					pick = e
+		else:
+			old.erase(pick)
+		_auto_slot(dry, k, s, pick)
+		if Flight.s8(dry.mem8(base + 0xF + 2 * s)) == int(pick[0]):
+			acts.append(["equip", "slot", k, s, pick])
+	var mags := []
+	for s in 6:
+		var l := dry.mem8(base + 0xF + 2 * s)
+		if l != 0xFF and dry.mem8(Equipment.LAUNS + 17 * Flight.s8(l) + 9) & 8:
+			mags.append(l)
+	if mags.is_empty():
+		return acts
+	for p in dry.mem8(Equipment.MACHS + 31 * best + 0x17):
+		var l: int = mags[p % mags.size()]
+		var a := -1
+		for c in Equipment.magazine_list(dry, l):
+			if dry.mem8(Equipment.STOCK_AMMO + c) > 0:
+				a = c
+				break
+		if a == -1:
+			continue
+		_auto_mag(dry, k, p, l, a)
+		if Flight.s8(dry.mem8(base + 0x1B + 2 * p)) == a:
+			acts.append(["equip", "pocket", k, p, l, a])
+	return acts
 
 
 func _auto_machine(wd: Pd2World, k: int, m: int) -> void:
@@ -1878,7 +1993,7 @@ func _auto_arm(wd: Pd2World, k: int, pockets: int) -> void:
 		Equipment.screen(wd, k, hk, [["pocket", p], "close"])
 
 
-func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dictionary:
+func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool, full := false, upgrade := false) -> Dictionary:
 	var st := Campaign.sortie_state()
 	var log := []
 	var acts := []
@@ -1936,6 +2051,10 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 			acts.append(a)
 			var flies := Flight.gb(dry, g, 3) & 1
 			var cap := 3 if flies else 4
+			if full:
+				# (as many as the game takes: 16 a group (0x454690), or what two transports
+				# carry when it flies in (two air pilots a group; a C559 carries 6))
+				cap = 12 if flies else 16
 			if dry.campaign != 0 and formed == 0:
 				join.call(g, func(k): return k == 1, 1)          # Yao first (PD2's check: crew 1 in a group)
 			join.call(g, func(k): return dry.cb(k, 3) == 0 and mach.call(k) >= 0, cap)
@@ -1971,6 +2090,14 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 							have += mrec.call(mach.call(m), 9)
 					if have >= need:
 						break
+					# (the largest carrier first: two air pilots at most a group)
+					var big := 0
+					for i in dry.crew_pool_n:
+						var q: int = dry.ds[2 + i]
+						if dry.cb(q, 3) == 1:
+							big = maxi(big, mrec.call(mach.call(q), 9))
+					if big > 0 and join.call(g, func(k): return dry.cb(k, 3) == 1 and mrec.call(mach.call(k), 9) == big, Flight.gb(dry, g, 5) + 1) > 0:
+						continue
 					if join.call(g, func(k): return dry.cb(k, 3) == 1 and mrec.call(mach.call(k), 9) > 0, Flight.gb(dry, g, 5) + 1) == 0:
 						# none carries: an air pilot given a transport on the armament screen
 						var done := false
@@ -1987,6 +2114,9 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool) -> Dic
 							break
 						if not done:
 							break
+			if upgrade:
+				for i in Flight.gb(dry, g, 5):
+					acts.append_array(_auto_upgrade(dry, Flight.gb(dry, g, 6 + i)))
 			var want := 10 if 7 in kinds else (3 if 1 in kinds else (1 if 4 in kinds else 0))
 			if arm4 and formed == 1:
 				want = maxi(want, 4)
