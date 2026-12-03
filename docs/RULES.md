@@ -3617,7 +3617,8 @@ bit 2; short of that, "not enough AP" (0x1AE). Otherwise, while the unit has the
      a support order 1 or 2 (SUPPORT);
    - 0x40: SHIFT. A type-5 group's can be picked and asks first "stop the evasive move
      and fire?" (0x1C2): yes sets +2's high nibble to 2;
-   - 0x80 / 0xC0: BUSY.
+   - 0x80 / 0xC0: BUSY. A fighter group (type 4) that took a target (0x43D3E0 sets +2 to
+     0xA_) reads BUSY until it fights it or loses it at its goal (0x43FC90).
    Only STAND BY and a type-5 SHIFT can be picked (the list opens again on another). No
    row at all: 0x1C3 and the end. Cancel: the end.
 2. **The weapon picker** (0x4E0450 against the fire point, as the counter-battery's).
