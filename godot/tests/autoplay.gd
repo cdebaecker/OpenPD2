@@ -22,7 +22,10 @@ extends SceneTree
 ## Environment: AUTOPLAY_FORCE_ONLY (missions given the forced win, e.g. "pd2,dash 11");
 ## AUTOPLAY_FLIGHT_IDLE (frames before the flight window is clicked, 300);
 ## AUTOPLAY_KEEP_LOSSES=1 (a lost doll does not end the mission: its script may fail it,
-## and the campaign goes on with the failure: PD2 to its next step, DASH as its table says).
+## and the campaign goes on with the failure: PD2 to its next step, DASH as its table says);
+## AUTOPLAY_PLAN "g:type:time:site;..." (the plan's groups set directly when the plan
+## screen shows: harness, logged; PLAN_DEFAULT otherwise); AUTOPLAY_D15_GATES "1,0" (DASH
+## 15's gates opened before the call).
 
 var OUT := OS.get_environment("AUTOPLAY_OUT") if OS.get_environment("AUTOPLAY_OUT") != "" else "user://autoplay"
 var MAX_TURNS := 12
@@ -39,6 +42,15 @@ var MAX_MISSIONS := 40
 # the operation aborted, then the title's rescue mission on that save) or ""
 var ROUTE := OS.get_environment("AUTOPLAY_ROUTE")
 var route_stage := 0
+var PLAN := OS.get_environment("AUTOPLAY_PLAN")
+var plan_set := 0
+# the driver's own plans (tests/plan_probe.gd lists a mission's choices; notes/playtest.md
+# has the trials): DASH 15 drops at site 4 (50, 44), beside gate A (52, 40), not site 0
+# (19, 64), 10+ turns from either gate
+const PLAN_DEFAULT := {"dash 15": "0:::4"}
+# (DASH 15: the gates opened before the call, by M15_GATE key: 1 B, 0 A; an experiment's
+# AUTOPLAY_D15_GATES "0" calls after A alone)
+var D15_GATES: Array = Array(OS.get_environment("AUTOPLAY_D15_GATES").split(",", false)).map(func(x): return int(x)) if OS.get_environment("AUTOPLAY_D15_GATES") != "" else [1, 0]
 var FLIGHT_IDLE := int(OS.get_environment("AUTOPLAY_FLIGHT_IDLE")) if OS.get_environment("AUTOPLAY_FLIGHT_IDLE") != "" else 300
 
 var log_f: FileAccess
@@ -481,6 +493,23 @@ func step() -> bool:
 	var pv = find_one("plan_view.gd")
 	if pv != null:
 		await screen("briefing")
+		var pb = battle()
+		var plan: String = PLAN if PLAN != "" else (PLAN_DEFAULT.get("%s %d" % [pb.campaign, pb.script_no], "") if pb != null and pb.w != null else "")
+		if plan != "" and pb != null and pb.w != null and pb.get_instance_id() != plan_set:
+			# (an experiment: AUTOPLAY_PLAN "g:type:time:site;..." set on the groups directly,
+			# as the orders' buttons 3, 4 and 5 would: harness, logged)
+			plan_set = pb.get_instance_id()
+			for part in plan.split(";", false):
+				var f := part.split(":")
+				var g := int(f[0])
+				if f.size() > 1 and f[1] != "":
+					Plan.set_type(pb.w, g, int(f[1]))
+				if f.size() > 2 and f[2] != "":
+					Plan.set_time(pb.w, g, int(f[2]))
+				if f.size() > 3 and f[3] != "":
+					Flight.setgb(pb.w, g, 0x1F, int(f[3]))
+				say("  plan (set directly: harness): group %d type 0x%02X time %d site/direction %d target (%d,%d)" % [g,
+					Flight.gb(pb.w, g, 0x21), Flight.gb(pb.w, g, 0x1D), Flight.gb(pb.w, g, 0x1F), Flight.gb(pb.w, g, 0x1A), Flight.gb(pb.w, g, 0x1B)])
 		if pv.blink != null or pv.note != "" or pv.maps_i >= 0 or pv.orders == "open":
 			await click_centre(pv)
 		else:
@@ -941,7 +970,14 @@ func dash_status(b) -> void:
 	for o in range(40, 254):
 		if w.active(o) and w.sb(o, 9) > 0 and w.is_enemy(o):
 			comp += 1
-	say("  status: turn %d, dolls %s, computer units on the map %d" % [w.mission_turn, " ".join(dolls), comp])
+	var near := 0
+	for o in range(40, 254):
+		if w.active(o) and w.is_enemy(o):
+			for u in own_units(b):
+				if w.hexdist(w.pos(u).x, w.pos(u).y, w.pos(o).x, w.pos(o).y) <= 10:
+					near += 1
+					break
+	say("  status: turn %d, dolls %s, computer units on the map %d (%d within 10 hexes of a doll)" % [w.mission_turn, " ".join(dolls), comp, near])
 	match int(b.script_no):
 		12:
 			var past := 0
@@ -1763,7 +1799,7 @@ func obj_plan(b) -> Dictionary:
 			# (0x13, 0x1C) bit 7; 20 AP) opens it while its bridge and gate stand; then the
 			# call; then each trailer drives for column 1 (the dolls fight; the trailers never)
 			var gates_left := 0
-			for gk in [1, 0]:
+			for gk in D15_GATES:
 				var gd: Array = MissionScripts.M15_GATE[gk]
 				if not w.ds8(0x50AD68) & gd[2] and not w.ds8(gd[3]) & 1 and not w.ds8(gd[4]) & 1:
 					tasks.append(["cmd", gd[0]])
