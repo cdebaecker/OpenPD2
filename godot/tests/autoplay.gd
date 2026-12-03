@@ -1003,9 +1003,11 @@ func dash_status(b) -> void:
 	var w = b.w
 	var sup := []
 	for r in Strike.support_units(w):
-		sup.append("%d:%d" % [r[0], r[1]])
+		var tag: String = ["shift", "busy", "support", "stand by"][Strike.SUPPORT_STATE_TEXTS.find(r[2])]
+		var g := Ai.unit_group(w, r[0])
+		sup.append("%d:%d %s (group %d +2 %02X, order %d)" % [r[0], r[1], tag, g, Flight.gb(w, g, 2), w.ub(r[0], 6)])
 	if not sup.is_empty():
-		say("  support rows (unit:state, 0 on call, 1 refused, 2 asks): %s" % " ".join(sup))
+		say("  support rows (unit:state, 0 on call, 1 refused, 2 asks): %s" % ", ".join(sup))
 	var MS = MissionScripts
 	var dolls := []
 	for u in own_units(b):
