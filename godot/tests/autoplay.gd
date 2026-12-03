@@ -249,6 +249,8 @@ func labels(gw) -> Array:
 var want := {}                   # role -> the index the battle's intent wants next
 
 
+var cancel_next := false         # a picker backed out: its question's next asking answered no
+
 func choose(gw) -> void:
 	var role: String = gw.role
 	var its := labels(gw)
@@ -280,6 +282,23 @@ func choose(gw) -> void:
 		pick = want[role]
 		want.erase(role)
 		why = "intent"
+	elif gw.has_meta("refused"):
+		# (a picker of the game's (battle._open_table): its first row the game takes; none,
+		# a right click (cancel), as the strike executor's 0x203 picker with only
+		# air-to-air slots against a ground group)
+		var ref: Array = gw.get_meta("refused")
+		pick = ref.find(false)
+		if pick < 0:
+			say("  [%s] every row refused: right click" % role)
+			await click_centre(gw, MOUSE_BUTTON_RIGHT)
+			cancel_next = true
+			return
+		why = "the first row taken"
+	elif cancel_next and its.size() == 2:
+		# (the question again after a picker backed out (the strike executor's 0x204): no)
+		cancel_next = false
+		pick = 1
+		why = "after a refused picker: no"
 	elif role == "reaction" and its.size() > 2:
 		# (a doll answers the sighting: reaction fire; the menu back again (no weapon in
 		# range: the picker's right click), the next doll, then ignore)
@@ -906,6 +925,10 @@ func player_phase(b) -> void:
 		if w.active(u) and not w.is_enemy(u) and u in b.squad:
 			units.append(u)
 	obj_assign_units(b, plan)
+	searched = {}
+	supported = false
+	# (the long-sighted first (machine +7, the recon range): their search spots for the rest)
+	units.sort_custom(func(a, c): return w.umachine(a, 7) > w.umachine(c, 7))
 	for u in units:
 		if b.mission_over or not w.active(u):
 			break
@@ -978,6 +1001,11 @@ func d11_status(b) -> void:
 func dash_status(b) -> void:
 	## (DASH 12, 15, 16, 18) what the mission's end checks read, each player phase
 	var w = b.w
+	var sup := []
+	for r in Strike.support_units(w):
+		sup.append("%d:%d" % [r[0], r[1]])
+	if not sup.is_empty():
+		say("  support rows (unit:state, 0 on call, 1 refused, 2 asks): %s" % " ".join(sup))
 	var MS = MissionScripts
 	var dolls := []
 	for u in own_units(b):
@@ -1261,6 +1289,155 @@ func conceal(b, u: int, why: String) -> bool:
 	return true
 
 
+var searched := {}               # the dolls that searched this turn (cleared each player phase)
+
+func search(b, u: int) -> bool:
+	## 索敵 (entry 8, 8 AP, 4 with the recon skill): everything the doll sees within its recon
+	## range is spotted, and its movement mode set to search (+4 |= 0x30), so the turn's
+	## recon pass spots in full too (RULES 5.6 / 5.7); once a turn a doll
+	var w = b.w
+	# (the mode stays till the doll's next move: once careful (2) or search (3), the recon
+	# pass already spots in full (Action.step_search), and a search in the turn rarely adds)
+	if searched.has(u) or w.sb(u, 0xE) < Action.search_cost(w, u) or (w.ub(u, 4) >> 4) & 3 >= 2:
+		return false
+	searched[u] = true
+	if not await open_menu(b, u):
+		return false
+	var before := spotted_enemies(b).size()
+	await click_item(command_window(), 8)
+	await answer_question(b, "search")
+	await settle_action(b, u)
+	say("  unit %d searches (recon %d): spotted %d -> %d" % [u, w.umachine(u, 7),
+		before, spotted_enemies(b).size()])
+	return true
+
+
+var supported := false           # the support called this turn (cleared each player phase)
+
+func strike_hex(b, only_units: bool) -> Vector2i:
+	## the spotted enemy (a ground unit) with the most other spotted enemies within 2 hexes,
+	## none of the squad within 3 (a strike's blast)
+	var w = b.w
+	var foes := spotted_enemies(b).filter(func(o): return w.unit_class(o) < 2)
+	var best := Vector2i(-1, -1)
+	var bn := 0
+	for o in foes:
+		var h: Vector2i = w.pos(o)
+		var near_own := false
+		for k in own_units(b):
+			var q: Vector2i = w.pos(k)
+			if w.hexdist(h.x, h.y, q.x, q.y) <= 3:
+				near_own = true
+		if near_own:
+			continue
+		var n := 0
+		for o2 in foes:
+			var q2: Vector2i = w.pos(o2)
+			if w.hexdist(h.x, h.y, q2.x, q2.y) <= 2:
+				n += 1
+		if n > bn:
+			bn = n
+			best = h
+	return best
+
+
+func gone(gw) -> bool:
+	## the window answered (closed): its choice blinks first
+	return await until(func(): return not is_instance_valid(gw) or not gw.is_inside_tree() or not gw.is_visible_in_tree(), 120)
+
+
+func call_support(b, u: int) -> bool:
+	## 支援要請 (entry 6, 12 AP a order; Strike.support_request): each support member on
+	## call (its row's state 0, or 2 after the 0x1C2 prompt) sent with its first slot the game
+	## takes (cb_slot_rows) onto strike_hex, until the doll's AP or the members run out
+	var w = b.w
+	var cost := Strike.support_cost(w, u)
+	if supported or w.sb(u, 0xE) < cost:
+		return false
+	var rows: Array = Strike.support_units(w)
+	if not rows.any(func(r): return r[1] != 1):
+		return false
+	var target := strike_hex(b, false)
+	if target.x < 0:
+		return false
+	supported = true
+	if not await open_menu(b, u):
+		return false
+	await click_item(command_window(), 6)
+	# (the request runs on a worker thread: busy once it starts)
+	await until(func(): return b.busy or b.waiting_on != "", 120)
+	var used := {}
+	var stage := "unit"
+	var k := -1
+	var orders := 0
+	for step in 40:
+		if not await until(func(): return b.waiting_on != "" or not b.busy, 600):
+			break
+		if not b.busy:
+			break
+		await frames(4)
+		var gw = null
+		for x in windows():
+			if not x._all_regions.is_empty() and x.role != "command":
+				gw = x
+		match b.waiting_on:
+			"_open_table":
+				if gw == null:
+					continue
+				if stage == "unit":
+					rows = Strike.support_units(w)
+					var i := -1
+					for j in rows.size():
+						if rows[j][1] != 1 and not used.has(rows[j][0]):
+							i = j
+							break
+					if i < 0 or w.sb(u, 0xE) < cost:
+						await click_centre(gw, MOUSE_BUTTON_RIGHT)      # (no one more: done)
+						continue
+					k = rows[i][0]
+					used[k] = true
+					await click_item(gw, i)
+					if not await gone(gw):
+						say("  unit %d: support row %d not taken: cancelled" % [u, i])
+						await click_centre(gw, MOUSE_BUTTON_RIGHT)
+						break
+					stage = "slot"
+				else:
+					var srows: Array = b.cb_slot_rows(k, Ai.unit_group(w, k), -1)
+					var s := -1
+					for j in srows.size():
+						if not srows[j].refused:
+							s = j
+							break
+					if s < 0:
+						await click_centre(gw, MOUSE_BUTTON_RIGHT)
+						stage = "unit"
+						continue
+					await click_item(gw, s)
+					if not await gone(gw):
+						say("  unit %d: slot %d of unit %d not taken: cancelled" % [u, s, k])
+						await click_centre(gw, MOUSE_BUTTON_RIGHT)
+						stage = "unit"
+						continue
+					stage = "hex"
+			"_open_choice":
+				if gw != null:
+					await click_item(gw, 0)                            # (yes: 0x1C2, 0x201 / 0x202)
+					await gone(gw)
+			"_open_map_click":
+				var h := target
+				if not b.hex_pick.is_empty() and not (b.hex_pick[0] is String) and not h in b.hex_pick:
+					h = b.hex_pick[0]
+				say("  unit %d calls support: unit %d strikes (%d, %d)" % [u, k, h.x, h.y])
+				await click(await map_point(b, h))
+				await until(func(): return b.waiting_on != "_open_map_click", 90)
+				orders += 1
+				stage = "unit"
+	await until(func(): return not b.busy, 600)
+	say("  unit %d: %d support order(s), AP %d left" % [u, orders, w.sb(u, 0xE)])
+	return orders > 0
+
+
 func act(b, u: int, hold := false) -> void:
 	## the best shot from where it stands (focus on damaged targets); hurt: pull back to
 	## cover; else to the best hex (a shot from there, low threat, cover, the squad close),
@@ -1271,6 +1448,10 @@ func act(b, u: int, hold := false) -> void:
 		# (mission 8: units 40-45 first)
 		targets.sort_custom(func(a, c): return (a >= 40 and a < 46) and not (c >= 40 and c < 46))
 	var hurt: bool = w.ub(u, 0xD) <= RETREAT_COND
+	if targets.is_empty() and await search(b, u):
+		return                                          # (again: the outer loop, with AP left)
+	if not targets.is_empty() and await call_support(b, u):
+		return
 	if not targets.is_empty() and not (hurt and threat_at(b, w.pos(u), targets) > 0):
 		var bs := [-1, -1, 0.0]
 		if int(b.script_no) == 8:
@@ -1288,7 +1469,9 @@ func act(b, u: int, hold := false) -> void:
 		# (enemies in sight: the best hex)
 		if not await open_menu(b, u):
 			return
-		await click_item(command_window(), 1)             # 通常 (normal move)
+		# (慎重, careful: slower, but each step and the turn's recon pass spot everything the
+		# doll sees (RULES 5.6 / 5.7): an enemy in sight is near)
+		await click_item(command_window(), 2)
 		await until(func(): return b.mode == "move", 120)
 		var goal := nearest_enemy(b, u)
 		var h: Vector2i = pick_hex(b, u, targets, hurt, goal) if b.mode == "move" else w.pos(u)
@@ -1306,6 +1489,8 @@ func act(b, u: int, hold := false) -> void:
 	if hold:
 		# (holding: concealed (entry 9, 6 AP, 3 with the skill), which doubles its cover and
 		# its hiding; firing again gives it away)
+		if await search(b, u):
+			return
 		if await conceal(b, u, "holding its ground"):
 			return
 		say("  unit %d holds its ground" % u)
@@ -1833,8 +2018,12 @@ func obj_plan(b) -> Dictionary:
 				for k in TRAILERS:
 					if w.active(k) and w.sb(k, 9) > 0:
 						tasks.append(["exit", edge_hex(b, k, 1), k])
-		12, 14, 18:      # hold until the script ends the mission
+		12, 14:      # hold until the script ends the mission
 			hold = true
+		18:  # (RULES.md, DASH mission 7) when group 19 lands, the trench zones the enemy
+			# still holds decide (none 0x80, one or two 0x83, more 0x82): holding cannot win
+			# it, the dolls go at the enemy (act's moves; no hold)
+			pass
 	var out := []
 	for t in tasks + obj_extra:
 		if not obj_done.has(task_key(t)):

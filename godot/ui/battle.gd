@@ -1908,6 +1908,39 @@ func _auto_mag(wd: Pd2World, k: int, p: int, lid: int, a: int) -> void:
 	Equipment.screen(wd, k, hk, [["pocket", p], "close"])
 
 
+func _auto_strike_arm(dry: Pd2World, k: int) -> Array:
+	## (tests, a planner's "upgrade" way) an air pilot of a strike or artillery group
+	## (types 0x30 / 0x40 / 0x50): each slot given the strongest ground weapon in stock its
+	## machine takes, when better than its own: the support request (Strike.cb_slot_refused)
+	## takes a slot with ground accuracy (launcher +2, or warhead 8) and ground attack; an
+	## air-to-air missile or an empty slot it refuses. The steps, for the screen.
+	var acts := []
+	var base := Equipment.UNITS + 55 * k
+	var value := func(e: Array) -> int:
+		var lb := Equipment.LAUNS + 17 * int(e[0])
+		var ab := Equipment.AMMOS + 12 * int(e[1])
+		if dry.mem8(lb + 2) == 0 and dry.mem8(ab + 8) & 0xF != 8:
+			return 0
+		return dry.mem8(lb + 3) + dry.mem8(ab + 1)
+	for s in 6:
+		var ents := Equipment.slot_list(dry, k, s).filter(func(e: Array) -> bool:
+			return dry.mem8(Equipment.STOCK_LAUN + int(e[0])) > 0 and dry.mem8(Equipment.STOCK_AMMO + int(e[1])) > 0)
+		var pick: Array = []
+		for e in ents:
+			if value.call(e) > 0 and (pick.is_empty() or value.call(e) > value.call(pick)):
+				pick = e
+		if pick.is_empty():
+			continue
+		var lid := Flight.s8(dry.mem8(base + 0xF + 2 * s))
+		var have: int = 0 if lid == -1 else value.call([lid, Flight.s8(dry.mem8(base + 0x1B + 2 * (s + 6)))])
+		if value.call(pick) <= have:
+			continue
+		_auto_slot(dry, k, s, pick)
+		if Flight.s8(dry.mem8(base + 0xF + 2 * s)) == int(pick[0]):
+			acts.append(["equip", "slot", k, s, pick])
+	return acts
+
+
 func _auto_upgrade(dry: Pd2World, k: int) -> Array:
 	## (tests, a planner's "upgrade" way) ground unit k moved into the machine of its class 0
 	## list with the most ground armour (+4) in stock, when better than its own; its slots
@@ -1918,6 +1951,10 @@ func _auto_upgrade(dry: Pd2World, k: int) -> Array:
 	var acts := []
 	var m := Campaign._machine(dry, k)
 	if m < 0 or dry.cb(k, 3) != 0 or Flight._machine_class(dry, m) != 0:
+		return acts
+	# (a recon machine (+7, the recon range, 8 or more: X4R 10, X4RR 18) is kept: the
+	# squad's eyes; an X4S sees 2)
+	if dry.mem8(Equipment.MACHS + 31 * m + 7) >= 8:
 		return acts
 	var arm := func(c: int) -> int: return dry.mem8(Equipment.MACHS + 31 * c + 4)
 	var best := m
@@ -2162,6 +2199,9 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool, full :
 					acts.append(["equip", "machine", k, to])
 					join.call(g, func(q): return q == k, 1)
 					break
+			if upgrade and hi in [0x30, 0x40, 0x50]:
+				for i in Flight.gb(dry, g, 5):
+					acts.append_array(_auto_strike_arm(dry, Flight.gb(dry, g, 6 + i)))
 	return {"acts": acts, "log": log}
 
 
@@ -5735,6 +5775,8 @@ func _open_table(title: String, header: Array, rows: Array, cancel: int, cols :=
 			cols = maxi(cols, GameWindow.text_cols(GameWindow.coded(r.cells)))
 		cols = maxi(cols, GameWindow.text_cols(GameWindow.coded(header)))
 	var lst := open_table(header, rows, cols)
+	# (the rows the game refuses, for the tests' driver: a refused pick keeps the list open)
+	lst.set_meta("refused", rows.map(func(r): return bool(r.refused)))
 	lst.chosen.connect(func(v: int):
 		if v == -2:
 			_answer_reaction(cancel)
