@@ -1877,6 +1877,8 @@ func edge_hex(b, u: int, col: int) -> Vector2i:
 
 
 func task_key(t: Array) -> String:
+	if t[0] == "near":
+		return "near %d %d %d" % [t[1].x, t[1].y, t[2]]
 	return "%s %d %d" % [t[0], t[1].x, t[1].y]
 
 
@@ -2001,12 +2003,27 @@ func obj_plan(b) -> Dictionary:
 			# them). The gates first: the unit command on a gate's hex (A (0x34, 0x28) bit 6, B
 			# (0x13, 0x1C) bit 7; 20 AP) opens it while its bridge and gate stand; then the
 			# call; then each trailer drives for column 1 (the dolls fight; the trailers never)
+			# (the nearest shut gate first, the squad together: the others walk within 2 of
+			# it; a doll sent alone across the map was lost on the way, bt15)
 			var gates_left := 0
+			var first: Vector2i = Vector2i(-1, -1)
+			var fd := 1 << 30
 			for gk in D15_GATES:
 				var gd: Array = MissionScripts.M15_GATE[gk]
 				if not w.ds8(0x50AD68) & gd[2] and not w.ds8(gd[3]) & 1 and not w.ds8(gd[4]) & 1:
-					tasks.append(["cmd", gd[0]])
 					gates_left += 1
+					var gh: Vector2i = gd[0]
+					for u in own_units(b):
+						if not u in TRAILERS:
+							var d: int = w.hexdist(w.pos(u).x, w.pos(u).y, gh.x, gh.y)
+							if d < fd:
+								fd = d
+								first = gh
+			if first.x != -1:
+				tasks.append(["cmd", first])
+				for u in own_units(b):
+					if not u in TRAILERS:
+						tasks.append(["near", first, u])
 			if not w.ds8(0x50AD68) & 1:
 				if gates_left == 0:
 					var caller := -1
@@ -2072,7 +2089,10 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 		if taken.has(key):
 			continue
 		if t.size() > 2:
-			# (a task for one doll: it drops what it had)
+			# (a task for one doll: it drops what it had; a "near" one only for a doll
+			# without a task)
+			if t[0] == "near" and obj_assign.has(t[2]):
+				continue
 			if w.active(t[2]):
 				obj_assign[t[2]] = t
 				taken[key] = true
@@ -2106,15 +2126,15 @@ func obj_act(b, u: int) -> bool:
 	var h: Vector2i = t[1]
 	var p: Vector2i = w.pos(u)
 	var d: int = w.hexdist(p.x, p.y, h.x, h.y)
-	var there: bool = d == 1 if t[0] == "cmd_near" else d == 0
+	var there: bool = (d == 1 if t[0] == "cmd_near" else (d <= 2 if t[0] == "near" else d == 0))
 	if not there:
 		enemy_goal = false
 		say("  unit %d (AP %d) heads for its %s at (%d, %d)" % [u, w.sb(u, 0xE), t[0], h.x, h.y])
-		await try_move(b, u, h, 1 if t[0] == "cmd_near" else 0)
+		await try_move(b, u, h, 1 if t[0] == "cmd_near" else (2 if t[0] == "near" else 0))
 		await to_idle(b)
 		p = w.pos(u)
 		d = w.hexdist(p.x, p.y, h.x, h.y)
-		there = d == 1 if t[0] == "cmd_near" else d == 0
+		there = (d == 1 if t[0] == "cmd_near" else (d <= 2 if t[0] == "near" else d == 0))
 		if not there:
 			return true
 	match t[0]:
@@ -2145,6 +2165,8 @@ func obj_act(b, u: int) -> bool:
 				obj_extra.append(["goto", safe_hex(b, u, h), u])
 		"goto":
 			pass
+		"near":
+			return false            # (there: it fights from where it stands; kept while its gate is shut)
 		"exit":
 			say("  unit %d waits on its exit (%d, %d)" % [u, h.x, h.y])
 			return false
