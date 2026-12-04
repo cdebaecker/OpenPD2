@@ -1952,45 +1952,40 @@ func _auto_upgrade(dry: Pd2World, k: int) -> Array:
 	var m := Campaign._machine(dry, k)
 	if m < 0 or dry.cb(k, 3) != 0 or Flight._machine_class(dry, m) != 0:
 		return acts
-	# (a recon machine (+7, the recon range, 8 or more: X4R 10, X4RR 18) is kept: the
-	# squad's eyes; an X4S sees 2)
-	if dry.mem8(Equipment.MACHS + 31 * m + 7) >= 8:
-		return acts
 	var arm := func(c: int) -> int: return dry.mem8(Equipment.MACHS + 31 * c + 4)
 	var best := m
-	for c in Equipment.machine_list(dry, k):
-		if Flight._machine_class(dry, c) == 0 and dry.mem8(Equipment.STOCK_MACH + c) > 0 and arm.call(c) > arm.call(best):
-			best = c
-	if best == m:
-		return acts
+	# (a recon machine (+7, the recon range, 8 or more: X4R 10, X4RR 18) is kept: the
+	# squad's eyes; an X4S sees 2. Its slots are still refitted)
+	if dry.mem8(Equipment.MACHS + 31 * m + 7) < 8:
+		for c in Equipment.machine_list(dry, k):
+			if Flight._machine_class(dry, c) == 0 and dry.mem8(Equipment.STOCK_MACH + c) > 0 and arm.call(c) > arm.call(best):
+				best = c
 	var base := Equipment.UNITS + 55 * k
-	var old := []
-	for s in 6:
-		var lid := Flight.s8(dry.mem8(base + 0xF + 2 * s))
-		if lid != -1:
-			old.append([lid, Flight.s8(dry.mem8(base + 0x1B + 2 * (s + 6)))])
-	_auto_machine(dry, k, best)
-	if Campaign._machine(dry, k) != best:
-		return acts
-	acts.append(["equip", "machine", k, best])
-	var value := func(e: Array) -> int:
-		return dry.mem8(Equipment.LAUNS + 17 * int(e[0]) + 3) + dry.mem8(Equipment.AMMOS + 12 * int(e[1]) + 1)
+	if best != m:
+		_auto_machine(dry, k, best)
+		if Campaign._machine(dry, k) != best:
+			return acts
+		acts.append(["equip", "machine", k, best])
+	# (each slot: the stock's entry with the most damage a hit against the mission's
+	# computer ground units, by count (_auto_roster: the warhead's damage class for each
+	# armour class, the armour, the accuracy); the fitted one kept unless one does more.
+	# The attack value alone (launcher +3 + round +1) took rifles and shrapnel against
+	# DASH 12's 19 M58V (4.8 a hit) with AT missiles in stock (40-49))
+	var roster := _auto_roster(dry)
+	var value := func(e: Array) -> float:
+		return _auto_ground_value(dry, e, roster)
 	for s in 6:
 		var in_stock := func(e: Array) -> bool:
 			return dry.mem8(Equipment.STOCK_LAUN + int(e[0])) > 0 and dry.mem8(Equipment.STOCK_AMMO + int(e[1])) > 0
 		var ents := Equipment.slot_list(dry, k, s).filter(in_stock)
-		if ents.is_empty():
-			continue
+		var lid := Flight.s8(dry.mem8(base + 0xF + 2 * s))
+		var have: float = -1.0 if lid == -1 else value.call([lid, Flight.s8(dry.mem8(base + 0x1B + 2 * (s + 6)))])
 		var pick: Array = []
 		for e in ents:
-			if e in old and (pick.is_empty() or value.call(e) > value.call(pick)):
+			if pick.is_empty() or value.call(e) > value.call(pick):
 				pick = e
-		if pick.is_empty():
-			for e in ents:
-				if pick.is_empty() or value.call(e) > value.call(pick):
-					pick = e
-		else:
-			old.erase(pick)
+		if pick.is_empty() or value.call(pick) <= have:
+			continue
 		_auto_slot(dry, k, s, pick)
 		if Flight.s8(dry.mem8(base + 0xF + 2 * s)) == int(pick[0]):
 			acts.append(["equip", "slot", k, s, pick])
@@ -2014,6 +2009,44 @@ func _auto_upgrade(dry: Pd2World, k: int) -> Array:
 		if Flight.s8(dry.mem8(base + 0x1B + 2 * p)) == a:
 			acts.append(["equip", "pocket", k, p, l, a])
 	return acts
+
+
+func _auto_roster(dry: Pd2World) -> Array:
+	## (tests) the mission's computer ground units by machine: [armour class (+0 >> 4),
+	## ground armour (+4), count]
+	var by := {}
+	for u in range(40, mini(254, dry.n_units)):
+		if dry.sb(u, 0x36) < 3 or dry.ub(u, 0) & 1 or not dry.ub(u, 0xD):
+			continue
+		var c := Flight.s8(dry.ub(u, 0xC))
+		if c < 0 or Flight._machine_class(dry, c) != 0:
+			continue
+		by[c] = by.get(c, 0) + 1
+	var out := []
+	for c in by:
+		out.append([dry.mem8(Equipment.MACHS + 31 * c) >> 4, dry.mem8(Equipment.MACHS + 31 * c + 4), by[c]])
+	return out
+
+
+func _auto_ground_value(dry: Pd2World, e: Array, roster: Array) -> float:
+	## (tests) launcher e[0] with round e[1]: the mean damage a hit (Fire.fire_damage's
+	## mean, the crew's defence left out) times the hit chance (launcher +2, at most 100),
+	## summed over the roster by count; with no roster, the attack value
+	var a := dry.mem8(Equipment.LAUNS + 17 * int(e[0]) + 3) + dry.mem8(Equipment.AMMOS + 12 * int(e[1]) + 1)
+	if roster.is_empty():
+		return float(a)
+	var acc := minf(dry.mem8(Equipment.LAUNS + 17 * int(e[0]) + 2), 100.0) / 100.0
+	var wh := dry.mem8(Equipment.AMMOS + 12 * int(e[1]) + 8) & 15
+	var tot := 0.0
+	for r in roster:
+		var dc: int = Fire.DAMAGE_CLASS[r[0]][wh] if r[0] < Fire.DAMAGE_CLASS.size() else 0
+		var d := 0.0
+		if dc == 200:
+			d = 0.75 * maxi(0, (a * (100 - r[1])) / 100 - 1)
+		else:
+			d = (a * (100 - r[1]) * dc) / 10000.0
+		tot += d * acc * r[2]
+	return tot
 
 
 func _auto_machine(wd: Pd2World, k: int, m: int) -> void:
