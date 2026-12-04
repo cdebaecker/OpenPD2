@@ -1103,8 +1103,9 @@ func dash_status(b) -> void:
 					if o != -1 and w.sb(o, 0x36) == 3:
 						n += 1
 				held.append(n)
-			say("  d18: through %d (21 lose), group 19 +2 0x%02X at (%d,%d) members %d; enemy in the six zones %s" % [
-				(w.ds8(0x50AD5A) >> 1) & 0x1F, MS.g(w, 19, 2), MS.g(w, 19, 0x16), MS.g(w, 19, 0x17), MS.g(w, 19, 5), str(held)])
+			say("  d18: through %d (21 lose), group 19 +2 0x%02X at (%d,%d) to (%d,%d), step price left %d, members %d; enemy in the six zones %s" % [
+				(w.ds8(0x50AD5A) >> 1) & 0x1F, MS.g(w, 19, 2), MS.g(w, 19, 0x16), MS.g(w, 19, 0x17), MS.g(w, 19, 0x1A), MS.g(w, 19, 0x1B),
+				MS.g(w, 19, 0x1C), MS.g(w, 19, 5), str(held)])
 
 
 # --- tactics (the driver's own choices: no rule of the game; read-only, no random draw) ---
