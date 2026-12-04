@@ -70,6 +70,9 @@ var done := false
 var results: Array = []          # [mission, turns, how it ended]
 var rng := RandomNumberGenerator.new()
 var last_note := ""
+var drop_who_last := ""         # (the drop's passenger rows last answered: the same again, no room)
+var drop_back := false          # (then the drop menu is backed out of too: the transport flies on)
+var drop_backs := 0             # (DASH 16: each back-out moves the aim 4 hexes to the map's centre)
 var sortie_notes: Array = []
 var forced_sorties := 0
 var same_id := 0
@@ -82,6 +85,7 @@ var chose_seen := {}             # a window's rows -> times answered this phase
 var react_tries := {}             # a reaction menu's labels -> the dolls tried on it
 var harness_arms := 0
 var enemy_goal := false
+var adv_goal := {}                  # unit -> its "near" task's hex: its combat moves head there
 var forced_now := false
 var dolls_at_start := 0
 
@@ -253,6 +257,8 @@ var cancel_next := false         # a picker backed out: its question's next aski
 
 func choose(gw) -> void:
 	var role: String = gw.role
+	if role == "" and gw.has_meta("place"):
+		role = str(gw.get_meta("place"))          # (the drop's lists: drop_menu / drop_who)
 	var its := labels(gw)
 	var id: int = gw.get_instance_id()
 	chose_same = chose_same + 1 if id == chose_id else 0
@@ -276,6 +282,8 @@ func choose(gw) -> void:
 			done = true
 		return
 	var n: int = its.size() if not its.is_empty() else gw.regions.size()
+	if role != "drop_who" and role != "drop_menu" and role != "":
+		drop_who_last = ""
 	var pick := 0
 	var why := "default"
 	if want.has(role):
@@ -299,6 +307,12 @@ func choose(gw) -> void:
 		cancel_next = false
 		pick = 1
 		why = "after a refused picker: no"
+	elif its.size() == 2 and battle() != null and int(battle().script_no) == 16 			and battle().dialog_msg in [0xB2, 0xB3] and battle().waiting_on == "_open_order" 			and not (battle().w.ds8(0x50AD6E) & 1 and battle().w.ds8(0x50AD70) & 1) 			and own_units(battle()).any(func(u): return battle().w.unit_class(u) <= 1):
+		# (DASH 16: a rescue group asks to take off (0xB2 / 0xB3); gone, the mission ends
+		# (m16_turn: no group waiting) with 0x82 while a building's survey is undone: no,
+		# while a ground doll lives (a waiting group with nobody left never ends it))
+		pick = 1
+		why = "DASH 16: the rescue group waits for the surveys"
 	elif role == "reaction" and its.size() > 2:
 		# (a doll answers the sighting: reaction fire; the menu back again (no weapon in
 		# range: the picker's right click), the next doll, then ignore)
@@ -312,6 +326,26 @@ func choose(gw) -> void:
 		pick = 2 if route_stage == 1 else 0           # START's list: the rescue mission; then the save
 		why = "route: the rescue mission" if route_stage == 1 else "route: the saved campaign"
 		route_stage += 1
+	elif role == "drop_who" and str(its) == drop_who_last:
+		# (the same passengers again after a pick: none dropped, the game's "no terrain to
+		# drop on" (0x1F0); picking again loops for ever: back out, and out of the drop
+		# menu, so the transport flies on)
+		drop_who_last = ""
+		drop_back = true
+		drop_backs += 1
+		say("  [drop_who] no room to drop: back out, the transport flies on")
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		return
+	elif role == "drop_menu" and drop_back:
+		drop_back = false
+		say("  [drop_menu] backed out: the transport flies on")
+		await click_centre(gw, MOUSE_BUTTON_RIGHT)
+		return
+	elif role == "title_list" and ROUTE.begins_with("scenario:") and route_stage >= 2 and not "MIDI" in its 			and not "Start the campaign" in its and its.size() > 4:
+		# (the scenario list still shown while it closes after the pick: a second click
+		# chose another mission (cw161 played PD2 3))
+		await frames(10)
+		return
 	elif role == "title_list" and ROUTE.begins_with("scenario:") and route_stage < 2 and not "MIDI" in its:
 		if route_stage == 0:
 			pick = 1                                  # START's list: the scenario select
@@ -367,6 +401,8 @@ func choose(gw) -> void:
 		say("  %s: right click (%s)" % [role, why])
 		await click_centre(gw, MOUSE_BUTTON_RIGHT)
 		return
+	if role == "drop_who":
+		drop_who_last = str(its)
 	say("  choose [%s] %d of %s (%s)" % [role, pick, str(its.slice(0, 12)), why])
 	await click_item(gw, pick)
 	await settle(gw)
@@ -457,6 +493,15 @@ func step() -> bool:
 		# (a held mission: a hex 8 or more from every enemy seen, the nearest to the goal
 		# (DASH 11: bridge A, west of the pursuit); else the farthest from them)
 		var goal := Vector2i(0x1B, 0x24) if int(bh.script_no) == 11 else Vector2i(35, 35)
+		if int(bh.script_no) == 16:
+			# (DASH 16: the flight and the drop at the north-west building (0xE, 7), its
+			# survey first, then the south one; from the map's centre the doll sent ahead
+			# was lost short of either, and the two surveys done came from drops there;
+			# each drop with no room moves the aim 4 hexes toward the centre)
+			goal = Vector2i(0xE, 7) if not bh.w.ds8(0x50AD6E) & 1 else Vector2i(0x1C, 0x24)
+			var to_c := Vector2(Vector2i(35, 35) - goal)
+			if drop_backs > 0 and to_c.length() > 0:
+				goal += Vector2i((to_c.normalized() * minf(4.0 * drop_backs, to_c.length())).round())
 		if not (bh.hex_pick.size() == 1 and str(bh.hex_pick[0]) == "any"):
 			var bd := 1 << 30
 			for h in bh.hex_pick:
@@ -1475,7 +1520,7 @@ func act(b, u: int, hold := false) -> void:
 		# doll sees (RULES 5.6 / 5.7): an enemy in sight is near)
 		await click_item(command_window(), 2)
 		await until(func(): return b.mode == "move", 120)
-		var goal := nearest_enemy(b, u)
+		var goal: Vector2i = adv_goal[u] if adv_goal.has(u) else nearest_enemy(b, u)
 		var h: Vector2i = pick_hex(b, u, targets, hurt, goal) if b.mode == "move" else w.pos(u)
 		if h == w.pos(u):
 			await to_idle(b)
@@ -1934,13 +1979,23 @@ func obj_plan(b) -> Dictionary:
 			withdraw = left == 0
 		16:  # the two buildings' surveys, five steps each (DS:0x50AD6E / 0x50AD70 bit 0);
 			# both done, the withdraw is 0x80
+			# One building at a time, the north-west one first (the drop's aim), the squad
+			# with it (the others within 3: a doll sent alone was lost on the way, bt16); a
+			# done or blown one is left. (A split drop, a transport to each, lost the south
+			# half in its first enemy phase, 30+ enemies there: cy16)
 			var done := 0
 			var bld := [Vector2i(0xE, 7), Vector2i(0x1C, 0x24)]
+			var first := Vector2i(-1, -1)
 			for k in 2:
 				if w.ds8(0x50AD6E + 2 * k) & 1:
 					done += 1
-				else:
-					tasks.append(["cmd", bld[k]])
+				elif not w.ds8(0x50AD62 + 2 * k) & 1 and first.x == -1:
+					first = bld[k]
+			if first.x != -1:
+				tasks.append(["cmd", first])
+				for u in own_units(b):
+					if w.unit_class(u) <= 1:
+						tasks.append(["near", first, u, 3])
 			withdraw = done == 2
 		17:  # three sites charged (fused); all three blown (DS:0x50AD50 / 52 / 54 bit 0),
 			# the withdraw is 0x80
@@ -2105,6 +2160,8 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 				continue
 			if int(b.script_no) == 15 and u in TRAILERS:
 				continue
+			if w.unit_class(u) > 1:
+				continue                # (an aircraft: no ground command; DASH 16's unit 23)
 			var p: Vector2i = w.pos(u)
 			var d: int = w.hexdist(p.x, p.y, t[1].x, t[1].y)
 			if d < bd:
@@ -2126,22 +2183,29 @@ func obj_act(b, u: int) -> bool:
 	var h: Vector2i = t[1]
 	var p: Vector2i = w.pos(u)
 	var d: int = w.hexdist(p.x, p.y, h.x, h.y)
-	var there: bool = (d == 1 if t[0] == "cmd_near" else (d <= 2 if t[0] == "near" else d == 0))
+	var near_r: int = t[3] if t.size() > 3 else 2
+	var there: bool = (d == 1 if t[0] == "cmd_near" else (d <= near_r if t[0] == "near" else d == 0))
+	adv_goal.erase(u)
+	if not there and t[0] == "near" and not spotted_enemies(b).is_empty():
+		# (enemies in sight: it fights its way, its combat moves scored toward the hex)
+		adv_goal[u] = h
+		return false
 	if not there:
 		enemy_goal = false
 		say("  unit %d (AP %d) heads for its %s at (%d, %d)" % [u, w.sb(u, 0xE), t[0], h.x, h.y])
-		await try_move(b, u, h, 1 if t[0] == "cmd_near" else (2 if t[0] == "near" else 0))
+		await try_move(b, u, h, 1 if t[0] == "cmd_near" else (near_r if t[0] == "near" else 0))
 		await to_idle(b)
 		p = w.pos(u)
 		d = w.hexdist(p.x, p.y, h.x, h.y)
-		there = (d == 1 if t[0] == "cmd_near" else (d <= 2 if t[0] == "near" else d == 0))
+		there = (d == 1 if t[0] == "cmd_near" else (d <= near_r if t[0] == "near" else d == 0))
 		if not there:
 			return true
 	match t[0]:
 		"cmd", "cmd_near":
-			if int(b.script_no) == 15:
-				# (DASH 15: the plan reads the game's flags, so a command is not marked done:
-				# its task goes when the flag is set; a gate wants 20 AP, the call 10)
+			if int(b.script_no) in [15, 16]:
+				# (DASH 15 / 16: the plan reads the game's flags, so a command is not marked
+				# done: its task goes when the flag is set (a survey: five steps); a gate or a
+				# survey step wants 20 AP, DASH 15's call 10)
 				var need := 10 if t.size() > 2 else 20
 				if w.sb(u, 0xE) < need:
 					say("  unit %d waits on its %s at (%d, %d): %d AP, %d needed" % [u, t[0], h.x, h.y, w.sb(u, 0xE), need])

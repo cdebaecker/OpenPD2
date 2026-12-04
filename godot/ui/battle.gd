@@ -5856,6 +5856,7 @@ func _open_choice(text: String, options: Array, kind := "list") -> void:
 				if not (o[1] is int and o[1] == -2):
 					labels.append(o[0])
 			gw = open_menu(labels, 10 if kind == "drop_menu" else 0x15, kind)
+			gw.set_meta("place", kind)          # (tests: which list it is)
 			gw.chosen.connect(func(v: int): _answer_reaction(-2 if v < 0 else options[v][1]))
 		"menu":
 			var labels := []
@@ -5879,6 +5880,7 @@ func _open_choice(text: String, options: Array, kind := "list") -> void:
 
 
 var waiting_on := ""             # (tests: the main-thread window a worker waits for)
+var dialog_msg := -1            # (tests: the message id of the script's question last asked)
 var start_seed := -1              # tests: the RNG's seed at the battle's start (-1: the clock's)
 
 
@@ -7601,6 +7603,7 @@ class BattleMissionHooks extends MissionScripts.Hooks:
 		## click (open_order; the list as wide as its widest label)
 		battle.say(text.replace("@", "\n").strip_edges())
 		var key: int = arr if arr is int else (int(arr[0]) if arr is Array and not arr.is_empty() else 0)
+		battle.dialog_msg = msg
 		return int(battle.ask_order(text, labels.slice(0, maxi(choices, 2)), DIALOG_COLS.get(key, 0)))
 
 	func message(msg: int, args := []) -> int:
