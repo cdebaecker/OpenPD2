@@ -435,9 +435,19 @@ look like arms, legs and sensors, but the names are still inferred.
 **PC‑98 only, EMP round (warhead 15):** before the mine check, a hit from it does three things:
 - breaks the sensor (unit +1 bits 0–1 = 2);
 - saves the old value in unit +2 bits 6–7, if +2 bits 4–5 was 0;
-- sets +2 bits 4–5 to 3 (what reads them on PC‑98 is not traced yet).
+- sets +2 bits 4–5 to 3.
 
-`apply_hit(..., pc98=True)` models this.
+The counter runs down in `emp_countdown` (PC‑98 ovseg 2 0x2A53), which the turn loop (res
+0x14852) calls right after the end‑of‑phase upkeep (ovseg 2 0xACC) and ovseg 2 0x9FE. For
+each of the 254 units with +2 bits 4–5 non‑zero, it subtracts 1. When that reaches 0, it
+copies +2 bits 6–7 back to +1 bits 0–1 and clears bits 6–7. So the sensor stays broken
+for three passes and then returns to its state before the hit.
+
+`apply_hit(..., pc98=True)` and `emp_countdown` model this. Emulated against PC‑98
+(`verify_pc98.py`): the whole hit application (ovseg 5 0xD88) 300 / 300 and the
+countdown 300 / 300. In the hit application, the PC‑98 code also runs the unit's
+destruction itself (res 7DC:2EE0, skipped when a unit hits itself), where Plus Dash leaves
+it to the caller, and its easy flag is DS:0x9B2D bit 1.
 
 **The player's fire command** (`cmd_fire`, 0x425AF0, behind the menu's normal / aimed /
 anti‑air fire; `rules.fire_target_map` / `fire_check` / `player_fire`): Emulated 51 / 51
@@ -3902,7 +3912,6 @@ opening's music_start(12) and the exit's music_stop play at their places
    - slots 4–5 and flags 0x02 / 0x80;
    - unit status value 1 (always blocks movement);
    - tile 0xFE (the supply tile) on each map, and the turn‑length / time rules.
-   Also find where the PC‑98 EMP counter (+2 bits 4–5) is counted down.
 2. Check the conditions under which the fire routine calls interception (it also
    looks at sides and the spotted flag), and the Data Book's "missile intercept
    %" values against §4.4.
