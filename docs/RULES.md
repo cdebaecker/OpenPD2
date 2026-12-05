@@ -85,7 +85,11 @@ between‑mission bookkeeping. It uses the game's own generator, **`random(n)`**
 - **Result:** `state % n` (0 … n−1).
 - **Verification:** the Python port `rules.Random` matches the machine code on
   all 65,536 states × 2 moduli.
-- **Not yet confirmed:** that the PC‑98 `random()` is the same generator.
+- **PC‑98 differs** (TACTICS1 res 13A0:6, state DS:0x4911): the same byte swap, rotations
+  and `rotl16(s, 1)`, but the bit mixed in is bit 0 XOR bit 8 of the rotated word
+  (`xor al, ah`), where Plus Dash takes bit 8 alone. `rules.Random(pc98=True)`, emulated
+  3000 / 3000 (`verify_pc98 random`). So PC‑98 and Plus Dash roll different sequences
+  from the same state.
 
 ## 2. Experience and levels: Code (identical on PC‑98)
 
@@ -1487,7 +1491,9 @@ PC‑98 (ovseg 11 0x4BA2 / 0x4E87 / 0x6000) matches, including order 4's dead ca
   4. Conceal, reload, support (2).
 
   PC‑98 (ovseg 11 0x5EF2) also engages once after the search, E(−1, 1, −1),
-  which allows a single shot. Plus Dash dropped that shot.
+  which allows a single shot, when u's longest range is above 0 and a unit of status
+  below 3 is within it; it returns if engage returns 0 or u was destroyed. Plus Dash
+  dropped that shot.
 - **Order 10** (`ai_behaviour_10`, 0x433020), hold the post:
   1. Conceal, search, and support (all) if a spotted player is active.
   2. **Round:** destination type 1 in move mode 1, then by move result: 0 engage
@@ -3881,7 +3887,7 @@ opening's music_start(12) and the exit's music_stop play at their places
 | Hit chance (all 9 terms, aces, clamps, rolls) | **Identical**, except the move‑3 quirk: the evasion cost is the *target* unit index in Plus Dash and the *shooter* unit index on PC‑98. Both come from a leftover argument or register. Modelled with `hit_terms(..., pc98=True)` |
 | Effectiveness table | **Identical** to the Plus Dash table with flag DS:0x554B10 = 0. Plus Dash adds a second table (warhead 13 → 2 for armours 0–2) |
 | Fire damage (formula, cover divisor, low‑condition multipliers, easy mode) | **Identical**. PC‑98 computes the non‑200 product in 32‑bit longs, with the same result |
-| Warheads 14–15 | Only PC‑98 has rounds with them: the L200E passive sensor (14) and the `.80W800` EMP round (15). PC‑98 damage classes are 0 / 100. Plus Dash dropped both rounds, and its tables give 1 / 10 through the effectiveness jump table |
+| Warheads 14–15 | Only PC‑98 has rounds with them: the L200E passive sensor (14) and the `.80W800` EMP round (15). PC‑98 damage classes are 0 / 100 (DS:0x8B96, `DAMAGE_CLASS_PC98`). Plus Dash dropped both rounds, and its tables give 1 / 10 through the effectiveness jump table |
 | Missile interception (candidates, scoring, rolls, ace +30, decoys) | **Identical** (instruction by instruction). Only the ammo record layout differs |
 | Applying a hit (spotting, criticals, part table, movement gear) | **Identical**, plus the **PC‑98‑only EMP effect** of warhead 15 (§4.5) |
 | Max AP | **Same formula**. PC‑98 uses 16‑bit arithmetic, which differs only for impossible pocket counts |
@@ -3894,17 +3900,18 @@ opening's music_start(12) and the exit's music_stop play at their places
 | Campaign flag DS:0x554B10 | **Plus Dash only**: 1 = the PD2 campaign, 0 = DASH (which plays by the PC‑98 rules). It also selects the second effectiveness table (§4.2) |
 | AI move (PC‑98 ovseg 11 0x3885) | **Identical** structure, weights, movement‑mode table, reserve, choice, fallback and return codes. Modes above 9 are undefined in both: PC‑98 leaves all five weights uninitialised, Plus Dash the kind‑0 weight |
 | AI distance field (PC‑98 ovseg 11 0x29C7) | **Same structure** (search limits, blocking of other enemies, −1 / 0 post‑pass), with 16‑bit cells |
-| AI engage (PC‑98 ovseg 11 0x1BE8, pickers 0x18DE / 0x165B / 0x145E) | **Same structure**: order, choice, tie roll, threshold, shot limit, reload, and the anti‑air quirk (u's own spotted flag). **Differs:** PC‑98 takes any unit with status < 3 as a target and in the blast sums, where Plus Dash requires status 0. PC‑98 scores are 16‑bit |
+| AI engage (PC‑98 ovseg 11 0x1BE8, pickers 0x18DE / 0x165B / 0x145E) | **Same structure**: order, choice, tie roll, threshold, shot limit, reload, and the anti‑air quirk (u's own spotted flag). **Differs:** PC‑98 takes any unit with status < 3 as a target and in the blast sums, where Plus Dash requires status 0 (so does the any‑player check, 0x1C9). PC‑98 scores are 16‑bit, and engage does not look at the shot's or the reload's result (Plus Dash passes UI aborts up). Each round first advances the "thinking" bar (0x69, display only). Modelled (`pc98=True`) and **emulated**: the three pickers and engage 300 / 300 each (`verify_pc98 direct indirect aa engage`) |
 | AI conceal, search, reload (PC‑98 ovseg 11 0xC37 / 0xC8E / 0xA4A) | **Same structure and costs**; the reload also spends the reload AP |
 | AI behaviours 1 and 2 (PC‑98 ovseg 11 0x4136 / 0x483B) | **Same** block sequence, engage parameters (all 31 calls) and condition tests (55 / 60) |
 | AI behaviours 5, 6, 7 (PC‑98 ovseg 11 0x54F2 / 0x5690 / 0x5983) | **Same** case tables, blocks, move modes and the 30 % search |
 | AI behaviours 3, 4, 11 (PC‑98 ovseg 11 0x4BA2 / 0x4E87 / 0x6000) | **Same**, including order 4's dead case‑4 engage |
 | AI behaviours 8, 10 (PC‑98 ovseg 11 0x5227 / 0x5C4C) | **Same**. Order 10's done flag is uninitialised in both: Plus Dash reads the unit index, PC‑98 stack garbage |
-| AI behaviour 9 (PC‑98 ovseg 11 0x5EF2) | **Differs:** PC‑98 fires once (engage (−1, 1, −1)) after digging in; Plus Dash only conceals, supports and searches |
+| AI behaviour 9 (PC‑98 ovseg 11 0x5EF2) | **Differs:** after conceal, support and search, PC‑98 takes u's longest range and, when a unit of status < 3 is within it (0xA3), fires once (engage (−1, 1, −1)); it returns when that returns 0 or u was destroyed, before the closing conceal, reload, support (2). Plus Dash only conceals, supports and searches. `ai_behaviour_9(pc98=True)`, **emulated** 300 / 300 without a move (destination stubbed), the search stubbed, the shot faked |
 | Fire resolution, AI fire (PC‑98 ovseg 5 0x1781) | **Same structure**: interception before an always‑made hit roll, smoke, the 30‑level cut, warhead‑13 mines. PC‑98 has no campaign flag, so the mine rules always apply. Not compared value by value |
 | Movement steps | PC‑98 not compared yet |
-| AI fire support (PC‑98 ovseg 11 0x641) | **Same rules and costs**, including the members paying the AP. **Differs:** PC‑98 takes groups **23**–63 as support groups and checks groups 0–22 for shadowing, where Plus Dash uses 20–63 and 1–19. The called point is at DS:0x4916 / 0x4918 |
-| AI tactical field (PC‑98 ovseg 11 0x3001) | Same base, cover, flag, blocking, area pass and destination rule, with 16‑bit cells. **Exposure differs:** PC‑98 subtracts d × weight whenever d < R, with no R/2 fold. Its kind‑1 weapon finder (0x12F7) compares the best range with **itself**, so it never picks a weapon: on PC‑98 the kind‑1 term is always 0. Plus Dash fixed the finder and added the fold |
+| AI fire support (PC‑98 ovseg 11 0x641) | **Same rules and costs**, including the members paying the AP. **Differs:** PC‑98 takes groups **23**–63 as support groups and checks groups 0–22 for shadowing, where Plus Dash uses 20–63 and 1–19. The called point is at DS:0x4916 / 0x4918. A retargeted type 3 / 4 group keeps `group_retarget`'s change of +2 bits 4‑5 (0x20 → 0x10; Plus Dash restores them). The member's AP spend (res 7DC:1550) compares unsigned, so a member at negative AP pays in full and goes further below 0 (Plus Dash: 0). The target choice (0x286) takes units of status < 3 (missiles, blast areas, remembered positions; AI memory at image segment 0x1573, 3 B a unit) and scores blast areas with the PC‑98 damage function (ovseg 22 0x10F, with cover). Groups at DS:0x3EE2, 35 B, as Plus Dash. `ai_fire_support(pc98=True)`, **emulated** 300 / 300 (`verify_pc98 support`) |
+| One hit's damage (PC‑98 ovseg 22 0x10F (s, slot, t, no_cover)) | Plus Dash's `fire_damage` in mode 9, but the fourth argument is a flag that skips the cover divisor; the PC‑98 damage classes (warheads 14 / 15 = 0 / 100, DS:0x8B96); no halving of class 201 without a shooter. Helpers ovseg 5 0x71C (armour), 0x74B (cover divisor), 0x7EC (attack), 0x8D2 (class) read as Plus Dash's. `fire_damage_pc98`, **emulated** 1000 / 1000 (`verify_pc98 damage`) |
+| AI tactical field (PC‑98 ovseg 11 0x3001) | Same base, cover, flag, blocking, area pass and destination rule, with 16‑bit cells. **Exposure differs:** PC‑98 subtracts d × weight whenever d < R, with no R/2 fold. Its kind‑1 weapon finder (0x12F7) compares the best range with **itself**, so it never picks a weapon: on PC‑98 the kind‑1 term is always 0. Plus Dash fixed the finder and added the fold. The sight map (far pointer DS:0xBD88) and distance field (DS:0xBD90) are laid out as Plus Dash's. `ai_tactical_field(pc98=True)`, **emulated** 300 / 300, every cell (`verify_pc98 field`) |
 
 ## 7. Next steps
 
@@ -3927,4 +3934,4 @@ opening's music_start(12) and the exit's music_stop play at their places
    Also the per‑step recon while moving (0x474090 / `step_visibility` (0x474E20) call `sees_unit` (0x412190)), and
    the search command for movement mode 3.
 4. The remaining action costs: conceal, lay mines, throw, reload and item use.
-5. Confirm that PC‑98 `random()` (0x118:6) is the same generator.
+5. ~~Confirm that PC‑98 `random()` is the same generator~~: it is not (§1, R17).
