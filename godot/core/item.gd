@@ -97,6 +97,8 @@ static func damage(w: Pd2World, rng: Pd2Random, u: int, p: int, t: int, easy := 
 
 ## 0x4EDEB0: an item's hit on t (one part-damage roll); 1 when t is the thrower and dies.
 static func hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, u: int) -> int:
+	if w.tough and not w.is_enemy(t):
+		dmg = 0                     # (tests only: Pd2World.tough)
 	if dmg < w.ub(t, 0xD):
 		w.setb(t, 0xD, w.ub(t, 0xD) - dmg)
 		var k := rng.r16(12)

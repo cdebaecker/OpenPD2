@@ -313,6 +313,8 @@ static func damage_pair(w: Pd2World, rng: Pd2Random, t: int) -> void:
 ## Apply dmg to t (0x413D90) and roll critical part damage. Returns "destroyed" or "damaged".
 static func apply_hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, s: int, slot: int, easy := false, pc98 := false) -> String:
 	var cls := w.unit_class(t)
+	if w.tough and not w.is_enemy(t):
+		return "damaged"        # (tests only: Pd2World.tough; no damage, no part roll)
 	if w.ub(t, 0xD) <= dmg:
 		w.setb(t, 0xD, 0)
 		w.setb(t, 0, w.ub(t, 0) | 1)

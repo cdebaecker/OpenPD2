@@ -43,6 +43,8 @@ static func strike(w: Pd2World, x: int, y: int, alert := 0, easy := false) -> in
 			dmg = d >> 4
 		if easy and w.sb(x, 0x36) < 3:
 			dmg <<= 2
+	if w.tough and not y_enemy:
+		dmg = 0                     # (tests only: Pd2World.tough)
 	if dmg < w.ub(y, 0xD):
 		w.setb(y, 0xD, w.ub(y, 0xD) - dmg)
 	else:

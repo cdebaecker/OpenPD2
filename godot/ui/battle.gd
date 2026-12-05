@@ -1802,11 +1802,12 @@ func _auto_sortie_actions() -> Array:
 		# many drop groups as the check takes; charges in the first, for DASH 11's bridges
 		# and dam)
 		ways = [[6, true, true], [3, true, true], [6, true, false], [3, true, false]] + ways
-	if campaign == "dash" and script_no in [12, 15, 16, 18]:
-		# (the four the planner's squads lost: every ground pilot in, the most in a group the
-		# game takes, the machines with the most armour in stock; then as before)
-		ways = [[6, true, true, true, true], [1, true, true, true, true], [6, true, false, true, true],
-				[6, false, true, true, true], [3, true, true, false, true]] + ways
+	# (every mission: every ground pilot in, the most in a group the game takes, the machines
+	# with the most armour in stock and the weapons refitted; then as before. First for DASH
+	# 12, 15, 16, 18; the first way the check took left PD2 2's squad at 2 of its 4 dolls,
+	# and the PD2 missions were all lost with no kill)
+	ways = [[6, true, true, true, true], [1, true, true, true, true], [6, true, false, true, true],
+			[6, false, true, true, true], [3, true, true, false, true]] + ways
 	for way in ways:
 		var dry := w.duplicate_world()
 		Campaign.sortie_open(dry)
@@ -7683,8 +7684,11 @@ class BattleMissionHooks extends MissionScripts.Hooks:
 		## ui_message_box: buttons DS:0x50CBC9[kind] (了解 / 中止, 実行 / 中止): 1 the first
 		var l0: int = 0x510454 if kind == 1 else 0x510444
 		var text: String = battle.msg(msg, _args(args))
-		return battle.ask_choice(text, [[GameData.exe_text(battle.campaign, l0), 1],
+		battle.dialog_msg = msg             # (tests: the question being asked; cleared after)
+		var r: int = battle.ask_choice(text, [[GameData.exe_text(battle.campaign, l0), 1],
 				[GameData.exe_text(battle.campaign, l0 + 8), 0]], 1)
+		battle.dialog_msg = -1
+		return r
 
 	func line(msg: int, args := []) -> int:
 		## 0x4521C0: ui_message_line(text, red) of a message, or of one of Pd2.exe's own
@@ -9276,6 +9280,7 @@ func _enemy_status_done() -> void:
 
 func _open_status(u: int, rs: Array) -> void:
 	var lst := open_status(u, rs)
+	lst.role = "status"
 	lst.chosen.connect(func(v: int): _answer_reaction(-2 if v < 0 or v >= rs.size() else int(rs[v][1])))
 
 

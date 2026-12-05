@@ -58,6 +58,10 @@ var static_mem := {}                 # exe data the code may read past a table: 
 var scenario := PackedByteArray()    # DS:0x50DE41: the mission's SCN_MIS record (0x1C6 B, 0x4DD2F0)
 var stock := PackedByteArray()       # DS:0x506654: the base's stock (machines, launchers, rounds)
 var head := PackedByteArray()        # DS:0x506638-0x506653: the save's head (campaign mode, chunk ..; Debrief)
+# (tests only, not a game rule: the autoplay driver's AUTOPLAY_TOUGH. The player's side takes no
+# damage from shots, items or melee (Fire.apply_hit, Item.hit, Melee), so a run reaches every
+# objective of its mission; scripted blasts and losses still apply. Never set in play)
+var tough := false
 var reg_unit := PackedByteArray()    # DS:0x50CCEA: reg_unit.dat, the armament screen's ten registers (Equipment)
 var exp0 := PackedByteArray()        # DS:0x506B34-0x506B38: record 0's experience counters
 var options := 0                     # DS:0x551D29 (u16): the battle's options (the system menu 0x4847C0)
