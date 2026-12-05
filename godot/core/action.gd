@@ -95,6 +95,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 		hooks.anim_rec = [akind, sp.x if w.active(s) else -1, sp.y, pts[0].x, pts[0].y, s]   # (display: the record)
 	var skipped := anims and anim_shooter(w, rng, hooks, s, sp.x if w.active(s) else -1, akind,
 			pts[0].x, pts[0].y)                         # the shooter's (0x40F730)
+	var rec: Vector2i = pts[0]      # the record's target hex (0x40F710): the first, re-aimed below
 	for p in pts:
 		var tx: int = p.x
 		var ty: int = p.y
@@ -102,6 +103,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 			continue
 		var blocked := 0
 		if wh == SMOKE_WARHEAD:
+			rec = Vector2i(tx, ty)
 			if anims and not skipped:
 				skipped = anim_hit(w, rng, hooks, akind, tx, ty)
 			if w.on_map(tx, ty):
@@ -120,6 +122,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 					if reaction and anims and hooks.has_method("anim_flight"):
 						for st in 5:            # 0x410160 stages 0-4 (display: kind 8's flight)
 							hooks.anim_flight(st)
+				rec = Vector2i(tx, ty)
 				var terms := Fire.hit_terms(w, s, o, slot, mode, move)
 				if terms.has("error"):
 					w.fault = "division by zero (weapon range 0)"
@@ -151,6 +154,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 				else:
 					w.events.append(["grow", o, "DEF", 1])
 		elif kind != 0 and kind != 3 and w.on_map(tx, ty):
+			rec = Vector2i(tx, ty)
 			if not w.campaign and wh == MINE_WARHEAD:
 				if not mine_at(w, tx, ty):
 					lay_mine(w, tx, ty, side)
@@ -166,8 +170,8 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 			w.F[tx + MAP * ty] &= 0x3F
 			if o != -1 and w.unit_class(o) < 2:
 				var dmg2 := Fire.fire_damage(w, rng, -1, 12, o, 4, easy)
-				if anims and w.ub(o, 0xD) - dmg2 < 1:
-					anim_kill(w, rng, hooks, tx, ty)
+				if anims and w.ub(o, 0xD) - dmg2 < 1:     # (the shot's record: not re-aimed here)
+					anim_kill(w, rng, hooks, rec.x, rec.y)
 				if Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy) == "destroyed":
 					hooks.destroy(o)
 	if anims and hooks.has_method("anim_close"):
@@ -249,7 +253,8 @@ static func turn_to(w: Pd2World, rng: Pd2Random, hooks: Object, k: int, tx: int,
 
 
 ## 0x40F730 (rules.anim_shooter): sx the record's +6 (-1: nothing); k turns; with player the
-## kind's player at k's hex, not for an unspotted computer unit. True when skipped.
+## kind's player at k's hex, not for an unspotted computer unit (0x41A5B0: nor for an inactive
+## one). True when skipped.
 static func anim_shooter(w: Pd2World, rng: Pd2Random, hooks: Object, k: int, sx: int, akind: int, tx: int, ty: int,
 		player := true, framing := true) -> bool:
 	if framing and hooks.has_method("anim_view"):     # 0x40F870 frames the view (display)
@@ -265,8 +270,10 @@ static func anim_shooter(w: Pd2World, rng: Pd2Random, hooks: Object, k: int, sx:
 	var y := W.s8(_ub_any(w, k, 10))
 	if akind == 7:
 		anim_play(w, rng, hooks, 0x41E850, x, y)
-		return anim_play(w, rng, hooks, 0x41A5B0, x, y) >= 0
-	return anim_play(w, rng, hooks, SHOOTER_PLAYERS[akind], x, y) >= 0
+	var player_fn: int = 0x41A5B0 if akind == 7 else SHOOTER_PLAYERS[akind]
+	if player_fn == 0x41A5B0 and k >= 0 and not w.active(k):
+		return false                    # 0x41A5B0 alone plays nothing for an inactive unit
+	return anim_play(w, rng, hooks, player_fn, x, y) >= 0
 
 
 ## 0x4149F0's interceptor target (rules.intercept_aim); rec_sx: the fire record's +6 when

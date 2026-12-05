@@ -3706,6 +3706,12 @@ before the kill credit and apply_hit. At its end, click or not, the unit's hex i
 (clear_hex). The same happens in the fire's mine blast, the mine step (0x474230) and the
 timed explosives (0x480280). The explosives' mine branch plays it at the record's last
 target hex (the bomb's own, or the last hex of this bomb where a unit was destroyed).
+The fire's mine blast does the same: it plays at the hex the shot's record last aimed at
+(0x40F710: the first target, then re-aimed on smoke, on an empty hex for kinds other than
+0 / 3, and on each unit it engages). A mine on a hex whose unit was not engaged (an
+unspotted or same-side unit for kind 0, a class the mode skips) so plays the kill at an
+earlier hex: often an empty one, and then nothing plays and no hex is emptied. The strike
+re-aims at every hex with a unit, so its mine kills play in place.
 
 **anime_bomb** (0x417410, 14 frames): a mine set off by a shot (0x473330) or under a mover
 plays it before its damage. At its end, click or not, a unit there at condition 0 loses
@@ -3737,6 +3743,9 @@ return at once.
 | 7 | 0x41E850 (15 x 17 ms, its skip dropped), then 0x41A5B0 | 4 x 33 ms |
 | 8 | 0x41A5B0 | 4 x 33 ms |
 | 9 | none | - |
+
+  0x41A5B0 alone also plays nothing when the shooter is not active (0x482FD0: on the
+  map, condition, not destroyed), for instance an interceptor standing off the map.
 
   Its click skips the shot's later hit animations. The item throw's record has no player
   (+1 stays 0xFF).
