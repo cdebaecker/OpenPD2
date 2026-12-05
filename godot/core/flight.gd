@@ -1333,7 +1333,8 @@ static func group_move(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int
 	return 0
 
 
-## 0x43D3E0: a fighter group picks a target among the other side's groups.
+## 0x43D3E0: a fighter group picks a target among the other side's groups. The fourth
+## pass (transports) is the computer's only and takes odd-numbered groups only.
 static func group_seek(w: Pd2World, g: int) -> void:
 	if not gb(w, g, 0x21) & 0xF0 in [0x40, 0x90] or not group_alive(w, g) or s8(gb(w, g, 0x16)) < 0:
 		return
@@ -1341,6 +1342,8 @@ static func group_seek(w: Pd2World, g: int) -> void:
 	var own := range(0, 20) if g < 20 else range(20, 64)
 	for pass_ in 4:
 		if gb(w, g, 2) & 0x30 == 0x20 and gb(w, g, 2) & 0xC0 == 0x80:
+			return
+		if pass_ == 3 and g < 20:
 			return
 		for i in enemy:
 			if gb(w, g, 2) & 0x30 == 0x20 and gb(w, g, 2) & 0xC0 == 0x80:
@@ -1351,7 +1354,7 @@ static func group_seek(w: Pd2World, g: int) -> void:
 				0: ok = et == 0x90
 				1: ok = et == 0x40
 				2: ok = et == 0x30
-				_: ok = et < 0x30
+				_: ok = et < 0x30 and i % 2 == 1
 			if not ok or gb(w, i, 0x16) == 0xFF or not group_alive(w, i):
 				continue
 			var busy := false
@@ -1503,7 +1506,9 @@ static func ground_team(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> in
 	var n15 := 0
 	var n5 := 0
 	var first := -1
-	for e in (range(20, 64) if g < 20 else range(0, 20)):
+	# the game's counter runs 0..end from the side's first group: a player team looks at
+	# 64 records from group 20 (past the table: whatever memory follows)
+	for e in (range(20, 84) if g < 20 else range(0, 20)):
 		if group_alive(w, e) and gb(w, g, 0x16) == gb(w, e, 0x16) and gb(w, g, 0x17) == gb(w, e, 0x17):
 			var t := gb(w, e, 0x21) & 0xF0
 			if t == 0xF0:
