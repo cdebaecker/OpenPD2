@@ -34,23 +34,25 @@ SCN_MISn.PCK  one 548-byte record per mission (7, 7, 3 missions). BRIEFING.EXE
     +482  8 x (u16 x, y)   point list A (task type 2, e.g. drop points)  [code]
     +514  8 x (u16 x, y)   point list B (task type 3)                    [code]
     +546  u16 mission start time in 5-minute steps (72 = 06:00)          [code]
-INITn.PCK     7 x 14780 B per part: a straight memory image of DS:0x0819-0x41D5
-              in TACTICS.EXE.                                              [code]
-    +0      254 units x 55 B                                              [code]
+INITn.PCK     7 x 14780 B per part, copied by BRIEFn to its DS:0xDB4 (BRIEFING: unit
+              27; its crew table at 0x288 puts the units at 0x7E7, the same 0x55F apart
+              as TACTICS's 0x2BA / 0x819). So, as on Windows: units 27-254, then the 64
+              group records (TACTICS DS:0x3EE2). An earlier reading as 254 units from
+              unit 0 + 5 B + 23 groups was wrong (the sizes fit both).       [code]
+    +0      228 units (27-254) x 55 B                                     [code]
               +0 flags (bits 0, 2, 3 tested), +2 bits 4-5 a 2-bit field  [code]
               +9/+10 map x, y: plotted over map 0, mission 1-1's enemies
               ring the fortress hill and roads                           [code+data]
-              +7/+8 a second x, y pair (destination?)                    [inferred]
+              +7/+8 the destination x, y                                 [code]
               +11 crew index into the 16-byte crew table (TACTICS DS:0x2BA,
                   BRIEFING DS:0x288); NPCn fills entries 27-36            [code]
               +13 condition, 100 = intact                                [code+data]
-              +17..+50 equipment area: (item, slot 6-11) pairs           [data]
-              +54 status 0-3, units with status 3 are skipped            [code]
-    +13970  5 B
-    +13975  23 groups x 35 B (same layout as BRIEFING's groups)          [code]
+              +27 + 2p / +28 + 2p pocket p: ammunition id, count | state << 6
+              +54 status: 0-2 the player's side, 3 up the computer's      [code]
+    +12540  64 groups x 35 B (TACTICS DS:0x3EE2)                          [code]
               +6..+21 member unit indices (0xFF = empty)                 [data]
               +26/+27 entry point, +29 u16 start time, +31 chosen point,
-              +33 low nibble = mission slot, high nibble = slot +5        [code]
+                  +33 low nibble = mission slot, high nibble = slot +5    [code]
 MISSON?D.PCK  18 chunks x 5 layers, loaded by TACTICS (overlay 0x3414) with
               fixed sizes. Chunk per global mission g comes from the tables
               LAYER_TABLE_MHS / LAYER_TABLE_CP (chunk = value - 1). Mission 2
@@ -219,17 +221,18 @@ def parse_mission(rec):
 
 
 def parse_init(d):
+    """INIT (both games): units 27-254, then 64 group records."""
     units = []
-    for i in range(254):
+    for i in range(228):
         u = d[i * 55:(i + 1) * 55]
         if u[11] == 0xFF:
             continue
-        units.append({'index': i, 'flags': u[0], 'type': u[11], 'pos': [u[9], u[10]],
+        units.append({'index': 27 + i, 'flags': u[0], 'type': u[11], 'pos': [u[9], u[10]],
                       'pos2': [u[7], u[8]], 'condition': u[13], 'status': u[54],
                       'raw': u.hex(' ')})
     groups = []
-    for g in range(23):
-        r = d[13975 + g * 35: 13975 + (g + 1) * 35]
+    for g in range(64):
+        r = d[12540 + g * 35: 12540 + (g + 1) * 35]
         members = [b for b in r[6:22] if b != 0xFF]
         if members or any(b not in (0, 0xFF) for b in r[22:]):
             groups.append({'index': g, 'members': members, 'slot': r[33] & 0x0F,
