@@ -4037,6 +4037,75 @@ the flight retarget, the occupancy write). No mission command.
   The player's group drop finds the slot by the crew number, not the unit number, for crews up
   to 27.
 
+**Part 3, mission 3** (ovseg 25; `MISSION_SCRIPTS_ADV[(3, 3)]`, emulated 5000 cases,
+`verify_pc98_p3.py p3m3`, with the work command, the water and the computer's charge blast real;
+the map patch, the yes / no box, the explosion window and the two damage routines of the blast,
+ovseg 5 0x961 / 0xD88, are stand‑ins).
+
+- *State.* Ten sites from a table: 1–8 are the computer's charge sites, 9 (67, 60) and 10
+  (10, 65) the player's work places. Per site: blown, running, a countdown (1–8) or the working
+  unit (9, 10), work finished, turns of work left. The water: a level 25–31 and "rising". The
+  alert (state +0xF1 = 2). Counters: sites blown, blasts by the computer, blasts announced.
+- *The mission command* (hidden while the alert is on; its label says 15 for a crew with +8
+  bit 1, 20 for the others). On a work place: refused when the site is blown (line 0x85) or
+  finished (0x86); else a yes / no box (0x87, with the same 15 or 20), and on yes the unit works
+  there for 3 turns (that crew bit) or 4, with unit status (+0x36) 2. Elsewhere: line 0x84.
+- *The start* (first call): the group scan; group 0's count kept; the water level = (sum of
+  group 0's first five member numbers) mod 4 + 28, rising unless 31; group 0 held (+2 bits 4–5
+  = 2) with its three points on the groups' point, its first five members put on (2, 13); the
+  opening talk; the turn counter + 1.
+- *Computer's turn (stage 0)*, in this order:
+  1. the turn counter + 1;
+  2. each running work place: the work stops when its unit is no longer in play or the alert is
+     on; else one turn less, and at 0 it is finished (line 0xDD with the crew's two names). The
+     unit's status goes back to 0 in both cases;
+  3. once, with both places finished and no alert: a radio call;
+  4. with no alert: units 46–54 each get a destination drawn from the live timed charges on the
+     map (x and y drawn separately, so the pair can mix two charges);
+  5. each running charge site: countdown − 1; at 0 the blast (below), map change 0x91 + site,
+     blown, both counters + 1;
+  6. every 6th turn the water moves one level (up to 31, then down to 25, and so on), then the
+     water rule (below);
+  7. with both places finished and no alert: won (0x80, a closing talk that depends on the turn:
+     up to 18, up to 24, later) when the count of group 0's members in play with x ≤ 10 and
+     y ≤ 15, plus one more for each of them carrying a unit, equals the group's count;
+  8. at turn 24 with no alert: a radio call (its lines by how many places are finished);
+  9. the alarm call, once, when the alert is on;
+  10. after it, whenever the computer's blasts differ from the number announced: a call (the
+      first one says so; later ones give 8 − sites blown as "left"), and a key wait every turn;
+  11. after the alarm call, 8 sites blown: lost (0x82);
+  12. the flight turn.
+- *After the player's turn (stage 1).* After the alarm call, for each charge site neither blown
+  nor running: a computer unit on it starts its countdown (2); else the first unit of 46–102 in
+  play whose order (+3 high nibble) is not 2 gets order 2 and the site as destination. From
+  turn 30, with the alert and after the alarm call, once: groups 24–26 leave for the groups'
+  point (delay 10) with a radio call.
+- *Every stage*, once started: no player unit on the map: lost (0x82). With the alert, no
+  computer unit of 40–103 in play: 0x83 when no site was blown, else 0x82. With no alert, a work
+  place blown before it was finished: lost (0x82). With no alert, **the alert is raised** when a
+  hex has flags bits 0 and 2 together, or group 0's count differs from the one kept, or a member
+  of group 0 is spotted (+0 bit 4) or not at condition 100, or one of units 40–55 is not at
+  condition 100.
+- *Over.* Lost (0x82).
+- *The charges* (the player's). Laid on any of the ten sites not blown (the first time a radio
+  call). The blast: map change 0x91 + site, blown; sites 1–8 count as blown.
+- *Redo.* The water rule, then map change 0x91 + site for each blown site.
+- *The water rule.* When hex (1, 1)'s height differs from the level, every hex of rows 1–28 and
+  columns 1–70 with tile 0xF3 or 0xC0 takes the level as height. From level 29: map change 0x9C
+  when going down from 31 to 30; then map change 0x7F + level, with destruction only when
+  going up from 30 to 31 (the map patch then destroys the unit on a hex whose height goes from
+  30 to 31).
+- *The computer's charge blast.* The view goes to the site. For the site's hex, then its
+  neighbours in directions 0–4, when on the map: the unit there takes the class damage (applied
+  unless 0); a hex with flags bit 6 or 7 loses both bits, and a unit in play there of class 0 or
+  1 takes a second damage (applied even when 0).
+- *Kept slips.* The blast's loop stops before the sixth neighbour (direction 5). In the
+  opening talk the second speaker is the lowest member number, other than the caller's CREW
+  number, of groups 0, 1 and 2, read for the alive groups 0, 2 and 4 (the record pointer steps
+  one group while the group number steps two). The turn‑24 call opens the caller's portrait
+  without testing that a caller exists. The "left" line is skipped when the computer's blasts
+  are 8, but the figure it gives is 8 − sites blown.
+
 ## 7. Next steps
 
 1. Still to name:
