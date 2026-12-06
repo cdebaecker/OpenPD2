@@ -3930,6 +3930,69 @@ opening's music_start(12) and the exit's music_stop play at their places
 | AI tactical field (PC‑98 ovseg 11 0x3001) | Same base, cover, flag, blocking, area pass and destination rule, with 16‑bit cells. **Exposure differs:** PC‑98 subtracts d × weight whenever d < R, with no R/2 fold. Its kind‑1 weapon finder (0x12F7) compares the best range with **itself**, so it never picks a weapon: on PC‑98 the kind‑1 term is always 0. Plus Dash fixed the finder and added the fold. The sight map (far pointer DS:0xBD88) and distance field (DS:0xBD90) are laid out as Plus Dash's. `ai_tactical_field(pc98=True)`, **emulated** 300 / 300, every cell (`verify_pc98 field`) |
 | Flight engine (PC‑98 ovseg 18: the turn 0xFF5, §5.9) | **Same structure**: the turn's order, the fighters' seek (its last pass, at transports, the computer's only and odd groups only, as in Plus Dash: found here, RULES §5.9 corrected), the arrival time (0x0, R9: the arrival turn less ⌈distance / the slowest speed⌉, as Plus Dash), the move (0x153D: prices 140 / 100, carried speed, escort), follow, timeout, retarget, distance, the fighters' seek (0x204F), arriving (0x414A) and the radar sweep (0x1AD6). **Differs:** the player's groups are **0–22** (Plus Dash 0–19) everywhere; "alive" also needs unit +0 bit 2, on the map (0x5A1F); the grid is 15 × 15 bytes (DS:0x907A) and its mark test lets x or y = 15 through (y = 15 writes past it); the leave points (DS:0x491A + 4 k) and the camera point (DS:0x4916 / 0x4918) are words, and the retarget compares words; a type‑4 group not following anyone holds at once (no support wait); a player fighter fights any computer fighter group (the test groups as (bits 1–3 = 3 and type 3) or type 4; Plus Dash needs bits 3 for both); a radar fighter's nearest‑contact search runs over the contacts' living count, not their number, and so reads past its list into the rest of the heap block (a slip); the turn's holding groups at their goal "arrive" for types 3–5 only (Plus Dash also 15). No window aborts: a missing speed prints an error and exits; the move's step with no price prints a debug line. The PC‑98 data block DS:0x4881–0x4975 is laid out as Plus Dash's DS:0x50AD00–0x50ADF4 (the RNG at +0x90, the fire point at +0x95). The air combat (engage 0x2569, the volley 0x288F with its message window, air_target 0x2B61, the missile shot 0x2C78, missile_target 0x3046, the set‑down team 0x53DE, aircraft_lost 0x55DF, group_drop 0x598D) is Plus Dash's with the 23 split; the shot's counters are the PC‑98 record's (shots +8, hits +10, air kills +7). **The air fight (0x4D95) differs:** every single loss brings its radio call (a crash: event 9 before it, with t's record in pairs 1–3 when b falls and g's in pair 4, t's in pairs 1–2 when a falls and g's in 3–4; a drop: event 0x12 for the winner after it), "both down" calls none (and keeps Plus Dash's slips), there is no end‑of‑fight radio call, the panel is always drawn, and a group leaves the grid when nobody in it is alive (Plus Dash: when it has no members). An empty slot (launcher −1) reads the end of machine 31 as its launcher, its kind where PC‑98 keeps it. Emulated: the nine helpers 1500 cases (`verify_pc98 flight_small`), move / seek / arrive / radar 400 (`flight_routines`), the air‑combat routines 1425 (`flight_air`), the whole turn 1017 (`flight_turn`: every flight routine real; the melee ovseg 8 0x77A, destroy 7DC:2EE0, take_off_map 7DC:2E26 and the player's group drop 70A:2B5 stubbed, not compared yet) |
 
+### 6.1 Advanced's mission scripts (PC‑98)
+
+**The hook tables.** Each `TACTICSn.EXE` holds its own missions' event code, one overlay
+segment per mission (segments 23 on), reached through **eight tables of far pointers** at
+DS:0x8A, one entry per mission and entry 0 a default (it shows message 0x12D), indexed by the
+mission number (DS:0x1C3; part 3: DS:0x143). Part 3's data segment is part 1's less 0x80 from
+DS:0x10A on, because its tables are shorter (4 entries instead of 8).
+
+| Hook | Called from | What it is |
+|---|---|---|
+| speech | the area map (ovseg 18 0x487B) | every mission's is the flight turn (ovseg 18 0xFF5) |
+| menu (unit) | the unit menu (res 0x3A63) | the mission's own command: 0 = none, else 1 with its label formatted |
+| command (unit) | the command dispatcher (ovseg 1 0x87E) | that command; −1 and 1 are passed on |
+| turn (stage) | the turn loop | stage 2 at the start, 1 after the player's turn, 0 in the computer's, as in Plus Dash |
+| over | the turn loop, when the system menu answers 0x82 | the player ends the operation: the script sets the end code |
+| place (unit) | laying a charge (ovseg 7 0x1DD4) | 6 = a charge is laid, −2 = refused, −1 = not a place |
+| redo | after the first turn script, and ovseg 2 0x17BF | map changes already made are applied again |
+| blast (charge) | the timed explosives (res 0xB041) | the charge goes off |
+
+The scripts use the same records and the same state block as Plus Dash (PC‑98 DS:0x4881 + k
+is Plus Dash DS:0x50AD00 + k: the started bit +0x4E, the alert +0xF1, the end code +0xF2),
+so the model runs them on the same world. Shared helpers (res 3A4): the player's units on
+the map (0x342), a group's lowest crew number (0x2C2), the first alive of groups 0 / 2 / 4
+(0x389), and the group scan (0xEC), which is Plus Dash's with the split at 23 and with an
+escort (type 9) taking the drop point of the group it escorts, 2 (g − 12) + 1. The radio
+window is ovseg 21 (portrait 0x400, open 0x0, a line 0x20D, key wait 0x34E). Each mission
+overlay has its own map‑patch routine: it reads a file of 4‑byte records (x, y and two bytes for the
+hex‑setting routine res 10B2:E4; not emulated yet), sets each hex and redraws it, and with its last argument destroys the unit standing there and the
+one it carries (unit 67 excepted). `tools/pc98_scripts.py` lists the tables.
+
+**Part 3, mission 1** (ovseg 23; `MISSION_SCRIPTS_ADV[(3, 1)]`, emulated 4000 cases over
+the eight hooks, `tools/verify_pc98_p3.py`; the map‑patch routine and the windows stubbed).
+
+- *Start.* The first turn script scans the groups, shows the area map and picks the computer
+  units' deployment by the hour: with start time + turn = 266 units 40–71 take the positions
+  of units 80–111, from 267 on those of units 120–151.
+- *Computer's turn (stage 0).* The turn counter + 1, and a count of computer turns up to 10
+  (+0x4E bits 1–5). Once the computer units were sent off (+0x52), one radio call says so
+  (message 0xA4 with one player unit on the map, else 0xA5). From the 9th count, once, if the
+  player has units on the map and a target group (type 0xF, groups 23–63) is alive: the
+  device's call (messages 0xA6–0xAF, the speaker is the lowest crew of groups 0 / 2 / 4, a
+  second speaker with more than one unit), which arms a countdown of 4 (+0x56 bits 1–5, bit 6)
+  and gives the units the mission's command. Then the flight turn.
+- *After the player's turn (stage 1).* A computer unit (40–71) standing on its destination or
+  on one of its order's four waypoints (a table of 16 × 4 hexes) raises the alert, once. From
+  the 4th count, if no alert was raised, units 40–71 get order 2 with order number
+  5 + (k mod 3) and no destination, once. The countdown falls by 1 unless the device is
+  disarmed; at 0 the view goes to (29, 28), the map change 0x8C destroys what stands on its
+  hexes and the mission is lost (0x82).
+- *Every stage.* Lost (0x82) with no player unit on the map after the start; lost (message
+  0xB0) when a computer unit stands on the map's edge (row 1 or 70, column 1, column 69 / 70
+  by the row's parity); with no target left: 0x83 (0xB1) before the device's call, won
+  (0x80, 0xB2) once the device is disarmed.
+- *The command.* Before the device is found: search for 4 AP (crew +8 bit 0) or 8; on hex
+  (34, 32) it is found (0xA2), elsewhere nothing (0xA3). Then: disarm for 5 AP (crew +8 bit 1)
+  or 10 (0xA1). Too few AP: message 0x1E.
+- *Over.* With a target left the mission is lost (0xB0); else as above.
+- *The charge.* It can be laid once on (12, 43) or (13, 43); when it blows, map change 0x8D
+  with destruction; `redo` applies 0x8D again without it.
+- *Kept slips.* The second speaker is searched in group 0 only when that group is alive, and
+  in groups 2 and 4 only when one was already found (the test is the wrong way round); with
+  group 0 dead the value is whatever the stack held.
+
 ## 7. Next steps
 
 1. Still to name:
