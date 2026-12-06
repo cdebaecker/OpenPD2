@@ -3993,6 +3993,50 @@ the eight hooks, `tools/verify_pc98_p3.py`; the map‑patch routine and the wind
   in groups 2 and 4 only when one was already found (the test is the wrong way round); with
   group 0 dead the value is whatever the stack held.
 
+**Part 3, mission 2** (ovseg 24; `MISSION_SCRIPTS_ADV[(3, 2)]`, emulated 5000 cases,
+`verify_pc98_p3.py p3m2`, with the group routines real: the player's group drop res 712:2B6,
+the flight retarget, the occupancy write). No mission command.
+
+- *State.* Three charge sites (state 2 = blown; a table of three hexes); a pursuit byte (which
+  zone started it, a countdown, "second group sent"); a departure byte (started with a
+  countdown of 12, gone); the call sign of the player's first group, kept at the start.
+- *Computer's turn (stage 0).* The turn counter; the departure starts when 3 or more of groups
+  25–29 are at (5, 10) with +2 bits 4–5 = 2 or have no position; two radio calls, each once
+  (from the 8th turn while no pursuit runs; and once a pursuit runs with player units on the
+  map); the flight turn.
+- *After the player's turn (stage 1).*
+  - The departure's countdown at 0 ends the mission with 0x83 (a call from headquarters).
+  - With the three sites blown, the pursuit's countdown at 0, none of groups 25–29 alive on the
+    groups' point and no computer unit alive on the map: won (0x80, the closing talk), or 0x83
+    when the player has no unit on the map.
+  - The pursuit: its countdown falls by 1. A player unit with x ≥ 26 and y ≤ 26 sends groups
+    25–28 to the point (delays 20, 30, 40, 40) and arms a countdown of 4; a player unit with
+    36 ≤ x ≤ 58 and 27 ≤ y ≤ 39 sends groups 25, 26 and 28 (delays 30, 40, 50) and arms 5. Once
+    one zone started it, the other zone sends one more group (29 or 27) with delay
+    (countdown + 1) × 10, once.
+  - Come‑backs, while a site is untouched (state 0): for each of 18 entry points that no unit
+    40–57 is bound for and no computer unit stands on, the first destroyed unit of 40–57 comes
+    back on the first site that is not blown and empty: whole, armed from the template of its
+    machine type, bound for the entry point, in group 23 (or 24).
+  - The departure: its countdown falls by 1; at 3 the groups 25–38 standing at (5, 9), (6, 9) or
+    (6, 10) are struck off (their units marked destroyed) and it is "gone" (one radio call).
+    Before that, each turn with 4 chances in 5, one of groups 30–37 at random is struck off.
+    When no departure runs, or after it is gone: each of the player's groups 14–22 with 9 or
+    more members loses one member at random with 4 chances in 5 (the player's group drop).
+- *Every stage.* With no player unit on the map after the start: 0x83 when the departure's
+  countdown is 0, else 0x82. The start: the group scan, the area map, the call sign kept.
+- *Over.* Lost (0x82) unless the three sites are blown; then won on the same conditions as above
+  (groups 25–29 at (5, 10) or without a position count as still there; any alive target group
+  member too).
+- *The charges.* One per site while no live charge is on it; the blast sets the site to 2,
+  moves the view there and applies map change 0x8D + site with destruction.
+- *Kept slips.* The come‑back pass reuses its entry‑point counter for the template search, so
+  after a come‑back it goes on from the template's number + 1 (points are skipped or tried
+  again). Group 24 takes a unit only while group 23's count is below 16 (both tests read group
+  23's). The random member of a group of more than 16 "members" reads past the member list.
+  The player's group drop finds the slot by the crew number, not the unit number, for crews up
+  to 27.
+
 ## 7. Next steps
 
 1. Still to name:
