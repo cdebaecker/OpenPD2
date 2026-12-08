@@ -4131,6 +4131,37 @@ and the explosion window are stand‑ins).
   without testing that a caller exists. The "left" line is skipped when the computer's blasts
   are 8, but the figure it gives is 8 − sites blown.
 
+### 6.2 Advanced's plan screen (PC‑98, `BRIEFn`)
+
+`BRIEF3.EXE` (part 3) is a plain program, no overlays. On entry it reads the mission's
+SCN_MIS record (548 B) and calls the mission's init hook. Seven tables of far pointers sit at
+DS:0x8C–0xEC, one entry per mission, entry 0 a default that stops the program ("bad story
+level"): four plan pages (0x8C on entry, 0x9C / 0xAC / 0xBC from the page buttons), the start
+check (0xCC), the init (0xDC, empty in all three missions) and the orders (0xEC).
+
+**The start button** (615:F13; `rules.sortie_check_pc98`, emulated 2700 cases,
+`verify_pc98_brief3.py sortie`, with the class routine FDC:138E and the mission hooks real, the
+dialogs stand‑ins). It is Plus Dash's DASH check (§5.11) with PC‑98's bounds:
+
+- no "crew 1 unassigned" check;
+- transport groups 0, 2, …, 10: refused 2 when the pilots' capacity (machine +9) is below the
+  ground units' load (+0xA); refused 4 when the group has carriers and no load, or one carrier
+  more than it needs (capacity − load ≥ the last pilot's own capacity);
+- refused 3 with no class‑0 machine in groups 0, 2, 4;
+- the mission's own check: missions 1 and 2 accept; mission 3 wants **two members or more in
+  group 0**, else message 0x129 and no start;
+- escorts: each group 12–22 of type 0x60 with members whose start time is before the first
+  of groups 0–5 shows message 0x1E2 with its sign (all of them are shown) and stops the start;
+- requirements for groups 0–22 from the record's type table (3 entries a type, kinds 0–10 as on
+  Windows; kind 5 compares with all 23 groups). The first unmet one shows (type × 3 + 0x11 + i)
+  × 3 with the group's name and sign, and for groups 12–17 also the escorted group's
+  (2 (g − 12)); then back to the screen.
+- When everything passes, "start the operation?" (0x1C). A refusal with code −1 shows nothing
+  more; 2–4 are explained.
+- *Kept slip.* Kind 7's member scan (ten pockets of ammunition 12 or more) runs on the group
+  counter, so after a group that has a kind‑7 requirement only the next six groups are
+  checked, which reaches past group 22 when the group is 17 or later.
+
 ## 7. Next steps
 
 1. Still to name:
