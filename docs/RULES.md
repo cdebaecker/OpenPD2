@@ -4055,9 +4055,9 @@ the flight retarget, the occupancy write). No mission command.
   to 27.
 
 **Part 3, mission 3** (ovseg 25; `MISSION_SCRIPTS_ADV[(3, 3)]`, emulated 5000 cases,
-`verify_pc98_p3.py p3m3`, with the work command, the water and the computer's charge blast real;
-and its own map patch real; the yes / no box, the explosion window and the two damage routines
-of the blast, ovseg 5 0x961 / 0xD88, are stand‑ins).
+`verify_pc98_p3.py p3m3`, with the work command, the water, its own map patch and the
+computer's charge blast real, the blast's damage and hit routines included; the yes / no box
+and the explosion window are stand‑ins).
 
 - *State.* Ten sites from a table: 1–8 are the computer's charge sites, 9 (67, 60) and 10
   (10, 65) the player's work places. Per site: blown, running, a countdown (1–8) or the working
@@ -4116,9 +4116,14 @@ of the blast, ovseg 5 0x961 / 0xD88, are stand‑ins).
   over, but it reads the height after writing it, so the test (30 then, 31 in the record)
   never holds: **nobody drowns** (kept).
 - *The computer's charge blast.* The view goes to the site. For the site's hex, then its
-  neighbours in directions 0–4, when on the map: the unit there takes the class damage (applied
-  unless 0); a hex with flags bit 6 or 7 loses both bits, and a unit in play there of class 0 or
-  1 takes a second damage (applied even when 0).
+  neighbours in directions 0–4, when on the map: the unit there takes a hit with no shooter
+  (ovseg 5 0x961 with round 12 in mode 4: `fire_damage(pc98=True)` with s = −1), applied unless 0
+  (ovseg 5 0xD88: `apply_hit(pc98=True)` with s = −1 and slot 12, so for classes 0–1 it also
+  damages the movement gear, as a mine blast; a unit brought to 0 is destroyed); a hex with flags
+  bit 6 or 7 loses both bits, and a unit in play there of class 0 or 1 takes a second hit
+  (applied even when 0). TACTICS3's ovseg 5 is TACTICS1's instruction for instruction (only the
+  addresses move: the easy flag DS:0x9ABF, the combat records DS:0x63B, the terrain table
+  1582:30).
 - *Kept slips.* The blast's loop stops before the sixth neighbour (direction 5). In the
   opening talk the second speaker is the lowest member number, other than the caller's CREW
   number, of groups 0, 1 and 2, read for the alive groups 0, 2 and 4 (the record pointer steps
