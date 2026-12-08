@@ -4262,8 +4262,35 @@ of the plan screen on PC‑98:
   image DS:0x11C on (the part number in the flags word) with a checksum (1940:6), XOR‑ed with
   a key from the date; it returns slot + 1. The load 154B:9A picks, confirms, reads and checks
   the file — a bad file shows one of messages 6 / 0xC / 9 / 0xE and quits the game (exit
-  0x81) — then sets block +0x94 = slot + 1. The armament screen 9D4:0 (≈ 8 700 lines, 60
-  routines) is Plus Dash's equipment screen; only its unequip routines are read so far.
+  0x81) — then sets block +0x94 = slot + 1. The armament screen 9D4:0 is read (below).
+- *Armament screen* (9D4:0, `rules.equipment_screen_pc98`; emulated 1813 cases,
+  `verify_pc98_brief3.py armament`, the screen run with scripted buttons and list answers,
+  its drawing routines real, the windows, the template menu 36A4 and the debug menu 2DBC
+  stand‑ins). Plus Dash's equipment screen (§5.12): the same stock, buttons, pickers (the
+  same answer twice ignored, −2 closes, the sort headers, refusals 0x1B0 / 0x1B3 / 0x1B4),
+  frees, close checks (0x1DA / 0x1A4, the group drop as above, unit +0 &= 0xFB) and undo
+  (0x1A5), with these differences:
+  - A question is "yes" on any non‑zero answer.
+  - The lists read PC‑98's records: a launcher's AP cost is bits 5–9 of the word at +7
+    (signed), its magazine flag +9 bit 0 (Windows bit 3); a round's flags are at +7 (kind
+    bits 2–5), and the turn it comes in at +0xA. The slot sorts differ in column 7 (that AP
+    cost), 8 (+8 bits 5–7, smallest first) and 10 (+9 bit 0); the item
+    sort 5 reads bits 5–9 of the word at +6.
+  - Pocket items: rounds with +8 = 0, +7 bit 6, in by now, and +7 bit 7 or a kind of
+    10–**14** (Windows 10–13). A pocket's spare magazines are for the fitted launchers with
+    +9 bit 0.
+  - The right button's menu (登録 / 呼出 / 複写, templates, `st99.ask`) is always offered;
+    button 0x12 opens the debug menu only with Ctrl + Alt held (BIOS 0:053A = 0x18).
+  - *Layout.* On opening: no machine → 0 for a ground crew (+3 = 0), else 2; a machine → 2
+    for +3 = 1, else 0 for class nibble 0, else 1. After a machine pick: its class (0–3).
+    Layout 0 draws slots 0–3, 1 slots 0–2, 2 slots 0–5, 3 none.
+  - *Undo needs the "changed" flag* (DS:0xA3D4), cleared after the opening draw and set by
+    every slot or pocket drawing: a machine pick, remove all, a fit in a drawn slot, a round
+    put in a pocket, a pocket emptied, and a slot emptied (also before a fit) when it is
+    drawn under its **machine's** class (not the screen's layout) or loads from a pocket 0–5
+    that held a round. Otherwise undo just closes.
+  - *Original bug kept:* drawing a slot divides by its loading pocket's round capacity
+    (132A:164), so a round of capacity 0 in a drawn slot is a divide error and the game stops.
 - *Bulk menu* (0x32 ground, 0x33 air). Plus Dash's (§5.11): the same scopes and actions; a
   scope answer other than "everyone" / "the selected group" acts on the free list.
 - *Group window* (0x4E). The group's type text (0xE1 + type) with its name, sign, target or
