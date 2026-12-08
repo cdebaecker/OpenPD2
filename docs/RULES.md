@@ -4198,6 +4198,49 @@ the first site as on Windows), the time (first + the answer), and by the type's 
 target, a direction (eight rows; an answer above 7 is stored without the arrow) or a site
 (the list until cancelled or a "yes").
 
+**The formation part** (615:8 itself; `rules.sortie_screen_pc98`, emulated 1960 cases,
+`verify_pc98_brief3.py screen`, the whole screen run with scripted buttons: the join, the drop,
+the unequip routines and the start check real; the list windows, the yes / no box, the
+roster 1436:D, the armament screen 9D4:0, the crew screen 14CD:C, the "who uses what" lists,
+the save slot picker and the load are stand‑ins). Plus Dash's sortie screen (0x45ED60) is part
+of the plan screen on PC‑98:
+
+- *Opening.* Each transport group 1, 3, …, 11 hands its members to the group before it, but
+  only when **both** groups have +2 bit 0 (Plus Dash DASH tests the transport's only); the
+  free list is then rebuilt as on Windows. The selected group starts at 0, the layout at 1.
+- *Layout.* Two of three panels are shown — 0: free list and group; 1: free list and
+  members; 2: group and members (buttons 0x42–0x44). A wide panel shows eight rows, a narrow
+  one four; changing the layout does not clamp the scrolls.
+- *Free list and members.* Eight rows × three buttons each: join (the free list) or leave (the
+  members), the armament screen (refused with "プレイヤーキャラクタ以外" for a crew whose +2 is
+  not 0), the crew screen. The join is Plus Dash's (§5.11: the same classes and codes, the
+  escorts still groups 12–19), its refusals shown as messages 0x1D8, 0x1D7, 0x1D6, 0x1D5,
+  0x1D4, 0x1D3, 0x1DB, 0x1DC for codes 1–8; a member the drop does not find shows 0x1CE. The
+  free list's row for button b is (b / 3 + 4) mod 8 (the region table lists rows 4–7 first).
+- *Groups.* Buttons pick groups 0, 2, …, 10 and 12–19 (with +2 bit 0); **groups 20–22 cannot
+  be selected on this screen**, though the start check and the plan editor cover them.
+- *Scrolls.* Up / down one row, and a bar: (y − 0xB4) × n / 0xA8, at most n − 4 (n − 8 for a
+  wide panel), no lower bound. After a join the free list's scroll goes back to 0 when it
+  passes the new end; after a drop the members' scroll likewise.
+- *Roster* (0x31). A free pilot picked while the free list is hidden, or a member picked while
+  the members are hidden, switches to layout 1; the list scrolls to show the pick (on the last
+  page when it is near the end) and its row blinks four times.
+- *Bulk menu* (0x32 ground, 0x33 air). Plus Dash's (§5.11): the same scopes and actions; a
+  scope answer other than "everyone" / "the selected group" acts on the free list.
+- *Group window* (0x4E). The group's type text (0xE1 + type) with its name, sign, target or
+  place, and +0x20 × 5, then each requirement whose time window holds the group's time (kind
+  1 inside, kind 2 not strictly inside, kind 3 equal; for a type with +0x1A = 1 also the
+  requirement's bit 0x80 >> +0x1F).
+- *System menu* (0x45). Abort (0x1D9, yes: the screen ends with 1); save: one file,
+  `kemuriPS.dat` (P = '1' + (block +0x8E − 1) / 7, S = '@' + slot − 1), the image DS:0x11C–0xE3B
+  (0xD20 B) — no member file as on Windows; a file that cannot be made ends the screen with 1
+  (without freeing the screen's buffer). Load: 2, or 3 when the load changed DS:0x11E.
+- *Back* (0x46) ends with 2; *start* (0x47) with 0 after "yes" (the sortie start above); "no"
+  refits and stays.
+- **Fixed in `rules.py`:** the player's group drop (TACTICS 712:2B6, BRIEF3 1729:2BA) scans
+  the whole member count, past 16 too (groups merged at the opening can hold more); the model
+  stopped at 16.
+
 ## 7. Next steps
 
 1. Still to name:
