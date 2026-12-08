@@ -4162,6 +4162,18 @@ dialogs stand‑ins). It is Plus Dash's DASH check (§5.11) with PC‑98's bound
   counter, so after a group that has a kind‑7 requirement only the next six groups are
   checked, which reaches past group 22 when the group is 17 or later.
 
+**The plan pages, init and orders** (`rules.PLAN_PAGES_PC98`, `plan_page_pc98`; all twelve
+pages and the hooks run in `verify_pc98_brief3.py pages`, the drawing routines logged). The
+pages only draw: a heading, the mission's MES lines, and on some the small map (`mmap3.ask`,
+picture mission − 1) with boxes, blinking hexes (until a click or key), lines, and in mission 2
+blinking cells of the plan grid. Mission 3's objective page blinks its two work places (67, 60)
+and (10, 65), then the eight charge sites (TACTICS3's table, in another order). The init hook
+is empty and the orders hook returns −1 in all three missions, so the plan editor's first
+button never asks.
+
+- *Kept slip.* Page D's heading is 敵兵力 ("enemy forces"), the same as page C's, in all
+  three missions; the 味方兵力 ("friendly forces") string in the data is never used.
+
 ## 7. Next steps
 
 1. Still to name:
