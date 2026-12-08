@@ -3956,12 +3956,19 @@ the map (0x342), a group's lowest crew number (0x2C2), the first alive of groups
 (0x389), and the group scan (0xEC), which is Plus Dash's with the split at 23 and with an
 escort (type 9) taking the drop point of the group it escorts, 2 (g − 12) + 1. The radio
 window is ovseg 21 (portrait 0x400, open 0x0, a line 0x20D, key wait 0x34E). Each mission
-overlay has its own map‑patch routine: it reads a file of 4‑byte records (x, y and two bytes for the
-hex‑setting routine res 10B2:E4; not emulated yet), sets each hex and redraws it, and with its last argument destroys the unit standing there and the
-one it carries (unit 67 excepted). `tools/pc98_scripts.py` lists the tables.
+overlay has its own copy of the **map‑patch routine** (`rules.adv_map_patch`; part 3: ovseg 23
+0xC4B, ovseg 24 0x12AD, emulated with the hooks on the original MAP_CHG.PCK of the PD2DT archive).
+Its arguments are an entry of MAP_CHG.PCK, "show" and "destroy". The entry is read as 4‑byte records
+(x, y, tile, height). For each record, with "destroy", the unit on the hex (unit 67 excepted) is
+destroyed (res 7E4:2EE1) with its condition set to 0, and so is the unit it carries (+0x34);
+then the tile and height are set (res 10B2:E4: tile 0–255, height 0–128) and the hex is
+redrawn. At the end the map view is redrawn (ovseg 3 0xD3). "Show" is cleared on entry, so the
+explosion window it would open never runs (kept). An entry past the file's index stops the
+program. The destroy routine itself is shared with the ground game and is a stand‑in here.
+`tools/pc98_scripts.py` lists the tables.
 
 **Part 3, mission 1** (ovseg 23; `MISSION_SCRIPTS_ADV[(3, 1)]`, emulated 4000 cases over
-the eight hooks, `tools/verify_pc98_p3.py`; the map‑patch routine and the windows stubbed).
+the eight hooks, `tools/verify_pc98_p3.py`; the map patches real, the windows stubbed).
 
 - *Start.* The first turn script scans the groups, shows the area map and picks the computer
   units' deployment by the hour: with start time + turn = 266 units 40–71 take the positions
@@ -4039,8 +4046,8 @@ the flight retarget, the occupancy write). No mission command.
 
 **Part 3, mission 3** (ovseg 25; `MISSION_SCRIPTS_ADV[(3, 3)]`, emulated 5000 cases,
 `verify_pc98_p3.py p3m3`, with the work command, the water and the computer's charge blast real;
-the map patch, the yes / no box, the explosion window and the two damage routines of the blast,
-ovseg 5 0x961 / 0xD88, are stand‑ins).
+and its own map patch real; the yes / no box, the explosion window and the two damage routines
+of the blast, ovseg 5 0x961 / 0xD88, are stand‑ins).
 
 - *State.* Ten sites from a table: 1–8 are the computer's charge sites, 9 (67, 60) and 10
   (10, 65) the player's work places. Per site: blown, running, a countdown (1–8) or the working
@@ -4092,9 +4099,12 @@ ovseg 5 0x961 / 0xD88, are stand‑ins).
 - *Redo.* The water rule, then map change 0x91 + site for each blown site.
 - *The water rule.* When hex (1, 1)'s height differs from the level, every hex of rows 1–28 and
   columns 1–70 with tile 0xF3 or 0xC0 takes the level as height. From level 29: map change 0x9C
-  when going down from 31 to 30; then map change 0x7F + level, with destruction only when
-  going up from 30 to 31 (the map patch then destroys the unit on a hex whose height goes from
-  30 to 31).
+  when going down from 31 to 30; then map change 0x7F + level, with the "destroy" flag only
+  when going up from 30 to 31.
+- *Mission 3's map patch* (ovseg 25 0x19B4; entry, flag) sets the records' tiles and heights
+  with no redraw. With the flag it would destroy the unit on a hex raised from 30 to 31, twice
+  over, but it reads the height after writing it, so the test (30 then, 31 in the record)
+  never holds: **nobody drowns** (kept).
 - *The computer's charge blast.* The view goes to the site. For the site's hex, then its
   neighbours in directions 0–4, when on the map: the unit there takes the class damage (applied
   unless 0); a hex with flags bit 6 or 7 loses both bits, and a unit in play there of class 0 or
