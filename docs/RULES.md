@@ -4188,8 +4188,8 @@ Plus Dash's (§5.11) over groups 0–22, with:
   their own crew.
 
 **The plan editor** (474:163, the plan screen's 作戦立案 button; `rules.plan_orders_pc98`,
-emulated 1680 cases, `verify_pc98_brief3.py editor`; the lists, the target picker 474:A5E,
-the flash 474:158F, the plan drawing 474:CD7 and the yes / no box are stand‑ins) is Plus
+emulated 1720 cases, `verify_pc98_brief3.py editor`, the panel 474:CD7 and the target picker
+474:A5E real; the lists, the flash 474:158F and the yes / no box are stand‑ins) is Plus
 Dash's plan orders (§5.22) with PC‑98's bounds and no abort codes: group 0 first; six
 buttons — leave (the mission's orders hook: below 0 it leaves, else a box 0x20 + r; part 3
 always leaves), the group (0–22 with +2 bit 0, the transports below 12 left out), the name (34),
@@ -4197,6 +4197,22 @@ the plan type (the record's masks; the new type sets the first time, the camera 
 the first site as on Windows), the time (first + the answer), and by the type's kind a
 target, a direction (eight rows; an answer above 7 is stored without the arrow) or a site
 (the list until cancelled or a "yes").
+
+- *The panel* (474:CD7, `plan_show_pc98`): the group's sign, name and type name, its shown
+  requirements (the group window's test; texts type × 9 + i × 3 + **0x31**, one below the
+  group window's 0x32 + …), texts 0xC1 + type and 0xD1 + type, the time, and by the type's
+  kind: 0 the target cell (+0x1A, +0x1B, 24‑pixel cells from (9, 0x21)) flashed four times
+  and kept framed — not redrawn when the same group was drawn last; 1 the direction's
+  name, 2–3 the site's; 4 a dash; then text 0xE1 + type. Kinds 1–3 and above 4 take the
+  target frame away (4 leaves it). The game remembers the group drawn last and the frame
+  (DS:0x844C, 0x8444; −1 at start); a new plan type, a target picked and leaving the editor
+  forget the group, leaving also takes the frame away.
+- *The target picker* (474:A5E, `plan_target_pc98`): the pointer is kept on the 15 × 15
+  map (x 8–0x16F, y 0x20–0x187); the cell under it is framed; the right button cancels
+  (the cell is still returned, unused), the left picks it — except on the block's own cell
+  (+0x95, +0x97), where the left button does nothing.
+- *The flash* (474:158F) blinks the new direction's arrow on a timer until a click: no
+  state, left as a stand‑in.
 
 **The formation part** (615:8 itself; `rules.sortie_screen_pc98`, emulated 1960 cases,
 `verify_pc98_brief3.py screen`, the whole screen run with scripted buttons: the join, the drop,
