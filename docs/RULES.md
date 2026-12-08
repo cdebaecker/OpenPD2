@@ -3964,7 +3964,17 @@ destroyed (res 7E4:2EE1) with its condition set to 0, and so is the unit it carr
 then the tile and height are set (res 10B2:E4: tile 0–255, height 0–128) and the hex is
 redrawn. At the end the map view is redrawn (ovseg 3 0xD3). "Show" is cleared on entry, so the
 explosion window it would open never runs (kept). An entry past the file's index stops the
-program. The destroy routine itself is shared with the ground game and is a stand‑in here.
+program. The unit it carried was put down on the hex by the first destroy, so the second one
+takes it off again.
+
+**Destroy** (`rules.destroy_pc98`; TACTICS3 res 7E4:2EE1, TACTICS1 7DC:2EE0; emulated 3000
+cases on its own, `verify_pc98_p3.py destroy`, everything it calls real) is Plus Dash's
+(0x480140): destroyed bit, condition 0, off the map (res 7E4:2E27, Plus Dash take_off_map: the hex
+emptied, a carried unit put down there with +0 bit 5 cleared, the status reset to the crew's
++2, x = y = 0xFF), a unit of status 0 loses its weapons and pockets (ovseg 18 0xFA7), and the
+first group with members and +2 bits 4–5 set that lists it drops it: the player's drop (res
+712:2B6) for a status below 3, else ovseg 18 0x598D, which hands groups below **23** (Plus
+Dash: 20) to the player's drop and otherwise empties the slot and takes the unit off the map.
 `tools/pc98_scripts.py` lists the tables.
 
 **Part 3, mission 1** (ovseg 23; `MISSION_SCRIPTS_ADV[(3, 1)]`, emulated 4000 cases over
