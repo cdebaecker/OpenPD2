@@ -838,7 +838,7 @@ static func _sortie_refit(w: Pd2World) -> void:
 	var t92 := w.ds16(0x50AD92)
 	for u in 254:
 		var base := UNITS + 55 * u
-		if w.mem8(base + 0x36) < 3:
+		if Pd2World.s8(w.mem8(base + 0x36)) < 3:	# a signed byte (jl)
 			w.mem_write(base, w.mem8(base) & 0x84)
 			w.mem_write(base + 6, 0)
 			var c := Flight.s8(w.mem8(base + 0xB))

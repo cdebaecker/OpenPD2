@@ -2501,8 +2501,8 @@ buttons (`verify_sortie`).
   emptied.
 - **Yes or no**: every member of groups 0–19 is refitted — crew = unit for the player's
   27, condition from the machine (+2), launcher slots unjammed, each pocket refilled to
-  its round's capacity, parts repaired. Units 0–253 below status 3 lose flag bits 0, 1,
-  3–6 and their support order, and take status 0 once their crew is available (+4 ≤
+  its round's capacity, parts repaired. Units 0–253 below status 3 (a signed byte: 0x80
+  and above count as below) lose flag bits 0, 1, 3–6 and their support order, and take status 0 once their crew is available (+4 ≤
   DS:0x50AD92); the alert is reset. With no the screen goes on.
 
 - **Back** (region 0x46): a fade (−3 / −2 / −1 give 0x20000 / 0x40000 / −1), then the
@@ -4173,6 +4173,30 @@ button never asks.
 
 - *Kept slip.* Page D's heading is 敵兵力 ("enemy forces"), the same as page C's, in all
   three missions; the 味方兵力 ("friendly forces") string in the data is never used.
+
+**The sortie start** (615:15F7 after "start the operation?"; `rules.sortie_start_pc98`,
+emulated 2860 cases, `verify_pc98_brief3.py start`, the player's group drop 1729:2BA real) is
+Plus Dash's (§5.11) over groups 0–22, with:
+
+- the mission flags (block +0x4E–+0x8D) set to the word at DS:0x8919 instead of cleared: the
+  bytes after a file name, 0 in the program, which nothing writes, so in practice cleared;
+- the block's +0x94 cleared at the end (yes or no);
+- *Kept slips.* The sensor list's clear runs 42 entries as on Windows, but PC‑98's list ends
+  five bytes earlier, so the last entry's 0xFF lands on the block's +1. A pilot the group
+  drop cannot find (a crew up to 27 on another unit number) is appended to the transport
+  again and the scan restarts without end; in play the player's units below 27 always carry
+  their own crew.
+
+**The plan editor** (474:163, the plan screen's 作戦立案 button; `rules.plan_orders_pc98`,
+emulated 1680 cases, `verify_pc98_brief3.py editor`; the lists, the target picker 474:A5E,
+the flash 474:158F, the plan drawing 474:CD7 and the yes / no box are stand‑ins) is Plus
+Dash's plan orders (§5.22) with PC‑98's bounds and no abort codes: group 0 first; six
+buttons — leave (the mission's orders hook: below 0 it leaves, else a box 0x20 + r; part 3
+always leaves), the group (0–22 with +2 bit 0, the transports below 12 left out), the name (34),
+the plan type (the record's masks; the new type sets the first time, the camera point and
+the first site as on Windows), the time (first + the answer), and by the type's kind a
+target, a direction (eight rows; an answer above 7 is stored without the arrow) or a site
+(the list until cancelled or a "yes").
 
 ## 7. Next steps
 
