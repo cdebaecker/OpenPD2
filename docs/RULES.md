@@ -4200,9 +4200,10 @@ target, a direction (eight rows; an answer above 7 is stored without the arrow) 
 
 **The formation part** (615:8 itself; `rules.sortie_screen_pc98`, emulated 1960 cases,
 `verify_pc98_brief3.py screen`, the whole screen run with scripted buttons: the join, the drop,
-the unequip routines and the start check real; the list windows, the yes / no box, the
-roster 1436:D, the armament screen 9D4:0, the crew screen 14CD:C, the "who uses what" lists,
-the save slot picker and the load are stand‑ins). Plus Dash's sortie screen (0x45ED60) is part
+the unequip routines, the start check, the roster 1436:D (`sortie_roster_pc98`) and the "who
+uses what" lists (`sortie_search_pc98`) real; the list windows, the yes / no box, the
+armament screen 9D4:0, the crew screen 14CD:C, the save slot picker and the load are
+stand‑ins). Plus Dash's sortie screen (0x45ED60) is part
 of the plan screen on PC‑98:
 
 - *Opening.* Each transport group 1, 3, …, 11 hands its members to the group before it, but
@@ -4222,9 +4223,31 @@ of the plan screen on PC‑98:
 - *Scrolls.* Up / down one row, and a bar: (y − 0xB4) × n / 0xA8, at most n − 4 (n − 8 for a
   wide panel), no lower bound. After a join the free list's scroll goes back to 0 when it
   passes the new end; after a drop the members' scroll likewise.
-- *Roster* (0x31). A free pilot picked while the free list is hidden, or a member picked while
+- *Roster* (0x31, 1436:D). Plus Dash's roster (§5.11): the same rows (crews 0–63 with +4 ≤
+  block +0x92, +2 ≤ 2, +6 bits 0–1 clear), the same twelve sort headers (the comparators at
+  DS:0x9594 are Plus Dash's one for one, the sort 166E:9 the same exchange sort), the same
+  answer twice in a row ignored, and on closing the free list and the members' lists
+  rewritten in the rows' order with the counts unchanged. The last answer starts at −1, so a
+  first −1 is ignored too; a later −1, or an answer below −2, picks a row before the list
+  (garbage, not modelled). An empty roster shows 0x1CE. A pick returns its group (0x40 for a
+  free pilot). A free pilot picked while the free list is hidden, or a member picked while
   the members are hidden, switches to layout 1; the list scrolls to show the pick (on the last
   page when it is near the end) and its row blinks four times.
+- *Who uses what* (0x30; 615:33BD machines, 359F launchers, 37DC rounds). The users are the
+  roster's crews whose unit has a machine (+0xC ≠ 0xFF). Each machine (unit +0xC), launcher
+  (+0xF + 2s) or round (+0x1B + 2s, s < 6, −1 left out) they hold gets a row with its count,
+  in item order; none: message 0x1DF / 0x1E0 / 0x1E1. Picking an item lists the crews holding
+  it (615:3A19); picking a crew opens their crew screen, cancelling shows the items again.
+  The counters are bytes (an item held 256 times would drop out of the rows; the empty test
+  uses a separate count).
+- *Sub‑screens left as stand‑ins.* The crew screen 14CD:C only draws (texts 0x1BA–0x1CA) and
+  waits for a key. The save picker 154B:9 lists the `PD2RECmn.BIN` files (m = '1' + (part −
+  1) / 7, n = '@' + slot), asks before overwriting, and writes an 8‑byte header `PD2DTRB`, the
+  image DS:0x11C on (the part number in the flags word) with a checksum (1940:6), XOR‑ed with
+  a key from the date; it returns slot + 1. The load 154B:9A picks, confirms, reads and checks
+  the file — a bad file shows one of messages 6 / 0xC / 9 / 0xE and quits the game (exit
+  0x81) — then sets block +0x94 = slot + 1. The armament screen 9D4:0 (≈ 8 700 lines, 60
+  routines) is Plus Dash's equipment screen; only its unequip routines are read so far.
 - *Bulk menu* (0x32 ground, 0x33 air). Plus Dash's (§5.11): the same scopes and actions; a
   scope answer other than "everyone" / "the selected group" acts on the free list.
 - *Group window* (0x4E). The group's type text (0xE1 + type) with its name, sign, target or
