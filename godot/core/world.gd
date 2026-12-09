@@ -31,6 +31,7 @@ var F: PackedByteArray
 var O: PackedByteArray          # occupancy (unit + 1), 72 x 72; empty = not used
 var campaign: int = 0
 var pc98 := false               # Advanced POWER DoLLS 2 (PC-98) rules: RULES §6 (rules.py pc98=True)
+var pc98_gap := PackedByteArray()  # PC-98: TACTICS DS:0x47A2-0x4880, read past group 63 (rules w.pc98_gap)
 var phase := 3                  # DS:0x50DDC8: 0 = the player's phase (the mine dialogs)
 var memory: PackedByteArray     # AI memory DS:0x551DA0: 40 x 3 B (x, y, 0xFF)
 var groups: PackedByteArray     # 64 x 35 B (DS:0x50A35C)

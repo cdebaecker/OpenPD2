@@ -1238,6 +1238,9 @@ static func group_drop_player(w: Pd2World, g: int, k: int) -> int:
 
 ## 0x441F40: take k out of computer group g (rules.group_drop).
 static func group_drop(w: Pd2World, g: int, k: int) -> void:
+	if w.pc98:      # TACTICS ovseg 18 0x598D: groups below 23 the player's
+		group_drop_pc98(w, g, k)
+		return
 	if g < 20:
 		group_drop_player(w, g, k)
 		return
@@ -1253,6 +1256,9 @@ static func group_drop(w: Pd2World, g: int, k: int) -> void:
 ## 0x480140: k is destroyed (rules.destroy): flag bit 0, condition 0, off the map, a
 ## player unit's weapons and pockets cleared, and its group drops it.
 static func destroy(w: Pd2World, k: int) -> void:
+	if w.pc98:
+		destroy_pc98(w, k)
+		return
 	w.setb(k, 0, w.ub(k, 0) | 1)
 	w.setb(k, 0xD, 0)
 	take_off_map(w, k)
@@ -1276,3 +1282,111 @@ static func destroy(w: Pd2World, k: int) -> void:
 				else:
 					group_drop(w, g, k)
 				return
+
+
+# --- PC-98's unit removal (TACTICS resident code; rules.destroy_pc98 and its helpers) ---
+
+## res 7E4:2EE1: +0 bit 0, condition 0, off the map; a unit of status 0 loses its weapons
+## and pockets; the first of the 64 groups with members and +2 bits 4-5 set that lists k
+## drops it (the player's drop for a status below 3, read after the reset).
+static func destroy_pc98(w: Pd2World, k: int) -> void:
+	w.setb(k, 0, w.ub(k, 0) | 1)
+	w.setb(k, 0xD, 0)
+	take_off_map_pc98(w, k)
+	if w.fault != "":
+		return
+	if w.ub(k, 0x36) == 0:
+		for i in 6:
+			w.setb(k, 0xF + 2 * i, 0xFF)
+		for i in 12:
+			w.setb(k, 0x1B + 2 * i, 0xFF)
+	var side := 3 if w.sb(k, 0x36) >= 3 else 0
+	for g in 64:
+		var G := g * 35
+		if not (w.groups[G + 5] and w.groups[G + 2] & 0x30):
+			continue
+		for i in 16:
+			if w.groups[G + 6 + i] == k:
+				if side == 0:
+					group_drop_player_pc98(w, g, k)
+				else:
+					group_drop_pc98(w, g, k)
+				return
+
+
+## res 7E4:2E27: on the map, its hex emptied, a carried unit put down there, the status
+## reset to its crew's +2; then x = y = 0xFF.
+static func take_off_map_pc98(w: Pd2World, k: int) -> void:
+	var p := w.pos(k)
+	if w.on_map(p.x, p.y):
+		w.O[p.x + MAP * p.y] = 0
+		var c := w.ub(k, 0x34)
+		if c != 0xFF:
+			w.setb(c, 9, w.ub(k, 9))
+			w.setb(c, 10, w.ub(k, 10))
+			w.setb(c, 0, w.ub(c, 0) & 0xDF)
+			w.O[W.s8(w.ub(c, 9)) + MAP * W.s8(w.ub(c, 10))] = (c + 1) & 0xFF
+			w.setb(k, 0x34, 0xFF)
+		var cn := w.sb(k, 0xB)
+		if cn < 0 or cn >= 64:
+			w.fault = "take_off_map_pc98: crew outside the table"
+			return
+		if w.crew[cn * W.CREW + 2] != w.ub(k, 0x36):
+			w.setb(k, 0x36, w.crew[cn * W.CREW + 2])
+	w.setb(k, 9, 0xFF)
+	w.setb(k, 10, 0xFF)
+
+
+## ovseg 18 0x598D: groups below 23 the player's drop; others: k's slot emptied, the count
+## falls, k leaves the map.
+static func group_drop_pc98(w: Pd2World, g: int, k: int) -> void:
+	if g < 23:
+		group_drop_player_pc98(w, g, k)
+		return
+	var G := g * 35
+	for i in 16:
+		if w.groups[G + 6 + i] == k:
+			take_off_map_pc98(w, k)
+			w.groups[G + 6 + i] = 0xFF
+			w.groups[G + 5] = (w.groups[G + 5] - 1) & 0xFF
+			return
+
+
+## res 712:2B6: the unit leaves group g and its crew goes back to the free list (block +5,
+## +7); a list longer than 64 is rebuilt first. The slot is found by the unit number for
+## crews above 27, by the crew number for the others; crews above 27 are given back only
+## with DS:0x1C0 (w.mode_663a) 0. 0 when a slot was found, else 1.
+static func group_drop_player_pc98(w: Pd2World, g: int, u: int) -> int:
+	if w.ds16(0x50AD05) > 0x40:
+		var n := 0
+		for c in 64:
+			var b := c * W.CREW
+			if w.crew[b + 4] <= w.ds16(0x50AD92) and w.crew[b + 2] <= 2 and w.crew[b + 5] == 0xFF and not (w.crew[b + 6] & 3):
+				w.ds[7 + n] = c
+				n += 1
+		w.set_ds16(0x50AD05, n)
+	var cn := w.sb(u, 0xB)
+	var G := g * 35
+	var cnt := w.groups[G + 5]
+	if cnt > 29:
+		w.fault = "group_drop_player_pc98: members past the group record"
+		return 1
+	for i in cnt:
+		if w.groups[G + 6 + i] != (u if cn > 0x1B else cn):
+			continue
+		for d in range(i, cnt - 1):
+			w.groups[G + 6 + d] = w.groups[G + 7 + d]
+		cnt = (cnt - 1) & 0xFF
+		w.groups[G + 5] = cnt
+		for d in range(cnt, 16):
+			w.groups[G + 6 + d] = 0xFF
+		if cn <= 0x1B or w.mode_663a == 0:
+			if cn < 0 or cn >= 64:
+				w.fault = "group_drop_player_pc98: crew outside the table"
+				return 0
+			w.crew[cn * W.CREW + 5] = 0xFF
+			var n2 := w.ds16(0x50AD05)
+			w.ds[7 + n2] = cn & 0xFF
+			w.set_ds16(0x50AD05, n2 + 1)
+		return 0
+	return 1

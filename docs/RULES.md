@@ -3617,6 +3617,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P6 | the sortie start's transport split | a pilot the group drop does not find is appended again: endless | U | the pilot stays, the scan goes on |
 | P8 | the plan screen's start check (615:F13) | as H12: an unset local decides | R | the group passes |
 | P9 | the opening's merge and the start's split (615:8, 615:15F7) | a group past 29 members (the 35‑byte record) is written into the next group's record; a transport the merge skips (it needs +2 bit 0 on both groups) keeps its pilots, and each start adds more | R | the members past 29 stay in the transport; the pilot stays in its group |
+| P10 | the air fight (ovseg 18 0x4D95) | as H6: no pair left while both groups live, it loops forever | R | the fight ends |
 | P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never

@@ -61,6 +61,11 @@ class Hooks:
 	func radar_ping(x: int, y: int) -> int:                          # 0x48BA40: a contact shown
 		return 0
 
+	## PC-98: byte j of the radar's contact list block, read past the list (a slip, P3);
+	## null: not known (a fault)
+	func radar_heap(j: int) -> Variant:
+		return null
+
 	func radio_face(a: Variant, code: Variant, b: Variant) -> int:   # 0x488DE0: a talk window
 		return 0
 
@@ -73,14 +78,49 @@ class Hooks:
 	func use_weapon(a: int, pocket: int) -> bool:                    # the melee's weapon prompt
 		return true
 
+	## PC-98's air fight melee (ovseg 8 0x77A: 0 the second loses, 2 the first, 3 both);
+	## null: the ground game's melee (the same on PC-98: advanced-plan "identical already")
+	func air_melee(a: int, b: int) -> Variant:
+		return null
+
 	func pump() -> int:                                              # 0x4521C0: window messages
+		return 0
+
+	func debug_print() -> int:                                       # PC-98: a debug line (group_move)
 		return 0
 
 
 # --- memory as the game addresses it -------------------------------------------------
 
 static func gb(w: Pd2World, g: int, f: int) -> int:
+	if w.pc98 and g >= 64:
+		return _group_byte_pc98(w, g, f)
 	return w.mem8(GROUPS + 35 * g + f)
+
+
+## groups[g] + f past group 63 on PC-98 (rules._group_byte_pc98): TACTICS' data segment
+## goes on with 223 bytes (DS:0x47A2, w.pc98_gap when held), the DS block (DS:0x4881,
+## w.ds), the machine table (DS:0x4976); further is not modelled (a fault).
+const PC98_GROUPS_END := 0x47A2
+const PC98_DS_BLOCK := 0x4881
+const PC98_MACHINES := 0x4976
+const PC98_LAUNCHERS := 0x4D56
+const PC98_GRID := 225          # TACTICS' flight grid: 15 x 15 bytes (far pointer DS:0x907A)
+
+
+static func _group_byte_pc98(w: Pd2World, g: int, f: int) -> int:
+	var a := 0x3EE2 + 35 * g + f
+	if a < PC98_DS_BLOCK:
+		if w.pc98_gap.is_empty():
+			w.fault = "PC-98: a group past 63"
+			return 0
+		return w.pc98_gap[a - PC98_GROUPS_END]
+	if a < PC98_MACHINES:
+		return w.ds[a - PC98_DS_BLOCK]
+	if a < PC98_LAUNCHERS:
+		return w.records[a - PC98_MACHINES]
+	w.fault = "PC-98: a group past the machine table"
+	return 0
 
 
 static func setgb(w: Pd2World, g: int, f: int, v: int) -> void:
@@ -111,8 +151,8 @@ static func group_alive(w: Pd2World, g: int) -> int:
 	var n := 0
 	for i in 16:
 		var k := gb(w, g, 6 + i)
-		if k != 0xFF and ub(w, k, 0xD) and not ub(w, k, 0) & 1:
-			n += 1
+		if k != 0xFF and ub(w, k, 0xD) and not ub(w, k, 0) & 1 and (not w.pc98 or ub(w, k, 0) & 4):
+			n += 1      # PC-98 (ovseg 18 0x5A1F): also on the map
 	return n
 
 
@@ -188,6 +228,14 @@ static func area_map(w: Pd2World, hooks: AreaMapHooks) -> Array:
 
 ## 0x441FB0: OR bits into the flight grid at (x, y), both in 0-14.
 static func grid_mark(w: Pd2World, x: int, y: int, bits: int) -> void:
+	if w.pc98:      # ovseg 18 0x59E6: rows of 15, x or y = 15 let through
+		if x >= 0 and x <= 15 and y >= 0 and y <= 15:
+			if y * 15 + x >= PC98_GRID:
+				if not w.safe_hit("P4", "flight grid: a mark past its 225 bytes"):
+					w.fault = "grid_mark: past the PC-98 grid"
+				return
+			w.grid[y * 15 + x] |= bits
+		return
 	if x >= 0 and x < 15 and y >= 0 and y < 15:
 		w.grid[y * 16 + x] |= bits
 
@@ -206,7 +254,15 @@ static func group_disarmed(w: Pd2World, g: int) -> void:
 			if lid == -1:
 				continue
 			var am := s8(ub(w, k, 0x1B + 2 * (ub(w, k, 0x10 + 2 * sl) & 15)))
-			if am != -1 and (w.mem8(AMMOS + 12 * am + 1) + w.mem8(LAUNS + 17 * lid + 3)) & 0xFF:
+			if am == -1:
+				continue
+			if w.pc98:      # (res 4E8:33C: the PC-98 tables)
+				if am < 0 or am >= 96 or lid < 0 or lid >= 96:
+					w.fault = "group_disarmed: an id past the PC-98 tables"
+					return
+				if (w.ammo(am, 1) + w.launcher(lid, 3)) & 0xFF:
+					return
+			elif (w.mem8(AMMOS + 12 * am + 1) + w.mem8(LAUNS + 17 * lid + 3)) & 0xFF:
 				return
 	setgb(w, g, 0x21, (gb(w, g, 0x21) & 0xF) | 0x40)
 
@@ -241,9 +297,9 @@ static func group_follow_check(w: Pd2World, g: int) -> int:
 # --- the radar map and the radio chatter ---------------------------------------------
 
 ## 0x43F150: with the radar closed it clears the grid; else it draws it.
-static func radar_redraw(w: Pd2World, hooks: Hooks) -> int:
+static func radar_redraw(w: Pd2World, hooks: Hooks, pc98 := false) -> int:
 	if not w.radar:
-		w.grid.fill(0)
+		_grid_clear(w, PC98_GRID if pc98 else 256)
 		return 0
 	return hooks.radar_draw()
 
@@ -253,7 +309,13 @@ static func radar_redraw(w: Pd2World, hooks: Hooks) -> int:
 static func refresh_panels(w: Pd2World) -> void:
 	if w.radar == 1:
 		w.radar = 0
-		w.grid.fill(0)
+		_grid_clear(w, 256)
+
+
+## a new, cleared grid of n bytes (PC-98's is 15 x 15)
+static func _grid_clear(w: Pd2World, n: int) -> void:
+	w.grid.resize(n)
+	w.grid.fill(0)
 
 
 ## 0x43E510, the radar map: a cleared grid the first time, groups marked, DS:0x50DD44 = 1.
@@ -262,7 +324,7 @@ static func grid_init(w: Pd2World, hooks: Hooks, param := 0) -> int:
 	if res in AI_ABORT:
 		return res
 	if not w.radar:
-		w.grid.fill(0)
+		_grid_clear(w, PC98_GRID if w.pc98 else 256)
 	for g in 64:
 		if (g > 11 or g & 1 or gb(w, g, 2) & 0x30) and gb(w, g, 0x16) != 0xFF and group_alive(w, g):
 			grid_mark(w, s8(gb(w, g, 0x16)), s8(gb(w, g, 0x17)), 1)
@@ -730,19 +792,24 @@ static func _radar_watcher(w: Pd2World, state: int, sub: int, lst: Array) -> int
 
 
 ## 0x43CC90, the radar sweep (rules.radar_detect).
+## PC-98 (TACTICS ovseg 18 0x1AD6): watchers 0-22, contacts 23-63, no window checks; the
+## fighter's nearest-contact search runs over the living count (past the list: radar_heap, P3).
 static func radar_detect(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
-	var res := hooks.radar_check()
-	if res in AI_ABORT:
-		return res
+	var res := 0
+	var split := 23 if w.pc98 else 20
+	if not w.pc98:
+		res = hooks.radar_check()
+		if res in AI_ABORT:
+			return res
 	var watch := []
-	for g in 20:
+	for g in split:
 		var f := gb(w, g, 2)
 		var on := gb(w, g, 0x16) != 0xFF
 		if (f & 0xE in [6, 8] and f & 0x30 in [0x10, 0x20] and on and group_alive(w, g) > 0) or \
 				(gb(w, g, 0x21) & 0xF0 in [0x40, 0x90] and f & 0x30 == 0x30 and on and group_alive(w, g) > 0):
 			watch.append(g)
 	var seen := []
-	for g in range(20, 64):
+	for g in range(split, 64):
 		var st := gb(w, g, 2) & 0x30
 		if not gb(w, g, 0x1F) and gb(w, g, 2) & 0xE == 6 and st >= 0x10 and st <= 0x30 \
 				and gb(w, g, 0x16) != 0xFF and group_alive(w, g):
@@ -788,8 +855,23 @@ static func radar_detect(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 			if gb(w, d, 0x21) & 0xF0 == 0x90:
 				setgb(w, d, 0x21, (gb(w, d, 0x21) & 0xF) | 0x40)
 			var best := 30000
-			var near := 0
-			for g in seen:
+			var near: Variant = null
+			var cand := seen
+			if w.pc98 and total > seen.size():
+				if w.safe_hit("P3", "radar: the contact search ran past its list"):
+					pass
+				else:
+					cand = []
+					for j in total:
+						if j < seen.size():
+							cand.append(seen[j])
+						else:
+							var hb: Variant = hooks.radar_heap(j)
+							if hb == null:
+								w.fault = "radar_detect: the contact list read past its end (PC-98)"
+								return 0
+							cand.append(hb)
+			for g in cand:
 				var a := gpos(w, d)
 				var b := gpos(w, g)
 				var dist := Ai.grid_distance(a.x, a.y, b.x, b.y)
@@ -797,7 +879,7 @@ static func radar_detect(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 					best = dist
 					near = g
 			setgb(w, d, 0x1A, 0xFF)
-			setgb(w, d, 0x1B, near)
+			setgb(w, d, 0x1B, near if near != null else 0)
 			setgb(w, d, 0x22, 0)
 			return 0
 		elif st == 0x20:
@@ -826,7 +908,7 @@ static func _air_anim(w: Pd2World, hooks: Hooks, a: Vector2i, b: Vector2i) -> in
 static func _air_fight(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int:
 	var res: Variant = hooks.air_fight(g)
 	if res == null:
-		res = air_fight(w, rng, g, hooks, hooks.easy)
+		res = air_fight_pc98(w, rng, g, hooks) if w.pc98 else air_fight(w, rng, g, hooks, hooks.easy)
 	return res
 
 
@@ -841,6 +923,14 @@ static func group_timeout(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> 
 		return 0
 	setgb(w, g, 2, gb(w, g, 2) | 0x30)
 	var k := rng.r16(3) * 4
+	if w.pc98:      # TACTICS ovseg 18 0x4678: player groups 0-22, the points words
+		var base := 0x50AD99 if g < 23 else 0x50ADA5
+		Ai.group_retarget(w, g, w.ds16(base + k), w.ds16(base + 2 + k), true)
+		if g < 23 and gb(w, g, 0x21) & 0xF0 in [0x30, 0x40]:
+			var r98 := _radio(w, rng, 0x11, g, hooks)
+			if r98 in AI_ABORT:
+				return r98
+		return 0
 	if g < 20:
 		Ai.group_retarget(w, g, w.ds8(0x50AD99 + k), w.ds8(0x50AD9B + k))
 		if gb(w, g, 0x21) & 0xF0 in [0x30, 0x40]:
@@ -873,11 +963,18 @@ static func group_appears(w: Pd2World, g: int) -> int:
 		var m := ub(w, k, 0xC)
 		if m == 0xFF:
 			continue
-		var sp := w.mem8(MACHS + 31 * s8(m) + 1)
+		var sp: int
+		if w.pc98:      # (DS:0x4977 + 31 m)
+			if s8(m) < 0 or s8(m) >= 32:
+				w.fault = "group_appears: a machine past the PC-98 table"
+				return 0
+			sp = w.machine(s8(m), 1)
+		else:
+			sp = w.mem8(MACHS + 31 * s8(m) + 1)
 		if sp < speed:
 			speed = sp
 	if speed == 30000:
-		return 0x10000
+		return -1 if w.pc98 else 0x10000      # PC-98: "Speed error by appear check" and exit
 	if speed == 0:
 		if not w.safe_hit("D3", "flight time: machine speed 0 (the game divides by zero): taken as 1"):
 			w.fault = "division by zero (machine speed 0)"
@@ -909,7 +1006,10 @@ static func group_arrive(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> i
 			if j == g or not group_alive(w, j):
 				continue
 			if gb(w, j, 0x16) != 0xFF and gb(w, j, 0x1A) == 0xFF and s8(gb(w, j, 0x1B)) == g:
-				Ai.group_retarget(w, j, gb(w, j, 0x16), gb(w, j, 0x17))
+				if w.pc98:
+					Ai.group_retarget(w, j, s8(gb(w, j, 0x16)), s8(gb(w, j, 0x17)), true)
+				else:
+					Ai.group_retarget(w, j, gb(w, j, 0x16), gb(w, j, 0x17))
 				if gb(w, j, 2) & 0x30 == 0x20:
 					setgb(w, j, 2, gb(w, j, 2) & 0x3F)
 		return 0
@@ -929,14 +1029,17 @@ static func group_arrive(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> i
 		setgb(w, e, 0x19, gb(w, e, 0x17))
 		setgb(w, e, 0x21, (gb(w, e, 0x21) & 0xF) | 0x40)
 		var dy := -1 if w.ds16(0x50AD97) >= 8 else 1
-		Ai.group_retarget(w, e, w.ds8(0x50AD95), (w.ds8(0x50AD97) + dy) & 0xFF)
+		if w.pc98:
+			Ai.group_retarget(w, e, w.ds16(0x50AD95), w.ds16(0x50AD97) + dy, true)
+		else:
+			Ai.group_retarget(w, e, w.ds8(0x50AD95), (w.ds8(0x50AD97) + dy) & 0xFF)
 		return 0
 	if t == 2:
 		var res := _radio(w, rng, 2, g, hooks)
 		if res in AI_ABORT:
 			return res
 		setgb(w, g, 2, gb(w, g, 2) | 0x30)
-		Ai.group_retarget(w, g, -1, 0)
+		Ai.group_retarget(w, g, -1, 0, w.pc98)
 		var p := g - 1
 		setgb(w, p, 2, (gb(w, p, 2) & 0xF) | 0x20)
 		setgb(w, p, 0x16, gb(w, g, 0x16))
@@ -967,7 +1070,7 @@ static func group_arrive(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> i
 		return 0
 	if t == 4:
 		if gb(w, g, 0x1A) != 0xFF:
-			if _support_ready(w, g):
+			if w.pc98 or _support_ready(w, g):     # PC-98: holds at once
 				setgb(w, g, 2, (bl & 0xF) | 0x20)
 			return 0
 		var tg := s8(gb(w, g, 0x1B))
@@ -981,7 +1084,9 @@ static func group_arrive(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> i
 		var tf := gb(w, tg, 2) & 0xE
 		var tt := gb(w, tg, 0x21) & 0xF0
 		var fight := false
-		if g < 20:
+		if w.pc98 and g < 23:       # (0x44A4: the test groups as (3 and 3x) or 4x)
+			fight = (tf == 6 and tt == 0x30) or tt == 0x40
+		elif g < 20:
 			fight = tf == 6 and tt in [0x30, 0x40]
 		else:
 			fight = tf < 6 and tt in [0, 0x10, 0x90, 0x30, 0x40]
@@ -1023,6 +1128,8 @@ static func _crew_lost_mark(w: Pd2World, rng: Pd2Random, c: int) -> void:
 ## 0x441A80: unit k of group g (an aircraft) went down (rules.aircraft_lost).
 static func aircraft_lost(w: Pd2World, rng: Pd2Random, g: int, k: int) -> void:
 	var c := s8(ub(w, k, 0xB))
+	if not _crew_pc98(w, c):
+		return
 	if w.mem8(CREWS + 16 * c + 2) == 0 and rng.r16(100) % 2 == 0:
 		_crew_lost_mark(w, rng, c)
 	if w.mem8(CREWS + 16 * c + 2) >= 2:
@@ -1039,6 +1146,8 @@ static func aircraft_lost(w: Pd2World, rng: Pd2Random, g: int, k: int) -> void:
 				w.mem_write(base + 0x33, 0xFF)
 				w.mem_write(base + 0x34, 0xFF)
 				Action.destroy(w, u)
+				if not _crew_pc98(w, cu):
+					return
 				if rng.r16(100) % 4 != 2:
 					_crew_lost_mark(w, rng, cu)
 		return
@@ -1058,6 +1167,8 @@ static func aircraft_lost(w: Pd2World, rng: Pd2Random, g: int, k: int) -> void:
 				i += 1
 				continue
 			var cm := s8(ub(w, m, 0xB))
+			if not _crew_pc98(w, cm):
+				return
 			if rng.r16(100) % 4 == 2:
 				Action.destroy(w, m)
 				n -= 1
@@ -1077,6 +1188,102 @@ static func aircraft_lost(w: Pd2World, rng: Pd2Random, g: int, k: int) -> void:
 				n -= 1
 				_crew_lost_mark(w, rng, cm)
 			break
+
+
+## PC-98: a crew outside the crew table is not modelled (a fault); true when fine.
+static func _crew_pc98(w: Pd2World, c: int) -> bool:
+	if w.pc98 and (c < 0 or c >= 64):
+		w.fault = "PC-98: a crew outside the crew table"
+		return false
+	return true
+
+
+## TACTICS ovseg 18 0x4D95, the PC-98 air fight (R6; rules.air_fight_pc98): as Plus Dash's,
+## but every single loss brings its radio call (a crash: event 9 before it; a drop: event
+## 0x12 for the winner after it), "both down" calls none and keeps Plus Dash's slips, no
+## end-of-fight call, the panel always drawn, a group with nobody alive leaves the grid.
+## A side with no fielded aircraft while both groups live loops forever (P10: it ends).
+static func air_fight_pc98(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int:
+	if gb(w, g, 0x1A) != 0xFF:
+		return 0
+	var t := s8(gb(w, g, 0x1B))
+	if not group_alive(w, t):
+		return 0
+	if t >= 64:
+		w.fault = "air fight: a followed group past 63 (PC-98)"
+		return 0
+	_air_anim(w, hooks, gpos(w, g), gpos(w, t))
+	var player := g < 23
+	var a := _first_two(w, g)
+	var b := _first_two(w, t)
+	var alert := w.ds8(0x50ADF1)
+	var uw := func(x: int, p: int) -> bool: return hooks.use_weapon(x, p)
+	var pairs := [[0, 0], [1, 1], [0, 1], [1, 0]]
+	var b_rec := [t, t, t, g]       # the crash call's record when b falls (not the player's)
+	var a_rec := [t, t, g, g]       # ... when a falls (the player's)
+	var crash := func(grp: int, k: int) -> void:
+		aircraft_lost(w, rng, grp, k)
+		Action.destroy(w, k)
+	var drop := func(grp: int, k: int) -> void:
+		Action.group_drop(w, grp, k)
+	var rounds := 0
+	while group_alive(w, g) and group_alive(w, t):
+		rounds += 1
+		if rounds > 1000:
+			if w.safe_hit("P10", "air fight: 1000 rounds without an end: the fight ends"):
+				break
+			w.fault = "air fight: 1000 rounds without an end"
+			return 0
+		var fought := false
+		for n in 4:
+			var i: int = pairs[n][0]
+			var j: int = pairs[n][1]
+			if a[i] == 0xFF or b[j] == 0xFF:
+				continue
+			fought = true
+			var r: Variant = hooks.air_melee(a[i], b[j])
+			if r == null:
+				r = Melee.melee(w, rng, a[i], b[j], alert, hooks.easy, uw)
+			if r == 0:
+				if player:
+					drop.call(t, b[j])
+					_radio(w, rng, 0x12, g, hooks)
+				else:
+					_radio(w, rng, 9, b_rec[n], hooks)
+					crash.call(t, b[j])
+				b[j] = 0xFF
+			elif r == 2:
+				if player:
+					_radio(w, rng, 9, a_rec[n], hooks)
+					crash.call(g, a[i])
+				else:
+					drop.call(g, a[i])
+					_radio(w, rng, 0x12, t, hooks)
+				a[i] = 0xFF
+			elif r == 3:
+				if player:
+					crash.call(g, a[i])
+					drop.call(t, b[1] if n == 3 else b[j])          # pair 4: b1, not b0
+				else:
+					drop.call(g, a[0] if n == 3 else a[i])         # pair 4: a0, not a1
+					crash.call(t, a[1] if n == 1 else b[j])        # pair 2: a1, not b1
+				a[i] = 0xFF
+				b[j] = 0xFF
+			if w.fault != "":
+				return 0
+		if not fought:
+			if w.safe_hit("P10", "air fight: no pair left while both groups live (the game loops): the fight ends"):
+				break
+			w.fault = "air fight: no pair left while both groups live (the game loops forever)"
+			return 0
+	hooks.air_report()
+	if not group_alive(w, g):
+		grid_mark(w, s8(gb(w, g, 0x16)), s8(gb(w, g, 0x17)), 0x80)
+		setgb(w, g, 0x16, 0xFF)
+	if not group_alive(w, t):
+		grid_mark(w, s8(gb(w, t, 0x16)), s8(gb(w, t, 0x17)), 0x80)
+		setgb(w, t, 0x16, 0xFF)
+	return 0
 
 
 static func _first_two(w: Pd2World, g: int) -> Array:
@@ -1261,11 +1468,18 @@ static func group_move(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int
 		var m := ub(w, k, 0xC)
 		if m == 0xFF:
 			continue
-		var sp := w.mem8(MACHS + 31 * s8(m) + 1) >> 1
+		var sp: int
+		if w.pc98:      # (DS:0x4977 + 31 m)
+			if s8(m) < 0 or s8(m) >= 32:
+				w.fault = "group_move: a machine past the PC-98 table"
+				return 0
+			sp = w.machine(s8(m), 1) >> 1
+		else:
+			sp = w.mem8(MACHS + 31 * s8(m) + 1) >> 1
 		if speed > sp:
 			speed = sp
 	if speed == 0xFF:
-		return 0x10000
+		return -1 if w.pc98 else 0x10000      # PC-98: the error printed and exit
 	var rem := 0
 	if gb(w, g, 0x1C) < speed:
 		rem = speed - gb(w, g, 0x1C)
@@ -1301,7 +1515,7 @@ static func group_move(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int
 		if dx or dy:
 			setgb(w, g, 0x1C, _step_cost(dx, dy))
 			return 0
-		var res := hooks.pump()
+		var res := (hooks.debug_print() if w.pc98 else hooks.pump())
 		if res in AI_ABORT:
 			return res
 		setgb(w, g, 0x1C, 0)
@@ -1326,7 +1540,7 @@ static func group_move(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int
 	if dx or dy:
 		setgb(w, g, 0x1C, _step_cost(dx, dy) - rem)
 		return 0
-	var res := hooks.pump()
+	var res := (hooks.debug_print() if w.pc98 else hooks.pump())
 	if res in AI_ABORT:
 		return res
 	setgb(w, g, 0x1C, -rem)
@@ -1338,12 +1552,13 @@ static func group_move(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> int
 static func group_seek(w: Pd2World, g: int) -> void:
 	if not gb(w, g, 0x21) & 0xF0 in [0x40, 0x90] or not group_alive(w, g) or s8(gb(w, g, 0x16)) < 0:
 		return
-	var enemy := range(20, 64) if g < 20 else range(0, 20)
-	var own := range(0, 20) if g < 20 else range(20, 64)
+	var split := 23 if w.pc98 else 20     # PC-98 (ovseg 18 0x204F): sides 0-22 / 23-63
+	var enemy := range(split, 64) if g < split else range(0, split)
+	var own := range(0, split) if g < split else range(split, 64)
 	for pass_ in 4:
 		if gb(w, g, 2) & 0x30 == 0x20 and gb(w, g, 2) & 0xC0 == 0x80:
 			return
-		if pass_ == 3 and g < 20:
+		if pass_ == 3 and g < split:
 			return
 		for i in enemy:
 			if gb(w, g, 2) & 0x30 == 0x20 and gb(w, g, 2) & 0xC0 == 0x80:
@@ -1373,7 +1588,8 @@ static func group_seek(w: Pd2World, g: int) -> void:
 ## 0x43E3C0: for launcher lid, the first enemy group with an aircraft within range, or -1.
 static func missile_target(w: Pd2World, g: int, lid: int) -> int:
 	var r := w.mem8(LAUNS + 17 * lid + 4) * 10
-	for e in (range(20, 64) if g < 20 else range(0, 20)):
+	var split := 23 if w.pc98 else 20     # PC-98 (ovseg 18 0x3046)
+	for e in (range(split, 64) if g < split else range(0, split)):
 		if not group_alive(w, e):
 			continue
 		for i in 16:
@@ -1390,31 +1606,52 @@ static func missile_target(w: Pd2World, g: int, lid: int) -> int:
 
 
 ## 0x43E0C0: unit u (of group g) fires slot s at aircraft t of group e (rules.missile_shot).
+## Byte f of round am for the air combat: PC-98's rounds are 11 bytes and follow the
+## launchers (a round below 0 reads launcher 95's end); Plus Dash's 12 (rules._air_round).
+static func _air_round(w: Pd2World, am: int, f: int) -> int:
+	if not w.pc98:
+		return w.mem8(AMMOS + 12 * am + f)
+	if am >= 0:
+		return w.ammo(am, f)
+	var off := 96 * 17 + 11 * am + f
+	if off < 0:
+		w.fault = "PC-98 round %d: before the launcher table" % am
+		return 0
+	return w.records[Pd2World.LAUN_BASE + off]
+
+
+## PC-98 (ovseg 18 0x2C78): groups below 23 the player's; the counters at +8 / +10 / +7.
 static func missile_shot(w: Pd2World, rng: Pd2Random, u: int, s: int, t: int, e: int, g: int, hooks: Hooks) -> int:
+	var c_shots := 8 if w.pc98 else 4
+	var c_hits := 10 if w.pc98 else 6
+	var c_kill := 7 if w.pc98 else 3
+	var split := 23 if w.pc98 else 20
 	var p := w.ub(u, 0x10 + 2 * s) & 15
 	var b := w.ub(u, 0x1C + 2 * p)
 	w.setb(u, 0x1C + 2 * p, (b & 0xC0) | (((b & 0x3F) - 1) & 0x3F))
 	var ct := s8(ub(w, t, 0xB))
+	if not _crew_pc98(w, ct):
+		return 0
 	var d := s8(w.mem8(CREWS + 16 * ct + 13))
 	var lid := s8(w.ub(u, 0xF + 2 * s))
 	var chance := w.mem8(LAUNS + 17 * lid + 5) - d * absi(d)
 	chance = 98 if chance >= 99 else maxi(chance, 15)
-	Action.count(w, u, 4, true)
+	Action.count(w, u, c_shots, true)
 	w.events.append(["grow", u, "AA", 4])
 	if rng.r16(100) >= chance:
 		return 0
-	Action.count(w, u, 6, true)
+	Action.count(w, u, c_hits, true)
 	w.events.append(["grow", u, "AA", 4])
 	var am := s8(w.ub(u, 0x1B + 2 * (w.ub(u, 0x10 + 2 * s) & 15)))
-	var aa := (w.mem8(LAUNS + 17 * lid + 6) + w.mem8(AMMOS + 12 * am + 2)) & 0xFF
+	var aa := (w.mem8(LAUNS + 17 * lid + 6) + _air_round(w, am, 2)) & 0xFF
 	var mt := s8(ub(w, t, 0xC))
 	var dmg := W.cdiv(aa * ((100 - w.mem8(MACHS + 31 * mt + 5)) - d), 100)
 	var cond := ub(w, t, 0xD)
 	if dmg < cond:
 		w.mem_write(UNITS + 55 * t + 0xD, cond - dmg)
 	else:
-		Action.count(w, u, 3, false)
-		if e < 20:
+		Action.count(w, u, c_kill, false)
+		if e < split:
 			if group_alive(w, e) == 1 or e < 12:
 				var res := _radio(w, rng, 0x0B, e, hooks)
 				if res in AI_ABORT:
@@ -1449,7 +1686,8 @@ static func air_target(w: Pd2World, g: int, lid: int, am: int, mode: int) -> int
 	var a := gpos(w, g)
 	if mode == 0:
 		var r := w.mem8(LAUNS + 17 * lid + 4) * 10
-		for e in (range(20, 64) if g < 20 else range(0, 20)):
+		var split := 23 if w.pc98 else 20
+		for e in (range(split, 64) if g < split else range(0, split)):
 			if group_alive(w, e) and gb(w, e, 0x16) != 0xFF and gb(w, e, 2) & 0xE in [6, 8]:
 				var b := gpos(w, e)
 				if Ai.grid_distance(a.x, a.y, b.x, b.y) <= r:
@@ -1458,7 +1696,7 @@ static func air_target(w: Pd2World, g: int, lid: int, am: int, mode: int) -> int
 	var t := s8(gb(w, g, 0x1B))
 	var b := gpos(w, t)
 	var d := Ai.grid_distance(a.x, a.y, b.x, b.y)
-	var r := (w.mem8(AMMOS + 12 * am + 3) + w.mem8(LAUNS + 17 * lid + 4)) & 0xFF
+	var r := (_air_round(w, am, 3) + w.mem8(LAUNS + 17 * lid + 4)) & 0xFF
 	return t if d <= r * 10 else -1
 
 
@@ -1475,9 +1713,12 @@ static func air_volley(w: Pd2World, rng: Pd2Random, g: int, u: int, mode: int, s
 		if not w.ub(u, 0x1C + 2 * p) & 0x3F:
 			continue
 		var am := s8(w.ub(u, 0x1B + 2 * p))
-		if not (w.mem8(LAUNS + 17 * lid + 6) + w.mem8(AMMOS + 12 * am + 2)) & 0xFF:
+		if not (w.mem8(LAUNS + 17 * lid + 6) + _air_round(w, am, 2)) & 0xFF:
 			continue
-		if w.mem8(LAUNS + 17 * lid + 8) & 0xE0 != 0x40 or shots >= 2:
+		var kind := w.mem8(LAUNS + 17 * lid + 8)
+		if w.pc98 and lid < 0:          # an empty slot (-1): machine 31's raw bytes, PC-98's kind field
+			kind = ((kind >> 2) & 7) << 5
+		if kind & 0xE0 != 0x40 or shots >= 2:
 			continue
 		var tg := air_target(w, g, lid, am, mode)
 		if tg < 0:
@@ -1488,6 +1729,8 @@ static func air_volley(w: Pd2World, rng: Pd2Random, g: int, u: int, mode: int, s
 			if gb(w, tg, 6 + i) != 0xFF:
 				e = gb(w, tg, 6 + i)
 				break
+		if w.pc98 and not w.radar:      # PC-98 (ovseg 18 0x288F): the radar opened before the member check
+			grid_init(w, hooks, 0)
 		if e == 0xFF:
 			continue
 		res = _air_anim(w, hooks, gpos(w, g), gpos(w, tg))
@@ -1496,7 +1739,7 @@ static func air_volley(w: Pd2World, rng: Pd2Random, g: int, u: int, mode: int, s
 		res = missile_shot(w, rng, u, s, e, tg, g, hooks)
 		if res in AI_ABORT:
 			return res
-	return res
+	return 0 if w.pc98 else res
 
 
 ## 0x441810: a set-down team meets the other side's groups on its hex (rules.ground_team).
@@ -1508,7 +1751,8 @@ static func ground_team(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> in
 	var first := -1
 	# the game's counter runs 0..end from the side's first group: a player team looks at
 	# 64 records from group 20 (past the table: whatever memory follows)
-	for e in (range(20, 84) if g < 20 else range(0, 20)):
+	var split := 23 if w.pc98 else 20      # PC-98 (ovseg 18 0x53DE): 23-86 (past 63: TACTICS' memory)
+	for e in (range(split, split + 64) if g < split else range(0, split)):
 		if group_alive(w, e) and gb(w, g, 0x16) == gb(w, e, 0x16) and gb(w, g, 0x17) == gb(w, e, 0x17):
 			var t := gb(w, e, 0x21) & 0xF0
 			if t == 0xF0:
@@ -1529,10 +1773,12 @@ static func ground_team(w: Pd2World, rng: Pd2Random, g: int, hooks: Hooks) -> in
 				if m == 0xFF:
 					continue
 				aircraft_lost(w, rng, g, m)
-				if g < 20:
+				if g < split:
 					Action.destroy(w, m)
 				else:
 					Action.group_drop(w, g, m)
+				if w.fault != "":
+					return 0
 		return 0
 	if not n5:
 		return 0
@@ -1642,7 +1888,8 @@ static func _on_grid(w: Pd2World, g: int) -> bool:
 
 ## 0x43BDB0, the flight engine's turn (rules.flight_turn). Returns 0 or an abort code.
 static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
-	w.grid.fill(0)
+	var p98 := w.pc98
+	_grid_clear(w, PC98_GRID if p98 else 256)
 	for g in 64:
 		if s8(gb(w, g, 0x20)) > 0:
 			var st := gb(w, g, 2) & 0x30
@@ -1650,7 +1897,9 @@ static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 				setgb(w, g, 0x20, gb(w, g, 0x20) - 1)
 		group_disarmed(w, g)
 		var res := group_timeout(w, rng, g, hooks)
-		if res in AI_ABORT:
+		if w.fault != "":
+			return 0
+		if res in AI_ABORT and not p98:
 			return res
 		if gb(w, g, 2) & 0x30 == 0x30 and gb(w, g, 0x16) != 0xFF and gb(w, g, 0x16) == gb(w, g, 0x1A) \
 				and gb(w, g, 0x17) == gb(w, g, 0x1B):
@@ -1659,7 +1908,7 @@ static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 		var r := group_appears(w, g)
 		if w.fault != "":
 			return 0
-		if r == 0x10000:
+		if r == 0x10000 or r == -1:     # -1: PC-98's missing speed, the error printed and exit
 			return r
 		if not r:
 			continue
@@ -1677,7 +1926,7 @@ static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 		setgb(w, g, 0x1C, 0)
 		setgb(w, g, 0x22, 0)
 		grid_mark(w, s8(gb(w, g, 0x16)), s8(gb(w, g, 0x17)), 1)
-		res = radar_redraw(w, hooks)
+		res = radar_redraw(w, hooks, p98)
 		if res in AI_ABORT:
 			return res
 		res = hooks.air_report()
@@ -1692,8 +1941,9 @@ static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 		return res
 	for g in 64:
 		group_follow_check(w, g)
+	var arrivals := [0x30, 0x40, 0x50] if p98 else [0x30, 0x40, 0xF0, 0x50]
 	for _round in 2:
-		w.grid.fill(0)
+		_grid_clear(w, PC98_GRID if p98 else 256)
 		for g in 64:
 			if not _on_grid(w, g):
 				continue
@@ -1704,7 +1954,9 @@ static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 				continue
 			if _group_en_route(w, g):
 				res = group_move(w, rng, g, hooks)
-			elif gb(w, g, 2) & 0xC0 in [0x80, 0x40] and group_at_goal(w, g) and gb(w, g, 0x21) & 0xF0 in [0x30, 0x40, 0xF0, 0x50]:
+				if res == -1 and p98:
+					return -1
+			elif gb(w, g, 2) & 0xC0 in [0x80, 0x40] and group_at_goal(w, g) and gb(w, g, 0x21) & 0xF0 in arrivals:
 				res = group_arrive(w, rng, g, hooks)
 			else:
 				continue
@@ -1713,17 +1965,19 @@ static func flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 			if res in AI_ABORT:
 				return res
 		if w.radar:
-			res = radar_redraw(w, hooks)
+			res = radar_redraw(w, hooks, p98)
 			if res in AI_ABORT:
 				return res
 		for g in 64:
 			if not _on_grid(w, g):
 				continue
 			res = group_engage(w, rng, g, hooks)
+			if w.fault != "":
+				return 0
 			if res in AI_ABORT:
 				return res
 		if w.radar:
-			res = radar_redraw(w, hooks)
+			res = radar_redraw(w, hooks, p98)
 			if res in AI_ABORT:
 				return res
 	return 0

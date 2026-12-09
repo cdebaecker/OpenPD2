@@ -111,15 +111,20 @@ static func group_join(w: Pd2World, g: int, k: int) -> int:
 	Flight.setgb(w, g, 6 + cnt, k)
 	Flight.setgb(w, g, 5, cnt + 1)
 	w.mem_write(CREWS + 16 * k + 5, g)
-	var pn := w.crew_pool_n
+	# PC-98 (BRIEF3 1729:4C): the free list at the block's +5 (a word) / +7
+	var pn := w.ds16(0x50AD05) if w.pc98 else w.crew_pool_n
+	var at := 7 if w.pc98 else 2
 	var i := 0
-	while i < pn and w.ds[2 + i] != k & 0xFF:
+	while i < pn and w.ds[at + i] != k & 0xFF:
 		i += 1
 	if i == pn:
 		return 5
 	for j in range(i, pn - 1):
-		w.ds[2 + j] = w.ds[3 + j]
-	w.crew_pool_n = pn - 1
+		w.ds[at + j] = w.ds[at + 1 + j]
+	if w.pc98:
+		w.set_ds16(0x50AD05, pn - 1)
+	else:
+		w.crew_pool_n = pn - 1
 	w.mem_write(UNITS + 55 * k, Flight.ub(w, k, 0) | 4)
 	return 0
 
