@@ -30,6 +30,7 @@ var T: PackedByteArray
 var F: PackedByteArray
 var O: PackedByteArray          # occupancy (unit + 1), 72 x 72; empty = not used
 var campaign: int = 0
+var pc98 := false               # Advanced POWER DoLLS 2 (PC-98) rules: RULES §6 (rules.py pc98=True)
 var phase := 3                  # DS:0x50DDC8: 0 = the player's phase (the mine dialogs)
 var memory: PackedByteArray     # AI memory DS:0x551DA0: 40 x 3 B (x, y, 0xFF)
 var groups: PackedByteArray     # 64 x 35 B (DS:0x50A35C)
@@ -166,6 +167,12 @@ func duplicate_world() -> Pd2World:
 
 static func s8(b: int) -> int:
 	return b - 256 if b > 127 else b
+
+
+## A signed 16-bit word.
+static func s16(v: int) -> int:
+	v &= 0xFFFF
+	return v - 0x10000 if v > 0x7FFF else v
 
 
 ## C integer division (truncates toward zero); GDScript's int / does the same.

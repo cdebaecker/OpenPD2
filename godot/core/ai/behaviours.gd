@@ -520,6 +520,8 @@ static func _b7(t: T) -> int:
 	var count := 0
 	var done := false
 	while true:
+		if t.w.pc98 and not t.search(0):      # PC-98 (ovseg 11 0x59B2, R21): a search opens each round
+			return 0
 		if t.ap() > 0 and not _fight(t, 1, 3):
 			return 0
 		var res := 0
@@ -716,7 +718,7 @@ static func _b4(t: T) -> int:
 ## 0x4334A0
 static func any_spotted_player(w: Pd2World) -> bool:
 	for k in w.n_units:
-		if w.sb(k, 0x36) == 0 and w.active(k) and w.ub(k, 0) & 0x10:
+		if Ai.target_status(w, k) and w.active(k) and w.ub(k, 0) & 0x10:     # PC-98 0x1FA: status < 3
 			return true
 	return false
 
@@ -799,6 +801,12 @@ static func _b9(t: T) -> int:
 		t.conceal()
 		t.support(-1)
 		t.search_count(0)
+		if t.w.pc98:                          # PC-98 (ovseg 11 0x5EF2, R11): one shot in range
+			var rg := t.longest()
+			if rg > 0 and t.within(rg) and t.engage(-1, 1, -1) == 0:
+				return 0
+			if t.destroyed():
+				return 0
 	t.conceal()
 	t.reload()
 	t.support(2)
@@ -815,6 +823,11 @@ static func _b10(t: T) -> int:
 	var count := 0
 	var res: Variant = t.stale      # the slot before its first write (null: called alone)
 	var done := t.u != 0
+	if t.w.pc98:                    # PC-98 (ovseg 11 0x5C4C): the done flag a stack leftover too
+		if res == null:
+			t.undefined = true
+			return 0
+		done = res != 0
 	while true:
 		if t.ap() <= 0:
 			done = true

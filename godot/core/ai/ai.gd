@@ -44,6 +44,11 @@ static func cat_of(w: Pd2World, u: int) -> int:
 	return w.umachine(u, 0) & 15
 
 
+## The AI's "player unit" test: status 0; PC-98 (R12) any status below 3.
+static func target_status(w: Pd2World, k: int) -> bool:
+	return w.sb(k, 0x36) < 3 if w.pc98 else w.sb(k, 0x36) == 0
+
+
 static func mem(w: Pd2World, k: int) -> Vector2i:
 	return Vector2i(W.s8(w.memory[3 * k]), W.s8(w.memory[3 * k + 1]))
 
@@ -55,7 +60,7 @@ static func ai_nearest_spotted(w: Pd2World, u: int) -> Array:
 	var best := -1
 	var pos := Vector2i(-1, -1)
 	for k in w.n_units:
-		if not w.active(k) or w.sb(k, 0x36) != 0 or not (w.ub(k, 0) & 0x10):
+		if not w.active(k) or not target_status(w, k) or not (w.ub(k, 0) & 0x10):
 			continue
 		var kp := w.pos(k)
 		if not passable(w, cat, kp.x, kp.y):
@@ -74,7 +79,7 @@ static func ai_nearest_unspotted(w: Pd2World, u: int) -> int:
 	var best := 0xFF
 	var idx := -1
 	for k in mini(40, w.n_units):
-		if not w.active(k) or w.sb(k, 0x36) != 0 or w.ub(k, 0) & 0x10:
+		if not w.active(k) or not target_status(w, k) or w.ub(k, 0) & 0x10:
 			continue
 		var kp := w.pos(k)
 		if not passable(w, cat, kp.x, kp.y):
@@ -135,7 +140,8 @@ static func ai_destination(w: Pd2World, rng: Pd2Random, u: int, dtype: int, phas
 		if in_view(w, m.x, m.y, phase) or in_view(w, kp.x, kp.y, phase):
 			w.memory[3 * k] = 0
 			w.memory[3 * k + 1] = 0
-			w.memory[3 * k + 2] = 0xFF
+			if not w.pc98:      # PC-98 (ovseg 11 0x2213, R19): x, y only
+				w.memory[3 * k + 2] = 0xFF
 			continue
 		var d := W.hexdist(m.x, m.y, up.x, up.y)
 		if mem_d == -1 or d < mem_d:
@@ -189,7 +195,7 @@ static func ai_destination(w: Pd2World, rng: Pd2Random, u: int, dtype: int, phas
 			var best_d := 100
 			var best_k := -1
 			for k in w.n_units:
-				if not w.active(k) or w.sb(k, 0x36) != 0 or not (w.ub(k, 0) & 0x10):
+				if not w.active(k) or not target_status(w, k) or not (w.ub(k, 0) & 0x10):
 					continue
 				var kp := w.pos(k)
 				if not passable(w, cat, kp.x, kp.y):
@@ -254,6 +260,8 @@ static func ai_fire_score(w: Pd2World, rng: Pd2Random, s: int, t: int, slot: int
 	var d := ai_expected_damage(w, rng, s, slot, t, mode)
 	if ap == 0:
 		return 0
+	if w.pc98:      # TACTICS ovseg 11 0x13AC: 16-bit words
+		return W.s16(W.s16((w.sb(s, 0xE) / ap) * h) / 10 * d)
 	return ((w.sb(s, 0xE) / ap) * h / 10) * d
 
 
@@ -361,7 +369,11 @@ static func _df_expand(w: Pd2World, field: PackedInt32Array, buckets: Array, st:
 
 
 ## 0x4304C0 (kind 1) / 0x4303F0 (kind 0)
+## PC-98: the kind-1 finder (TACTICS ovseg 11 0x12F7, R13) compares the best range with
+## itself and never picks.
 static func ai_best_weapon(w: Pd2World, u: int, kind: int, cls := -1) -> int:
+	if w.pc98 and kind == 1:
+		return -1
 	var best := 0
 	var slot := -1
 	for s in 4:
@@ -419,10 +431,12 @@ static func _cdiv8(v: int) -> int:
 	return -((-v) >> 3) if v < 0 else v >> 3
 
 
-## 0x42FF00: the AI's score for every hex (lower is better).
+## 0x42FF00: the AI's score for every hex (lower is better). PC-98 (TACTICS ovseg 11
+## 0x3001, R13): no R/2 fold, no kind-1 weapon (ai_best_weapon), 16-bit cells.
 static func ai_tactical_field(w: Pd2World, u: int, w_flag: int, w_area: int, w_cover: int, w_k1: int, w_k0: int,
 		dx: int, dy: int, dfield: PackedInt32Array, sight: PackedByteArray) -> PackedInt32Array:
 	var cls := w.unit_class(u)
+	var p98 := w.pc98
 	var s0 := ai_best_weapon(w, u, 0)
 	var s1 := ai_best_weapon(w, u, 1)
 	var r0 := w.weapon_range(u, s0) if s0 != -1 else 0
@@ -439,8 +453,11 @@ static func ai_tactical_field(w: Pd2World, u: int, w_flag: int, w_area: int, w_c
 		progress()                            # ai_progress per row (all.c 75741)
 		for x in range(1, 71 - (y & 1)):
 			var i := x + MAP * y
-			var v := 4000 + _cdiv8(W.s8(w.terrain[S_COVER_ROWS + 16 * cls + w.terrain[w.T[i]]]) * w_cover)
+			var cv := W.s8(w.terrain[S_COVER_ROWS + 16 * cls + w.terrain[w.T[i]]]) * w_cover
+			var v := 4000 + _cdiv8(W.s16(cv) if p98 else cv)
 			v += ((w.F[i] >> 4) & 1) * w_flag
+			if p98:
+				v = W.s16(v)
 			if sight_any(sight, x, y):
 				var acc := 0
 				for k in watchers:
@@ -449,15 +466,15 @@ static func ai_tactical_field(w: Pd2World, u: int, w_flag: int, w_area: int, w_c
 					var kp := w.pos(k)
 					var d := W.hexdist(kp.x, kp.y, x, y)
 					if d < r0:
-						if d > r0 / 2:
+						if d > r0 / 2 and not p98:
 							d = absi(r0 - d)
 						acc += d * w_k0
 					if d < r1:
-						if d > r1 / 2:
+						if d > r1 / 2 and not p98:
 							d = absi(r1 - d)
 						acc += d * w_k1
-				v -= acc
-			v = AI_BLOCKED if dfield[i] == -1 else v + dfield[i]
+				v = W.s16(v - W.s16(acc)) if p98 else v - acc
+			v = AI_BLOCKED if dfield[i] == -1 else (W.s16(v + dfield[i]) if p98 else v + dfield[i])
 			if w.H[i] == 0 or v < 0 or v > 10000:
 				v = AI_BLOCKED
 			var occ := (w.O[i] if has_o else 0) - 1
@@ -477,8 +494,10 @@ static func ai_tactical_field(w: Pd2World, u: int, w_flag: int, w_area: int, w_c
 			var i: int = p.x + MAP * p.y
 			if 0 < p.x and p.x < 72 and 0 < p.y and p.y < 72 and buf[i] != AI_BLOCKED:
 				buf[i] += w_area - W.hexdist(kp.x, kp.y, p.x, p.y)
+				if p98:
+					buf[i] = W.s16(buf[i])
 	if buf[dx + MAP * dy] != AI_BLOCKED:
-		buf[dx + MAP * dy] = low - 10
+		buf[dx + MAP * dy] = W.s16(low - 10) if p98 else low - 10
 	return buf
 
 
@@ -510,7 +529,7 @@ static func ai_threat_direction(w: Pd2World, u: int) -> int:
 	var best := 75
 	var kb := -1
 	for k in w.n_units:
-		if w.sb(k, 0x36) != 0 or not w.active(k):
+		if not target_status(w, k) or not w.active(k):
 			continue
 		var kp := w.pos(k)
 		var d := W.hexdist(up.x, up.y, kp.x, kp.y)
@@ -657,6 +676,9 @@ static func ai_move(w: Pd2World, rng: Pd2Random, mode: int, u: int, sight: Packe
 	progress()                                # all.c 75164
 	var df := ai_distance_field(w, u, dx, dy)
 	if df[0]:
+		if w.pc98 and not w.safe_hit("P2", "AI distance field: the node pool ran out"):
+			w.fault = "exit(1) (PC-98 AI distance field out of nodes)"
+			return UNDEFINED      # TACTICS ovseg 11 0x29C7: the program ends (R20)
 		return df[0]
 	var field: PackedInt32Array = df[1]
 	var run_in := 0
@@ -739,7 +761,7 @@ static func ai_move(w: Pd2World, rng: Pd2Random, mode: int, u: int, sight: Packe
 ## 0x42C810
 static func ai_any_player(w: Pd2World) -> bool:
 	for k in w.n_units:
-		if w.sb(k, 0x36) == 0 and w.active(k):
+		if target_status(w, k) and w.active(k):
 			return true
 	return false
 
@@ -791,7 +813,7 @@ static func slot_usable(w: Pd2World, u: int, s: int) -> int:
 static func _ground_targets(w: Pd2World) -> Array:
 	var out := []
 	for k in w.n_units:
-		if w.active(k) and w.sb(k, 0x36) == 0 and w.ub(k, 0) & 0x10 and w.unit_class(k) <= 1:
+		if w.active(k) and target_status(w, k) and w.ub(k, 0) & 0x10 and w.unit_class(k) <= 1:
 			out.append(k)
 	return out
 
@@ -832,6 +854,8 @@ static func ai_pick_indirect(w: Pd2World, rng: Pd2Random, u: int, radius := -1) 
 						acc -= ai_fire_score(w, rng, u, o, s)
 					elif w.ub(o, 0) & 0x10:
 						acc += ai_fire_score(w, rng, u, o, s)
+					if w.pc98:
+						acc = W.s16(acc)
 				if acc > best:
 					best = acc
 					b_slot = s
@@ -863,7 +887,11 @@ static func ai_pick_direct(w: Pd2World, rng: Pd2Random, u: int, radius := -1) ->
 			var acc := 0
 			for h in spiral(kp.x, kp.y, rad):
 				var o := w.O[h.x + MAP * h.y] - 1
-				if o != -1 and w.sb(o, 0x36) == 0 and w.ub(o, 0) & 0x10:
+				if o == -1 or not (w.ub(o, 0) & 0x10):
+					continue
+				if w.pc98 and w.sb(o, 0x36) < 3:      # TACTICS ovseg 11 0x165B (R12): 16-bit
+					acc = W.s16(acc + W.s16(ai_fire_score(w, rng, u, o, s)) * mult)
+				elif not w.pc98 and w.sb(o, 0x36) == 0:
 					acc += ai_fire_score(w, rng, u, o, s) * mult
 			if acc > best:
 				best = acc
@@ -879,7 +907,7 @@ static func ai_pick_aa(w: Pd2World, rng: Pd2Random, u: int) -> Array:
 	var b_slot := -1
 	var b_t := -1
 	for k in w.n_units:
-		if w.sb(k, 0x36) != 0 or not w.active(k) or not (w.ub(u, 0) & 0x10):
+		if not target_status(w, k) or not w.active(k) or not (w.ub(u, 0) & 0x10):
 			continue
 		if w.unit_class(k) <= 1:
 			continue
@@ -897,6 +925,8 @@ static func ai_pick_aa(w: Pd2World, rng: Pd2Random, u: int) -> Array:
 			if not _los2(w, up, kp):
 				continue
 			var sc := ai_fire_score(w, rng, u, k, s) * mult
+			if w.pc98:
+				sc = W.s16(sc)
 			if sc > best:
 				best = sc
 				b_slot = s
@@ -936,13 +966,13 @@ static func ai_engage(w: Pd2World, rng: Pd2Random, u: int, radius: int, threshol
 		if shot.is_empty():
 			return 1
 		var res := hooks.fire(u, shot[0], shot[1], shot[2])
-		if res in AI_ABORT:
+		if res in AI_ABORT and not w.pc98:      # PC-98 (ovseg 11 0x1BE8): results not looked at
 			return res
 		if not w.active(u):
 			return 0
 		if w.slot_count(u, shot[0]) == 0:
 			res = hooks.reload(u)
-			if res == 0x10000 or res == 0x20000:
+			if (res == 0x10000 or res == 0x20000) and not w.pc98:
 				return res
 		shots += 1
 		if shots > max_shots:
@@ -953,6 +983,9 @@ static func ai_engage(w: Pd2World, rng: Pd2Random, u: int, radius: int, threshol
 
 ## 0x47CCA0 (less its redraw)
 static func spend_ap(w: Pd2World, u: int, n: int) -> void:
+	if w.pc98:      # TACTICS res 7DC:1550 (R18): unsigned, a unit at negative AP pays in full
+		w.setb(u, 0xE, 0 if (w.sb(u, 0xE) & 0xFFFF) < (n & 0xFFFF) else (w.ub(u, 0xE) - n) & 0xFF)
+		return
 	w.setb(u, 0xE, 0 if w.sb(u, 0xE) < n else w.ub(u, 0xE) - n)
 
 
@@ -960,7 +993,7 @@ static func spend_ap(w: Pd2World, u: int, n: int) -> void:
 static func ai_player_within(w: Pd2World, u: int, dist: int) -> int:
 	var up := w.pos(u)
 	for k in w.n_units:
-		if w.sb(k, 0x36) == 0 and w.active(k):
+		if target_status(w, k) and w.active(k):
 			var kp := w.pos(k)
 			if W.hexdist(up.x, up.y, kp.x, kp.y) <= dist:
 				return 1
@@ -1187,7 +1220,8 @@ static func mark_strike(w: Pd2World, x: int, y: int, k: int, slot: int) -> void:
 			w.F[h.x + MAP * h.y] |= STRIKE_FLAG
 
 
-## 0x42CD10: [x, y] (x = -1: [-1, unit]) or null.
+## 0x42CD10: [x, y] (x = -1: [-1, unit]) or null. PC-98 (TACTICS ovseg 11 0x286, R10):
+## targets and remembered units of any status below 3, fire_damage_pc98 with cover, 16-bit sums.
 static func support_target(w: Pd2World, rng: Pd2Random, k: int, slot: int, easy := false) -> Variant:
 	var lid := w.launcher_id(k, slot)
 	var kind := w.launcher(lid, 8) >> 5
@@ -1195,7 +1229,7 @@ static func support_target(w: Pd2World, rng: Pd2Random, k: int, slot: int, easy 
 	var found: Variant = null
 	var targets := []
 	for t in w.n_units:
-		if w.sb(t, 0x36) == 0 and w.active(t) and w.ub(t, 0) & 0x10:
+		if target_status(w, t) and w.active(t) and w.ub(t, 0) & 0x10:
 			targets.append(t)
 	if kind == 2:
 		var best := 200
@@ -1225,19 +1259,23 @@ static func support_target(w: Pd2World, rng: Pd2Random, k: int, slot: int, easy 
 			if o == -1:
 				continue
 			if w.sb(o, 0x36) >= 3:
-				acc -= Fire.fire_damage(w, rng, k, slot, o, 9, easy)
+				acc -= _support_damage(w, rng, k, slot, o, easy)
 			elif w.ub(o, 0) & 0x10:
-				acc += Fire.fire_damage(w, rng, k, slot, o, 9, easy)
+				acc += _support_damage(w, rng, k, slot, o, easy)
+			if w.pc98:
+				acc = W.s16(acc)
 			if w.F[h.x + MAP * h.y] & 0x80:
 				marked += 1
 		acc = 0 if marked >= cnt / 5 else acc - 5 * marked
+		if w.pc98:
+			acc = W.s16(acc)
 		if acc > best2:
 			best2 = acc
 			found = area.back()
 	if found == null and rng.r16(100) < 10:
 		for t in mini(40, w.n_units):
 			var m := mem(w, t)
-			if not w.on_map(m.x, m.y) or not w.active(t) or w.sb(t, 0x36) != 0:
+			if not w.on_map(m.x, m.y) or not w.active(t) or not target_status(w, t):
 				continue
 			if w.ub(t, 0) & 0x10:
 				continue
@@ -1253,13 +1291,31 @@ static func support_target(w: Pd2World, rng: Pd2Random, k: int, slot: int, easy 
 	return found
 
 
-## 0x4410B0
-static func group_retarget(w: Pd2World, g: int, x: int, y: int) -> void:
-	x &= 0xFF
-	y &= 0xFF
-	if gb(w, g, 26) == x and gb(w, g, 27) == y:
-		return
-	if W.s8(x) < 0:
+static func _support_damage(w: Pd2World, rng: Pd2Random, k: int, slot: int, o: int, easy: bool) -> int:
+	if w.pc98:
+		return Fire.fire_damage_pc98(w, rng, k, slot, o, 0, easy)
+	return Fire.fire_damage(w, rng, k, slot, o, 9, easy)
+
+
+## 0x4410B0. pc98 (TACTICS ovseg 18 0x4D0D): x and y are words, compared with the signed
+## target bytes and tested for x < 0 as words (the callers that pass words say so).
+static func group_retarget(w: Pd2World, g: int, x: int, y: int, pc98 := false) -> void:
+	var neg: bool
+	if pc98:
+		x = W.s16(x)
+		y = W.s16(y)
+		if W.s8(gb(w, g, 26)) == x and W.s8(gb(w, g, 27)) == y:
+			return
+		neg = x < 0
+		x &= 0xFF
+		y &= 0xFF
+	else:
+		x &= 0xFF
+		y &= 0xFF
+		if gb(w, g, 26) == x and gb(w, g, 27) == y:
+			return
+		neg = W.s8(x) < 0
+	if neg:
 		x = gb(w, g, 24)
 		y = gb(w, g, 25)
 		setgb(w, g, 24, gb(w, g, 26))
@@ -1278,7 +1334,9 @@ static func group_retarget(w: Pd2World, g: int, x: int, y: int) -> void:
 	setgb(w, g, 34, 0)
 
 
-## 0x42C850(u, limit): u calls in fire support on w.fire_point.
+## 0x42C850(u, limit): u calls in fire support on w.fire_point. PC-98 (TACTICS ovseg 11
+## 0x641, R10): supporting groups 23-63, the shadow check over 0-22, a retargeted group
+## keeps group_retarget's +2 bits 4-5.
 static func ai_fire_support(w: Pd2World, rng: Pd2Random, u: int, limit := -1, easy := false) -> int:
 	var cost := 6 if (w.ucrew(u, 8) >> 2) & 1 else 12
 	if w.sb(u, 0xE) < cost:
@@ -1286,12 +1344,13 @@ static func ai_fire_support(w: Pd2World, rng: Pd2Random, u: int, limit := -1, ea
 	var tx := w.fire_point.x
 	var ty := w.fire_point.y
 	var orders := []
-	for g in range(20, 64):
+	var first := 23 if w.pc98 else 20
+	for g in range(first, 64):
 		var gtype := gb(w, g, 33) & 0xF0
 		if not gb(w, g, 5) or gb(w, g, 2) & 0x30 != 0x20 or not gtype in [0x30, 0x40, 0x50]:
 			continue
 		var shadow := 0
-		for h in 20:
+		for h in first:
 			if gb(w, h, 5) and (gb(w, h, 33) & 0xF0) in [0x30, 0x40] and gb(w, h, 22) == gb(w, g, 22) and gb(w, h, 23) == gb(w, g, 23):
 				shadow = h
 		for i in 16:
@@ -1336,6 +1395,7 @@ static func ai_fire_support(w: Pd2World, rng: Pd2Random, u: int, limit := -1, ea
 		if g != -1 and (gb(w, g, 33) & 0xF0) in [0x30, 0x40]:
 			var keep := gb(w, g, 2) & 0x30
 			group_retarget(w, g, tx, ty)
-			setgb(w, g, 2, (gb(w, g, 2) & 0xCF) | keep)
+			if not w.pc98:
+				setgb(w, g, 2, (gb(w, g, 2) & 0xCF) | keep)
 		spend_ap(w, k, cost)
 	return 0

@@ -27,6 +27,15 @@ const DAMAGE_CLASS := [
 ]
 const NO_SHOOTER_WARHEAD := 13
 const NO_SHOOTER_CREW_BYTE := 302   # unit -1's crew byte (DS:0x506C67) inside the combat records
+const NO_SHOOTER_CREW_BYTE_PC98 := 306   # PC-98: DS:0x7ED (TACTICS)
+# PC-98 (DS:0x8B96, R3): warheads 14 / 15 are classes 0 / 100
+const DAMAGE_CLASS_PC98 := [
+	[200, 200, 200, 100, 100, 100, 50, 100, 0, 0, 0, 0, 0, 200, 0, 100],
+	[200, 200, 200, 20, 20, 100, 201, 201, 0, 0, 0, 0, 0, 201, 0, 100],
+	[200, 200, 200, 201, 100, 201, 201, 201, 0, 0, 0, 0, 0, 200, 0, 100],
+	[0, 0, 0, 100, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0, 100],
+	[0, 0, 0, 100, 100, 100, 100, 201, 0, 0, 0, 0, 0, 0, 0, 100],
+]
 const MISSILE_KIND := 2
 const DECOY_WARHEAD := 12
 const INTERCEPTED := 2
@@ -42,6 +51,7 @@ static func _aa(mode: int) -> bool:
 ## All the terms of the hit chance (0x415B50). Raises nothing; a weapon range of 0 at a
 ## distance > 0 divides by zero in the game: returns {"error": true} then.
 static func hit_terms(w: Pd2World, s: int, t: int, slot: int, mode: int, aim: int, pc98 := false, ranged := true) -> Dictionary:
+	pc98 = pc98 or w.pc98
 	var wh := w.warhead(s, slot)
 	var t_air := w.unit_class(t) >= 2
 	var lid := w.launcher_id(s, slot)
@@ -153,13 +163,18 @@ static func cover_divisor(w: Pd2World, t: int, dclass: int) -> int:   # 0x413490
 
 
 ## Damage of one hit (0x413A90). s may be -1 (no shooting unit; slot is then an ammo id).
+## PC-98 (TACTICS ovseg 5 0x961): the PC-98 classes (R3) and 16-bit arithmetic (R22).
 static func fire_damage(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, mode: int, easy := false) -> int:
 	var wh := NO_SHOOTER_WARHEAD if s == -1 else w.warhead(s, slot)
-	var dclass: int = DAMAGE_CLASS[w.armour(t)][wh]
+	var dclass: int = (DAMAGE_CLASS_PC98 if w.pc98 else DAMAGE_CLASS)[w.armour(t)][wh]
 	var a := attack_power(w, s, slot, t, mode)
 	if a == 0:
 		return 0
 	var div := cover_divisor(w, t, dclass)
+	if w.pc98:
+		if dclass == 201 and s == -1:
+			a = a / 2
+		return _damage_pc98(w, rng, s, t, a, dclass, div, easy)
 	var arm := w.umachine(t, 5 if (s != -1 and w.unit_class(s) > 1) else 4)
 	var crew_def := W.s8(w.ucrew(t, 13))
 	var dmg: int
@@ -181,6 +196,86 @@ static func fire_damage(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, 
 	if not enemy and easy:
 		dmg >>= 4
 	return dmg if dmg > 0 else 1
+
+
+## PC-98 damage of one hit (TACTICS ovseg 22 0x10F(s, slot, t, no_cover)): as fire_damage
+## in mode 9 with the PC-98 classes; no_cover skips the cover divisor; no halving of class
+## 201 without a shooter. rules.fire_damage_pc98.
+static func fire_damage_pc98(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, no_cover := 0, easy := false) -> int:
+	var wh := NO_SHOOTER_WARHEAD if s == -1 else w.warhead(s, slot)
+	var dclass: int = DAMAGE_CLASS_PC98[w.armour(t)][wh]
+	var a := attack_power(w, s, slot, t, 9)
+	if a == 0:
+		return 0
+	var div := 1 if no_cover else cover_divisor(w, t, dclass)
+	return _damage_pc98(w, rng, s, t, a, dclass, div, easy)
+
+
+## The 16-bit damage core of both PC-98 damage functions (ovseg 22 0x10F, ovseg 5 0x961):
+## class 200 sums its three rolls in 16 bits (a negative range wraps, the sum is signed).
+static func _damage_pc98(w: Pd2World, rng: Pd2Random, s: int, t: int, a: int, dclass: int, div: int, easy: bool) -> int:
+	var arm := w.umachine(t, 5 if (s != -1 and w.unit_class(s) > 1) else 4)
+	var crew_def := W.s8(w.ucrew(t, 13))
+	var base := W.s16(a - crew_def) / div
+	var dmg: int
+	if dclass == 200:
+		var n := W.s16(W.s16(base * (100 - arm)) / 100)
+		var n16 := W.s16(n)
+		dmg = W.s16(W.s16(rng.r16(n16) + rng.r16(n16) + rng.r16(n16)) / 2)
+	else:
+		var v := W.s16((base * dclass * (100 - arm)) / 10000)
+		var spread := mini(10, maxi(2, v / 4))
+		dmg = W.s16(rng.r16(spread) + v - spread / 2 + 1)
+		dmg = maxi(1, dmg)
+	var enemy := w.sb(t, 0x36) >= 3
+	var cond := w.ub(t, 0xD)
+	if cond < 11:
+		dmg = dmg * 2 if enemy else dmg / 2
+	elif cond < 21:
+		dmg = W.s16(dmg * 3) / 2 if enemy else W.s16(dmg * 8) / 10
+	dmg = W.s16(dmg)
+	if not enemy and easy:
+		dmg >>= 4
+	return dmg if dmg > 0 else 1
+
+
+## PC-98 only (TACTICS ovseg 2 0x2A53, after the upkeep): units whose +2 bits 4-5 are not 0
+## count them down; at 0 the sensor state an EMP hit saved in +2 bits 6-7 goes back to +1
+## bits 0-1 (R2). rules.emp_countdown.
+static func emp_countdown(w: Pd2World, units: Array = []) -> void:
+	var list: Array = units if not units.is_empty() else range(w.n_units)
+	for u in list:
+		var b2 := w.ub(u, 2)
+		var n := (b2 >> 4) & 3
+		if n == 0:
+			continue
+		b2 = (b2 & 0xCF) | (((n - 1) & 3) << 4)
+		if (b2 >> 4) & 3 == 0:
+			w.setb(u, 1, (w.ub(u, 1) & 0xFC) | ((b2 >> 6) & 3))
+			b2 &= 0x3F
+		w.setb(u, 2, b2)
+
+
+const L200E_PC98 := 10      # PC-98 ammunition id of the L200E passive sensor (warhead 14)
+const X4RR := 4             # the machine with the sensor built in
+
+
+## PC-98 res C5F:76E: a pocket holds the L200E and is not broken (its count not looked at).
+static func has_passive_sensor(w: Pd2World, u: int) -> bool:
+	for k in 12:
+		if W.s8(w.ub(u, 0x1B + 2 * k)) == L200E_PC98 and w.ub(u, 0x1C + 2 * k) >> 6 != 2:
+			return true
+	return false
+
+
+## The status line's AP figure colour, 4 (red) or 7 (white): spotted and the options' bit
+## 0x80; PC-98 (C5F:7A9, R4) also spotted and an X-4RR or a working L200E. rules.ap_colour.
+static func ap_colour(w: Pd2World, u: int, options := 0) -> int:
+	if not (w.ub(u, 0) & 0x10):
+		return 7
+	if options & 0x80:
+		return 4
+	return 4 if w.pc98 and (w.ub(u, 0xC) == X4RR or has_passive_sensor(w, u)) else 7
 
 
 ## Slots 0-3 the target can intercept with, best first; -1 if none.
@@ -312,6 +407,7 @@ static func damage_pair(w: Pd2World, rng: Pd2Random, t: int) -> void:
 
 ## Apply dmg to t (0x413D90) and roll critical part damage. Returns "destroyed" or "damaged".
 static func apply_hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, s: int, slot: int, easy := false, pc98 := false) -> String:
+	pc98 = pc98 or w.pc98
 	var cls := w.unit_class(t)
 	if w.tough and not w.is_enemy(t):
 		return "damaged"        # (tests only: Pd2World.tough; no damage, no part roll)
@@ -340,11 +436,17 @@ static func apply_hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, s: int, slo
 	var s_ace: bool
 	if s != -1:
 		s_ace = w.is_ace(s)
+	elif pc98:                  # "unit -1"'s crew byte is DS:0x7ED, combat-record byte 306
+		var c := W.s8(w.combat[NO_SHOOTER_CREW_BYTE_PC98])
+		if c < 0 or c * W.CREW >= w.crew.size():
+			w.fault = "apply_hit: no shooter, crew byte outside the crew table"
+			return ""
+		s_ace = w.crew[c * W.CREW] in W.ACE_NAME_IDS
 	else:                       # the game reads "unit -1": its crew byte is combat-record byte 302
 		s_ace = w.crew_memory(W.s8(w.combat[NO_SHOOTER_CREW_BYTE]), 0) in W.ACE_NAME_IDS
 	var count := 1
 	var wh := NO_SHOOTER_WARHEAD if s == -1 else w.warhead(s, slot)
-	if DAMAGE_CLASS[w.armour(t)][wh] != 200:
+	if (DAMAGE_CLASS_PC98 if pc98 else DAMAGE_CLASS)[w.armour(t)][wh] != 200:
 		if rng.r16(100) < 10 or (s_ace and rng.r16(100) < 60):
 			count = 3
 	if w.is_ace(t) and rng.r16(100) < 20:

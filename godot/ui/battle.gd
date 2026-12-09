@@ -9875,7 +9875,7 @@ func _draw_unit(dw: Pd2World, u: int, o: Vector2, see_all: bool, large: bool) ->
 	MapPieces.number(overlay, o + Vector2(8, 8), dmg, cc, large)
 	if enemy and not (options & 8):
 		return
-	MapPieces.number(overlay, o + Vector2(8, 28), dw.sb(u, 0xE), 4 if spotted and options & 0x80 else 7, large)
+	MapPieces.number(overlay, o + Vector2(8, 28), dw.sb(u, 0xE), Fire.ap_colour(dw, u, options), large)
 	var ic := (2 if dw.ub(u, 0) & 0x20 else 0) | (1 if dw.ub(u, 0x34) != 0xFF else 0)
 	if ic:
 		MapPieces.icons(overlay, o + Vector2(32, 28), ic)

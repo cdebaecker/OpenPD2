@@ -72,6 +72,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 	var pts: Array = targets if not targets.is_empty() else [Vector2i(x, y)]
 	var first_y: int = pts[0].y
 	var move := -1
+	var flagged := mode > 0x80
 	if mode > 0x80:
 		mode -= 0x80
 		move = 0
@@ -83,9 +84,14 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 		aa = FIRE_GROW[mode] == "AA"
 		if mode == 5 or mode == 10:
 			reaction = true
-			move = -1 if first_y == 0 else (w.ub(s, 4) >> 4) & 3
+			# PC-98 (ovseg 5 0x1781): -1 only with the 0x80 flag
+			move = -1 if (flagged if w.pc98 else first_y == 0) else (w.ub(s, 4) >> 4) & 3
 	var wh := w.warhead(s, slot)
-	count(w, s, 4, true)
+	# PC-98's crew combat record (DS:0x6BB): shots +8, hits +10, kills +4 + column
+	var c_hits := 10 if w.pc98 else 6
+	var c_kill := 4 if w.pc98 else 0
+	var campaign := 0 if w.pc98 else w.campaign     # PC-98: no campaign flag, the mine rules apply
+	count(w, s, 8 if w.pc98 else 4, true)
 	var kind := w.launcher(w.launcher_id(s, slot), 8) >> 5
 	var shooter_dies := false
 	var choice := Callable(hooks, "intercept_choice")
@@ -133,7 +139,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 				if blocked == 1 and hit:
 					if anims and not skipped:
 						skipped = anim_hit(w, rng, hooks, akind, tx, ty)
-					count(w, s, 6, true)
+					count(w, s, c_hits, true)
 					var dmg := Fire.fire_damage(w, rng, s, slot, o, mode, easy)
 					if dmg and FIRE_GROW.has(mode):
 						w.events.append(["grow", s, FIRE_GROW[mode], 1])
@@ -143,9 +149,12 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 						var i := W.s8(w.ucrew(s, 15))
 						if i >= 0:
 							var col: int = KILL_COLUMN.get(w.umachine(o, 0) & 15, 3)
-							if w.combat[STATS_SIZE * i + col] < 0xFF:
-								w.combat[STATS_SIZE * i + col] += 1
-					if Fire.apply_hit(w, rng, o, dmg, s, slot, easy) == "destroyed":
+							if w.combat[STATS_SIZE * i + c_kill + col] < 0xFF:
+								w.combat[STATS_SIZE * i + c_kill + col] += 1
+					var hit_res := Fire.apply_hit(w, rng, o, dmg, s, slot, easy)
+					if w.fault != "":
+						return 0
+					if hit_res == "destroyed":
 						if o == s:
 							shooter_dies = true
 						else:
@@ -155,13 +164,13 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 					w.events.append(["grow", o, "DEF", 1])
 		elif kind != 0 and kind != 3 and w.on_map(tx, ty):
 			rec = Vector2i(tx, ty)
-			if not w.campaign and wh == MINE_WARHEAD:
+			if not campaign and wh == MINE_WARHEAD:
 				if not mine_at(w, tx, ty):
 					lay_mine(w, tx, ty, side)
 					blocked = 1
 			elif anims and not skipped:
 				skipped = anim_hit(w, rng, hooks, akind, tx, ty)
-		if not w.campaign and not blocked and (wh < 3 or wh == MINE_WARHEAD) and mine_at(w, tx, ty):
+		if not campaign and not blocked and (wh < 3 or wh == MINE_WARHEAD) and mine_at(w, tx, ty):
 			hooks.mine_blast(tx, ty)
 			if w.on_map(tx, ty):
 				Flight.refresh_panels(w)      # (0x473330 -> 0x40F590's first call: ui_refresh_panels)
@@ -172,7 +181,10 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 				var dmg2 := Fire.fire_damage(w, rng, -1, 12, o, 4, easy)
 				if anims and w.ub(o, 0xD) - dmg2 < 1:     # (the shot's record: not re-aimed here)
 					anim_kill(w, rng, hooks, rec.x, rec.y)
-				if Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy) == "destroyed":
+				var mine_res := Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy)
+				if w.fault != "":
+					return 0
+				if mine_res == "destroyed":
 					hooks.destroy(o)
 	if anims and hooks.has_method("anim_close"):
 		hooks.anim_close()                  # 0x410510 (display: a split window closes)
@@ -382,7 +394,7 @@ static func ai_fire(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: i
 	w.set_slot_count(s, slot, w.slot_count(s, slot) - 1)
 	if w.ub(s, 0) & 0x10 and not (w.ub(s, 0) & 0x40):
 		var res := hooks.react(s)
-		if res in Ai.AI_ABORT:
+		if res in Ai.AI_ABORT and not w.pc98:     # PC-98 (ovseg 5 0x1D6D): not looked at
 			return res
 	return 0
 
@@ -477,9 +489,17 @@ static func move_unit(w: Pd2World, u: int, x: int, y: int) -> int:
 		prev = w.O[x + MAP * y]
 		w.O[x + MAP * y] = (u + 1) & 0xFF   # (a hex on row 72: the game writes past the layer)
 	var d := Ai.ai_direction(op.x, op.y, x, y)
-	if d == -1:
-		d = w.ub(u, 5) & 7
-	w.setb(u, 5, (w.ub(u, 5) & 0xF8) | (d & 7))
+	if w.pc98:      # TACTICS res 7DC:27C3: the facing is the word at +4, bits 6-8
+		var v := w.ub(u, 4) | w.ub(u, 5) << 8
+		if d == -1:
+			d = (v >> 6) & 7
+		v = (v & 0xFE3F) | (d & 7) << 6
+		w.setb(u, 4, v & 0xFF)
+		w.setb(u, 5, v >> 8)
+	else:
+		if d == -1:
+			d = w.ub(u, 5) & 7
+		w.setb(u, 5, (w.ub(u, 5) & 0xF8) | (d & 7))
 	w.setb(u, 9, x)
 	w.setb(u, 10, y)
 	return prev - 1

@@ -23,7 +23,8 @@ const REACT_GROUND := 5
 const REACT_AIR := 10
 
 
-## AP per turn (0x450690).
+## AP per turn (0x450690). PC-98 (TACTICS res 4E8:4, R14): the pocket term in 16 bits,
+## the divisions unsigned, the cap compares the sign-extended byte unsigned.
 static func max_ap(w: Pd2World, u: int) -> int:
 	var crew_ap := W.s8(w.ucrew(u, 9))
 	if w.ub(u, 0xC) == 0xFF:
@@ -49,6 +50,13 @@ static func max_ap(w: Pd2World, u: int) -> int:
 				w.fault = "division by zero (max_ap: round capacity 0)"
 				continue
 			d = 1
+		if w.pc98:
+			var q := ((count * 200) & 0xFFFF) / (d & 0xFFFF)
+			var p98 := (((q * load) & 0xFFFF) / 100) & 0xFF
+			if (p98 if p98 < 128 else p98 + 0xFF00) > load:
+				p98 = load
+			pload += p98
+			continue
 		var part := ((((count * 200) & 0xFFFFFFFF) / d) * load) & 0xFFFFFFFF
 		part = (part / 100) & 0xFF
 		if W.s8(part) > load:
@@ -254,9 +262,12 @@ static func reaction_weapon(w: Pd2World, b: int, t: int) -> int:
 
 
 ## The computer side's reaction fire (0x472920). fire.call(b, slot) -> 6 / 2.
-static func ai_reactions(w: Pd2World, rng: Pd2Random, reactors: Array, t: int, flag: int, fire: Callable) -> int:
+## PC-98 (TACTICS ovseg 0 0x163D, R15): p starts as an uninitialised local, whatever the
+## caller left on the stack; p0 stands for it (null: undefined where a searching target
+## needs it, w.fault set).
+static func ai_reactions(w: Pd2World, rng: Pd2Random, reactors: Array, t: int, flag: int, fire: Callable, p0: Variant = null) -> int:
 	var result := 0
-	var p := t
+	var p: Variant = p0 if w.pc98 else t
 	var fired := false
 	for b in reactors:
 		var slot := reaction_weapon(w, b, t)
@@ -269,7 +280,10 @@ static func ai_reactions(w: Pd2World, rng: Pd2Random, reactors: Array, t: int, f
 		else:
 			var mm := (w.ub(t, 4) >> 4) & 3
 			p = 90 if mm == 0 else (75 if mm == 1 else (60 if mm == 2 else p))
-		if rng.r16(100) <= p:
+		if p == null:
+			w.fault = "undefined: PC-98 reaction chance read before it is set (R15)"
+			return result
+		if rng.r16(100) <= W.s16(p):
 			fired = true
 			result |= int(fire.call(b, slot))
 			if result >= 4:
