@@ -106,17 +106,21 @@ static func _ubyte(w: Pd2World, k: int, f: int) -> int:
 
 ## 0x4DFE70's rows: [unit, state (0 may be picked, 1 refused, 2 asks 0x1C2), the state's
 ## text address, its colour] for the members of groups 0-19 (rules.support_units).
+## On w.pc98 (TACTICS ovseg 22 0x734, R8): groups 0-22, the other group among 23-63 and
+## checked for type 5 too, 92 rows at most (P12); a STAND BY row from row 46 on reads its
+## state from the stack (U: taken as 0).
 static func support_units(w: Pd2World) -> Array:
 	var out := []
-	for g in 20:
+	var first := 23 if w.pc98 else 20
+	for g in first:
 		if gb(w, g, 22) == 0xFF or gb(w, g, 2) & 0x30 != 0x20:
 			continue
 		var t := gb(w, g, 33) & 0xF0
 		if t != 0x30 and t != 0x40 and t != 0x50:
 			continue
 		var other := 0
-		if t != 0x50:
-			for j in range(20, 64):
+		if t != 0x50 or w.pc98:
+			for j in range(first, 64):
 				var tj := gb(w, j, 33) & 0xF0
 				if gb(w, j, 22) != 0xFF and (tj == 0x30 or tj == 0x40) 						and gb(w, j, 22) == gb(w, g, 22) and gb(w, j, 23) == gb(w, g, 23):
 					other = j
@@ -137,9 +141,10 @@ static func support_units(w: Pd2World) -> Array:
 				row = [k, 2, SUPPORT_STATE_TEXTS[0], 0xFF] if t == 0x50 else [k, 1, SUPPORT_STATE_TEXTS[0], 0x4F]
 			else:
 				row = [k, 1, SUPPORT_STATE_TEXTS[1], 0x4F]
-			if out.size() == 80:
-				# its arrays hold 80 rows: the 81st is written past them, over its own stack
-				if w.safe_hit("C2", "more than 80 support rows (0x4DFE70 overflows its arrays): the rest are not listed"):
+			var cap := 92 if w.pc98 else 80
+			if out.size() == cap:
+				# its arrays hold 80 rows (PC-98 92): the next is written past them, over its own stack
+				if w.safe_hit("P12" if w.pc98 else "C2", "more than %d support rows (the list overflows its arrays): the rest are not listed" % cap):
 					return out
 				w.fault = "0x4DFE70: more than 80 support rows overflow its arrays"
 				return out

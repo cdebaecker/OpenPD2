@@ -164,7 +164,8 @@ const HEIGHT_MENU_LABELS := [0x510580, 0x510588, 0x510590, 0x510598]
 
 ## The area map's windows (rules.AreaMapHooks; with the flight window's).
 class AreaMapHooks extends Hooks:
-	## the flight window's regions: a status list row 0-19, 20 close
+	## the flight window's regions: a status list row 0-19, 20 close (PC-98: rows 0-22,
+	## 23 close, 24 the grid's group list, display)
 	func region() -> int:
 		return 20
 
@@ -196,16 +197,19 @@ static func area_map_point_ok(w: Pd2World, x: int, y: int) -> bool:
 	return x >= 0 and x < 15 and y >= 0 and y < 15 			and not (x == s16(w.ds16(0x50AD95)) and y == s16(w.ds16(0x50AD97)))
 
 
-## マップ entry 0: [[g, x, y]] of the groups retargeted (RULES.md 5.24).
+## マップ entry 0: [[g, x, y]] of the groups retargeted (RULES.md 5.24). On w.pc98
+## (TACTICS ovseg 18 0x1EC, R8): rows 0-22, close 23, region 24 a display list; PC-98's
+## group_alive, grid_init and group_retarget.
 static func area_map(w: Pd2World, hooks: AreaMapHooks) -> Array:
 	var out := []
+	var rows := 23 if w.pc98 else 20
 	if grid_init(w, hooks, 1) in [0x10000, 0x20000, 0x40000]:   # the window opens (0x43E510(1))
 		return out
 	while true:
 		var r := hooks.region()
-		if r == 20:
+		if r == rows:
 			return out
-		if r < 0 or r >= 20 or not area_map_group_ok(w, r):
+		if r < 0 or r >= rows or not area_map_group_ok(w, r):
 			continue
 		var gx := s8(gb(w, r, 22))
 		var gy := s8(gb(w, r, 23))
@@ -218,7 +222,7 @@ static func area_map(w: Pd2World, hooks: AreaMapHooks) -> Array:
 		if p.x == gx and p.y == gy:
 			continue
 		if hooks.confirm(r, p.x, p.y) == 0:
-			Ai.group_retarget(w, r, p.x, p.y)
+			Ai.group_retarget(w, r, p.x, p.y, w.pc98)
 			setgb(w, r, 2, (gb(w, r, 2) & 0xDF) | 0x10)
 			out.append([r, p.x, p.y])
 			if hooks.has_method("air_report"):
