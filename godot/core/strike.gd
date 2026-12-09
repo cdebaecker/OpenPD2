@@ -464,16 +464,20 @@ static func _right(v: int) -> Array:
 
 
 ## 0x480CD0: the hexes from (x1, y1) to (x2, y2), the start included.
-static func path(w: Pd2World, x1: int, y1: int, x2: int, y2: int) -> Array:
+## pc98 (TACTICS res 7DC:388B): no stop at the target (clamped as any point), the line
+## runs on until hexdist + 1 hexes are listed.
+static func path(w: Pd2World, x1: int, y1: int, x2: int, y2: int, pc98 := false) -> Array:
 	var n := W.hexdist(x1, y1, x2, y2)
 	var out := [Vector2i(x1, y1)]
 	var last := Vector2i(x1, y1)
 	var i := 1
 	while true:
 		var P := Sight.line_point((y1 & 1) + 2 * x1, y1, (y2 & 1) + 2 * x2, y2, i)
+		if pc98:					# (ovseg 4 0x0: 32-bit products, the point kept in words)
+			P = Vector2i(W.s16(P.x), W.s16(P.y))
 		var x := (P.x + (P.x & ~P.y & 1)) >> 1
 		var y := P.y
-		if x == x2 and y == y2:
+		if x == x2 and y == y2 and not pc98:
 			out.append(Vector2i(x, y))
 			break
 		if not w.on_map(x, y):
@@ -483,8 +487,12 @@ static func path(w: Pd2World, x1: int, y1: int, x2: int, y2: int) -> Array:
 				y = 70
 			if x == 0:
 				x = 1
-			else:
-				x = mini(x, 70 - (y & 1))
+			elif x > 70 - (y & 1):
+				x = 70 - (y & 1)
+				if pc98 and y1 == y2 and x2 > x1 and Vector2i(x, y) == last and n >= out.size():
+					# every further point clamps onto this hex until X1 + i passes 32767
+					i = 32768 - ((y1 & 1) + 2 * x1)
+					continue
 		if n < out.size():
 			break
 		if Vector2i(x, y) != last:
@@ -699,8 +707,9 @@ static func _hurt(w: Pd2World, k: int, s: int, t: int, gi: int, hooks: Hooks) ->
 # --- reinforcements entering and leaving (0x44F2E0) -----------------------------------
 
 ## 0x44F030(d): [a, b, px, py] for a type-6 member from side d (+0x1F); side 3's upper
-## branch reads the previous b; another d returns [] (the caller keeps its values).
-static func reinf_entry(rng: Pd2Random, d: int, stale_b: int) -> Array:
+## branch reads the previous b (PC-98, ovseg 20 0x477: sets b first and reads it);
+## another d returns [] (the caller keeps its values).
+static func reinf_entry(rng: Pd2Random, d: int, stale_b: int, pc98 := false) -> Array:
 	match d:
 		0:
 			var a := rng.r16(36) + 18
@@ -716,6 +725,10 @@ static func reinf_entry(rng: Pd2Random, d: int, stale_b: int) -> Array:
 			return [70 - (v & 1), v, 71 - (v & 1), v]
 		3:
 			if rng.r16(100) > 0x31:
+				if pc98:
+					var b98 := 72 - rng.r16(18)
+					var a98 := 70 - (b98 & 1)
+					return [a98, b98, a98 + 1, b98]
 				var a := 70 - (stale_b & 1)
 				var b := 72 - rng.r16(18)
 				return [a, b, a + 1, b]
@@ -823,7 +836,7 @@ static func reinf_walk(w: Pd2World, rng: Pd2Random, u: int, hooks: Hooks, easy :
 					break
 			rad += 1
 	var p := w.pos(u)
-	var pts := path(w, p.x, p.y, tx, ty)
+	var pts := path(w, p.x, p.y, tx, ty, w.pc98)
 	w.setb(u, 0, w.ub(u, 0) & 0xCF)
 	var res := 0
 	for q in pts:
@@ -836,7 +849,9 @@ static func reinf_walk(w: Pd2World, rng: Pd2Random, u: int, hooks: Hooks, easy :
 
 
 ## 0x44F2E0, at the turn start: type-6 groups 0-19 on the called point arrive (+2 bits
-## 6-7 = 0) or leave (bits 6-7 = 1). stale: the routine's locals before their first
+## 6-7 = 0) or leave (bits 6-7 = 1). PC-98 (ovseg 20 0x704, R8): groups 0-22, side 3
+## without the stale read, one pair of locals for the edge hex, PC-98's take_off_map
+## and path, the group's state before the retarget (the same result). stale: the routine's locals before their first
 ## write (a, b, arrival x / y, departure x / y; leftover stack values in the game).
 ## Returns 0, an abort code, or -1 where the game would loop forever (w.fault is set).
 static func reinforcements(w: Pd2World, rng: Pd2Random, hooks: Hooks = null, stale: Array = [0, 0, 0, 0, 0, 0]) -> int:
@@ -848,7 +863,8 @@ static func reinforcements(w: Pd2World, rng: Pd2Random, hooks: Hooks = null, sta
 	var ay: int = stale[3]
 	var dx: int = stale[4]
 	var dy: int = stale[5]
-	for g in 20:
+	var p98 := w.pc98
+	for g in (23 if p98 else 20):
 		if gb(w, g, 0x16) == 0xFF or gb(w, g, 0x21) & 0xF0 != 0x60 or gb(w, g, 2) & 0x30 != 0x20:
 			continue
 		if W.s8(gb(w, g, 0x16)) != w.fire_point.x or W.s8(gb(w, g, 0x17)) != w.fire_point.y:
@@ -864,13 +880,13 @@ static func reinforcements(w: Pd2World, rng: Pd2Random, hooks: Hooks = null, sta
 					i += 1
 					continue
 				if last == Vector2i(i, k) and (w.ub(k, 0) & 1 or w.ub(k, 0xD) == 0):
-					if w.safe_hit("H3", "reinforcements: unit %d stays in its slot (the game loops): next slot" % k):
+					if w.safe_hit("P11" if p98 else "H3", "reinforcements: unit %d stays in its slot (the game loops): next slot" % k):
 						i += 1
 						continue
 					w.fault = "reinforcements: the game loops on this member forever"
 					return -1
 				last = Vector2i(i, k)
-				var e := reinf_entry(rng, W.s8(gb(w, g, 0x1F)), b)
+				var e := reinf_entry(rng, W.s8(gb(w, g, 0x1F)), b, p98)
 				if not e.is_empty():
 					a = e[0]
 					b = e[1]
@@ -905,12 +921,18 @@ static func reinforcements(w: Pd2World, rng: Pd2Random, hooks: Hooks = null, sta
 				if k == 0xFF:
 					continue
 				hooks.panel(k)
-				var e := reinf_entry(rng, W.s8(gb(w, g, 0x1F)), b)
+				var e := reinf_entry(rng, W.s8(gb(w, g, 0x1F)), b, p98)
 				if not e.is_empty():
 					a = e[0]
 					b = e[1]
 					dx = e[2]
 					dy = e[3]
+				if p98:         # (one pair of locals, [bp - 0xC] / [bp - 0xE], for both)
+					if not e.is_empty():
+						ax = dx
+						ay = dy
+					dx = ax
+					dy = ay
 				a = maxi(a, 1)
 				b = maxi(b, 1)
 				if b > 69:
@@ -925,11 +947,20 @@ static func reinforcements(w: Pd2World, rng: Pd2Random, hooks: Hooks = null, sta
 				if not w.ub(k, 0) & 1:
 					var p := w.pos(k)
 					_o_set(w, p.x, p.y, 0)
-				Action.take_off_map(w, k)
+				if p98:
+					Action.take_off_map_pc98(w, k)
+				else:
+					Action.take_off_map(w, k)
+				if w.fault != "":
+					return -1
 				n += 1
 			if n:
-				Ai.group_retarget(w, g, -1, 0)
-				setgb(w, g, 2, gb(w, g, 2) | 0x30)
+				if p98:
+					setgb(w, g, 2, (gb(w, g, 2) & 0xCF) | 0x30)
+					Ai.group_retarget(w, g, -1, 0, true)
+				else:
+					Ai.group_retarget(w, g, -1, 0)
+					setgb(w, g, 2, gb(w, g, 2) | 0x30)
 	return 0
 
 
