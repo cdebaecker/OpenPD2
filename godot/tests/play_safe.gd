@@ -41,5 +41,23 @@ func _init() -> void:
 		var good: bool = (w.fault != "") == (not safe) and w.safe_log.size() == (1 if safe else 0)
 		print("D5 hand-over AP, play_safe %s: %s (fault '%s', log %s)" % [safe, "ok" if good else "BAD", w.fault, w.safe_log])
 		ok = ok and good
+	# H12: the start check on a transport group with no pilot and no load (two ground crews
+	# kept without a machine: machine -1's +0xA is the block's +0xE0, here 0)
+	for safe: bool in [false, true]:
+		var w := world()
+		w.play_safe = safe
+		Flight.setgb(w, 0, 2, 1)
+		Flight.setgb(w, 0, 3, 1)
+		Flight.setgb(w, 0, 5, 2)
+		for i in 2:
+			var b := 50 + i
+			Flight.setgb(w, 0, 6 + i, b)
+			w.mem_write(0x506734 + 16 * b + 3, 0)
+			w.setb(b, 0xC, 0xFF)
+		w.set_ds8(0x50ADE0, 0)
+		var r := Campaign.sortie_check(w, Campaign.SortieHooks.new())
+		var good: bool = (w.fault != "") == (not safe) and w.safe_log.size() == (1 if safe else 0) 			and (r[0] == "abort") == (not safe)
+		print("H12 start check, play_safe %s: %s (%s, fault '%s', log %s)" % [safe, "ok" if good else "BAD", r, w.fault, w.safe_log])
+		ok = ok and good
 	print("play-safe: %s" % ("ok" if ok else "FAILED"))
 	quit(0 if ok else 1)

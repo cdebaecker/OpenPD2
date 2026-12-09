@@ -656,8 +656,12 @@ static func sortie_check(w: Pd2World, hooks: SortieHooks) -> Array:
 			break
 		if ground != 0 or pilots == 0:
 			if last == null:
-				w.fault = "sortie_check: reads an unset local (no pilot seen yet)"
-				return ["abort", -1]
+				# a transport group with no pilot and no load (a ground crew kept without a
+				# machine reads block +0xE0 as its load): the game reads a stale stack word
+				if not w.safe_hit("H12", "sortie_check: no pilot and no load, an unset local: the group passes"):
+					w.fault = "sortie_check: reads an unset local (no pilot seen yet)"
+					return ["abort", -1]
+				continue
 			if pilots - ground < last:
 				continue
 		fail = 4
