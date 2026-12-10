@@ -1365,7 +1365,7 @@ static func group_drop_player_pc98(w: Pd2World, g: int, u: int) -> int:
 				w.ds[7 + n] = c
 				n += 1
 		w.set_ds16(0x50AD05, n)
-	var cn := w.sb(u, 0xB)
+	var cn := Flight.s8(Flight.ub(w, u, 0xB))     # (a unit past the table reads 0, as rules' _unit_byte)
 	var G := g * 35
 	var cnt := w.groups[G + 5]
 	if cnt > 29:

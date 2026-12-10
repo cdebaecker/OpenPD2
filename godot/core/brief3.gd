@@ -1,0 +1,895 @@
+class_name Brief3
+## Advanced POWER DoLLS 2 (PC-98), part 3's plan screen: BRIEF3.EXE 615:8, the formation
+## part (rules.py sortie_*_pc98, emulated by tools/verify_pc98_brief3.py). Plus Dash's sortie
+## screen and plan screen are one screen on PC-98. Its state: the selected group DS:0xA3D0,
+## the layout DS:0x8906 (which two of the pool, group and member panels show), the pool
+## and member scrolls. The free list is the DS block's +5 (count, a word) / +7 (64 crews).
+
+const UNITS := 0x506C93
+const CREWS := 0x506734
+const MACHS := 0x50ADF5
+
+const JOIN_MSG := {1: 0x1D8, 2: 0x1D7, 3: 0x1D6, 4: 0x1D5, 5: 0x1D4, 6: 0x1D3, 7: 0x1DB, 8: 0x1DC}
+const NOT_PLAYER := [0x89CD, 0x8A0F]       # "プレイヤーキャラクタ以外" (pool, member)
+const SAVE_NAME := "kemuri00.dat"
+
+
+## The screens and boxes the plan screen opens (rules.SortieHooksPc98): answers only,
+## sortie_screen writes the log.
+class Hooks:
+	## FDC:A86, a list of `rows` rows: the row, or -2 closed
+	func list(_rows: int) -> int:
+		return -2
+
+	## FDC:4A7, yes / no: non-zero yes
+	func ask(_msg: int) -> int:
+		return 1
+
+	## 9D4:0, the armament screen for crew c
+	func armament(_c: int) -> void:
+		pass
+
+	## 14CD:C, the crew's screen
+	func profile(_c: int) -> void:
+		pass
+
+	## 1677:232, the pointer's y on a scroll bar
+	func mouse() -> int:
+		return 0xB4
+
+	## 154B:9, the save slot: 0 none, else the slot (1-based)
+	func save_pick() -> int:
+		return 0
+
+	## FDC:421, fopen(name, 'wb'): 0 failed
+	func open(_name: PackedByteArray) -> int:
+		return 1
+
+	## 154B:9A, the load: 0 none; it may change DS:0x11E (w.mode_663a)
+	func load(_w: Pd2World) -> int:
+		return 0
+
+
+static func _crew(w: Pd2World, c: int, f: int) -> int:
+	return w.mem8(CREWS + 16 * c + f)
+
+
+static func _pool_n(w: Pd2World) -> int:
+	return w.ds16(0x50AD05)
+
+
+static func _rec(w: Pd2World, o: int) -> int:
+	return Campaign._record(w, o)
+
+
+static func _arrival(w: Pd2World, g: int) -> int:
+	return Flight.s16(Flight.gb(w, g, 0x1D) | Flight.gb(w, g, 0x1E) << 8)
+
+
+static func _members(w: Pd2World, g: int) -> Array:
+	var out := []
+	for j in 16:
+		if Flight.gb(w, g, 6 + j) != 0xFF:
+			out.append(Flight.gb(w, g, 6 + j))
+	return out
+
+
+# --- the start button ------------------------------------------------------------
+
+## BRIEF3's per-mission start check (table DS:0xCC; rules.sortie_hook_pc98): missions 1-2
+## accept, mission 3 wants two members or more in group 0, else message 0x129 and 0.
+static func sortie_hook(w: Pd2World, log: Array, mission: int) -> int:
+	if mission == 3:
+		if Flight.gb(w, 0, 5) < 2:
+			_dialog(log, 0x129, [])
+			return 0
+		return 1
+	if mission == 1 or mission == 2:
+		return 1
+	w.fault = "sortie_hook_pc98: mission %d" % mission
+	return 0
+
+
+## The start check's dialog as the screen's log records it: the text, the formatter's
+## arguments, the box 36D:F7 (rules._SortieDialogPc98).
+static func _dialog(log: Array, msg: int, args: Array) -> void:
+	log.append(["text", msg])
+	log.append(["fmt"] + args)
+	log.append(["dlg"])
+
+
+## 615:F13, the start button's checks (rules.sortie_check_pc98): ["need", g, i, msg],
+## ["start"], ["mission"] or ["refused", code, group].
+static func sortie_check(w: Pd2World, log: Array, mission: int) -> Array:
+	var ok := true
+	var fail := 0
+	var who := 0
+	var last: Variant = null
+	for g in range(0, 12, 2):
+		if not (Flight.gb(w, g, 2) & 1 and Flight.gb(w, g, 3) & 1 and Flight.gb(w, g, 5)):
+			continue
+		var ground := 0
+		var pilots := 0
+		for i in Flight.gb(w, g, 5):
+			var b := Flight.gb(w, g, 6 + i)
+			var c3 := w.mem8(CREWS + 16 * b + 3)
+			if c3 == 0:
+				ground += w.mem8(MACHS + 31 * Campaign._machine(w, b) + 0xA)
+			elif c3 == 1:
+				last = w.mem8(MACHS + 31 * Campaign._machine(w, b) + 9)
+				pilots += last
+		if pilots < ground:
+			fail = 2
+			ok = false
+			who = g
+			break
+		if ground != 0 or pilots == 0:
+			if last == null:
+				if w.safe_hit("P8", "sortie check: no pilot and no load (an unset local)"):
+					continue
+				w.fault = "sortie_check_pc98: reads an unset local (no pilot seen yet)"
+				return ["mission"]
+			if pilots - ground < last:
+				continue
+		fail = 4
+		ok = false
+		who = g
+		break
+	var n0 := 0
+	for g in [0, 2, 4]:
+		for i in Flight.gb(w, g, 5):
+			if Flight._machine_class(w, Campaign._machine(w, Flight.gb(w, g, 6 + i))) == 0:
+				n0 += 1
+	if n0 == 0:
+		fail = 3
+		ok = false
+	if sortie_hook(w, log, mission) == 0:
+		ok = false
+		fail = -1
+	if w.fault != "":
+		return ["mission"]
+	var first := 10000
+	for g in 6:
+		if Flight.gb(w, g, 5) and Flight.gb(w, g, 2) & 1:
+			first = mini(first, _arrival(w, g))
+	for g in range(12, 23):
+		if Flight.gb(w, g, 0x21) & 0xF0 == 0x60 and Flight.gb(w, g, 5) and _arrival(w, g) < first:
+			_dialog(log, 0x1E2, [["sign", Flight.gb(w, g, 1)]])
+			ok = false
+			fail = -1
+	var c := 0
+	var g := 0
+	while c < 23:
+		var typ := Flight.gb(w, g, 0x21) & 0xF
+		for i in (3 if Flight.gb(w, g, 5) else 0):
+			var kind := Flight.s8(_rec(w, 7 + typ * 0x1C + 7 * i))
+			var members := _members(w, g)
+			var bad := false
+			match kind:
+				0:
+					bad = true
+					for m in members:
+						if Campaign._machine(w, m) == 10:
+							bad = false
+				1:
+					bad = Campaign._ammo12_sum(w, members) <= 2
+				2, 8:
+					for m in members:
+						if not Campaign._machine(w, m) in [7, 12]:
+							bad = true
+				3:
+					for m in members:
+						if Campaign._machine(w, m) != 8:
+							bad = true
+				4:
+					bad = Campaign._ammo12_sum(w, members) == 0
+				5:
+					if Flight.gb(w, g, 0x21) & 0xF:
+						var f2 := 10000
+						for h in 23:
+							if h != g and Flight.gb(w, h, 5) and not Flight.gb(w, h, 0x21) & 0xF and Flight.gb(w, h, 2) & 1:
+								f2 = mini(f2, _arrival(w, h))
+						bad = f2 <= _arrival(w, g)
+				6:
+					bad = Flight.gb(w, g, 5) > 5
+				7:
+					bad = Campaign._ammo12_sum(w, members) < 10
+					c = 16                  # its member scan runs on the group counter (kept)
+				9:
+					bad = not MissionScripts.table_byte(w, 0x3384 + 0x46 * g) & 1
+				10:
+					bad = not MissionScripts.table_byte(w, 0x3386 + 0x46 * g)
+			if bad:
+				var msg := (typ * 3 + 0x11 + i) * 3
+				var args := [["name", Flight.gb(w, g, 0)], ["sign", Flight.gb(w, g, 1)]]
+				if g >= 12 and g <= 17:
+					var e := 2 * (g - 12)
+					args += [["name", Flight.gb(w, e, 0)], ["sign", Flight.gb(w, e, 1)]]
+				_dialog(log, msg, args)
+				return ["need", g, i, msg]
+		c += 1
+		g += 1
+	if ok:
+		return ["start"]
+	if fail == -1:
+		return ["mission"]
+	return ["refused", fail, who]
+
+
+## 615:15F7, after "start the operation?" (rules.sortie_start_pc98): with yes the
+## transports take their pilots, escorts aim at their transport, groups 0-22 take their
+## positions, the mission flags take `fill`, the explosive and sensor lists are emptied;
+## then, whatever the answer, groups 0-22's members and the units are refitted.
+static func sortie_start(w: Pd2World, yes: bool, fill: int) -> void:
+	if yes:
+		_split(w, fill)
+		if w.fault != "":
+			return
+	for g in 23:
+		_refit_group(w, g)
+	_refit_units(w)
+	w.ds[0x94] = 0
+
+
+static func _split(w: Pd2World, fill: int) -> void:
+	for g in range(0, 12, 2):
+		var o := g + 1
+		if not Flight.gb(w, g, 3) & 1:
+			continue
+		for f in [0x1D, 0x1E, 0x1F, 0x21]:
+			Flight.setgb(w, o, f, Flight.gb(w, g, f))
+		if g >= 6:
+			Flight.setgb(w, o, 0x1A, Flight.gb(w, g, 0x1A))
+			Flight.setgb(w, o, 0x1B, Flight.gb(w, g, 0x1B))
+		var i := 0
+		while i < Flight.gb(w, g, 5):
+			var b := Flight.gb(w, g, 6 + i)
+			if w.mem8(CREWS + 16 * Flight.s8(Flight.ub(w, b, 0xB)) + 3) == 1:
+				if Flight.gb(w, o, 5) >= 29 and w.safe_hit("P9", "sortie start: a transport past 29 members"):
+					i += 1
+					continue
+				if Action.group_drop_player_pc98(w, g, b):
+					if w.fault != "":
+						return
+					if w.safe_hit("P6", "sortie start: a pilot the group drop does not find"):
+						i += 1
+						continue
+					w.fault = "sortie_start_pc98: the pilot stays in the group (endless)"
+					return
+				if w.fault != "":
+					return
+				var n := Flight.gb(w, o, 5)
+				if n >= 29:
+					w.fault = "sortie_start_pc98: a member past the group record"
+					return
+				Flight.setgb(w, o, 6 + n, b)
+				Flight.setgb(w, o, 5, n + 1)
+				w.mem_write(CREWS + 16 * b + 5, g + 1)
+				i = 0
+			else:
+				i += 1
+	for g in range(12, 18):
+		if Flight.gb(w, g, 0x21) & 0xF0 == 0x90 and Flight.gb(w, g, 5):
+			var t := 2 * (g - 12) + 1
+			Flight.setgb(w, g, 0x1A, Flight.gb(w, t, 0x1A))
+			Flight.setgb(w, g, 0x1B, Flight.gb(w, t, 0x1B))
+	_positions(w, 23)
+	for i in range(0x4E, 0x8E, 2):
+		w.ds[i] = fill & 0xFF
+		w.ds[i + 1] = (fill >> 8) & 0xFF
+	for i in range(0, 0x3C, 4):
+		w.bombs[i] = 0xFF
+	for i in range(0, 0xA8, 4):
+		if i < w.sensors.size():
+			w.sensors[i] = 0xFF
+		elif w.safe_hit("P5", "sortie start: the sensor clear past its list (block +1)"):
+			pass
+		else:
+			w.ds[i - w.sensors.size()] = 0xFF
+
+
+## rules._sortie_positions: groups 0..n-1 of a type whose record +0x20 is 2 or 3 take
+## positions from the block's +0xB1 or +0xD1 table.
+static func _positions(w: Pd2World, n: int) -> void:
+	for g in n:
+		var sel := _rec(w, 0x20 + (Flight.gb(w, g, 0x21) & 0xF) * 0x1C)
+		if sel != 2 and sel != 3:
+			continue
+		var base := 0x50ADB1 if sel == 2 else 0x50ADD1
+		var idx := Flight.s8(Flight.gb(w, g, 0x1F))
+		var t := Flight.gb(w, g, 0x21) & 0xF0
+		if t == 0x10 or t == 0x80:
+			for j in 16:
+				var m := Flight.gb(w, g, 6 + j)
+				if m != 0xFF and Flight._machine_class(w, Flight.s8(Flight.ub(w, m, 0xC))) < 2:
+					w.mem_write(UNITS + 55 * m + 9, w.mem8(base + 4 * idx))
+					w.mem_write(UNITS + 55 * m + 10, w.mem8(base + 4 * idx + 2))
+		elif t == 0x60:
+			Flight.setgb(w, g, 0x1A, w.ds8(0x50AD95))
+			Flight.setgb(w, g, 0x1B, w.ds8(0x50AD97))
+			for j in 16:
+				var m := Flight.gb(w, g, 6 + j)
+				if m != 0xFF:
+					w.mem_write(UNITS + 55 * m + 7, w.mem8(base + 4 * idx))
+					w.mem_write(UNITS + 55 * m + 8, w.mem8(base + 4 * idx + 2))
+
+
+static func _refit_group(w: Pd2World, g: int) -> void:
+	if not Flight.gb(w, g, 5):
+		return
+	for j in 16:
+		var m := Flight.gb(w, g, 6 + j)
+		if m == 0xFF:
+			continue
+		var base := UNITS + 55 * m
+		if m < 0x1B:
+			w.mem_write(base + 0xB, m)
+		w.mem_write(base + 0xD, w.mem8(MACHS + 31 * Flight.s8(w.mem8(base + 0xC)) + 2))
+		for s in 6:
+			if w.mem8(base + 0xF + 2 * s) != 0xFF:
+				w.mem_write(base + 0x10 + 2 * s, w.mem8(base + 0x10 + 2 * s) & 0xCF)
+		for p in 12:
+			var am := Flight.s8(w.mem8(base + 0x1B + 2 * p))
+			if am != -1:
+				w.mem_write(base + 0x1C + 2 * p, w.mem8(Flight.AMMOS + 12 * am) & 0x3F)
+		w.mem_write(base + 1, 0)
+		w.mem_write(base + 2, w.mem8(base + 2) & 0xF0)
+
+
+static func _refit_units(w: Pd2World) -> void:
+	var t92 := w.ds16(0x50AD92)
+	for u in 254:
+		var base := UNITS + 55 * u
+		if Flight.s8(w.mem8(base + 0x36)) < 3:     # a signed byte (jl)
+			w.mem_write(base, w.mem8(base) & 0x84)
+			w.mem_write(base + 6, 0)
+			var c := Flight.s8(w.mem8(base + 0xB))
+			if w.mem8(CREWS + 16 * c + 4) <= t92:
+				w.mem_write(base + 0x36, 0)
+		else:
+			w.mem_write(base + 6, 0)
+	w.set_ds8(0x50ADF1, 0)
+
+
+# --- the screen's pieces ------------------------------------------------------------
+
+## 615:108: the free list rebuilt (rules.sortie_pool_pc98).
+static func sortie_pool(w: Pd2World) -> void:
+	var t92 := w.ds16(0x50AD92)
+	var n := 0
+	for c in 64:
+		if w.crew[16 * c + 4] <= t92 and w.crew[16 * c + 2] <= 2 and w.crew[16 * c + 5] == 0xFF and not w.crew[16 * c + 6] & 3:
+			w.ds[7 + n] = c
+			n += 1
+	w.set_ds16(0x50AD05, n)
+
+
+## 615:8's opening (rules.sortie_open_pc98): each transport 1, 3, .., 11 with members hands
+## them to the group before it when both have +2 bit 0; then the free list.
+static func sortie_open(w: Pd2World) -> void:
+	for g in range(0, 12, 2):
+		var o := g + 1
+		if Flight.gb(w, g, 2) & 1 and Flight.gb(w, o, 5) and Flight.gb(w, o, 2) & 1:
+			var rest := []
+			for i in Flight.gb(w, o, 5):
+				var m := Flight.gb(w, o, 6 + i)
+				var n := Flight.gb(w, g, 5)
+				if 6 + n >= 35:
+					if w.safe_hit("P9", "plan screen opening: a group past 29 members"):
+						rest.append(m)
+						continue
+					w.fault = "sortie_open_pc98: a member past the group record"
+					return
+				Flight.setgb(w, g, 6 + n, m)
+				Flight.setgb(w, g, 5, n + 1)
+				w.mem_write(CREWS + 16 * m + 5, g)
+			for i in rest.size():
+				Flight.setgb(w, o, 6 + i, rest[i])
+			Flight.setgb(w, o, 5, rest.size())
+	sortie_pool(w)
+
+
+## 615:2E91(air), the bulk menu (rules.sortie_bulk_pc98). Returns 1, 2, 3 or 0.
+static func sortie_bulk(w: Pd2World, hooks: Hooks, air: int, sel: int, log: Array) -> int:
+	var scope := 0
+	var act := 0
+	while true:
+		log.append(["list", 3])
+		scope = hooks.list(3)
+		if scope == -2:
+			return 0
+		var rows := 3 if scope == 0 or scope == 1 else 2
+		log.append(["list", rows])
+		act = hooks.list(rows)
+		if act != -2:
+			break
+	log.append(["text", 0x1CF])
+	log.append(["ask", 0x11CF])
+	if hooks.ask(0x1CF) != 1:
+		return 0
+	var t92 := w.ds16(0x50AD92)
+	var res := 0
+	if scope == 0 or scope == 1:
+		for k in 64:
+			var hit := false
+			if scope == 0:
+				hit = _crew(w, k, 4) <= t92 and _crew(w, k, 2) == 0 and _crew(w, k, 3) == air
+			else:
+				hit = _crew(w, k, 3) == air and _crew(w, k, 2) == 0 and _crew(w, k, 5) == sel
+			if not hit or not act in [0, 1, 2]:
+				continue
+			if act == 0:
+				res = 1 if scope == 0 else 2
+				Campaign._unequip(w, k)
+				continue
+			res = 1
+			if act == 1:
+				Campaign._unequip(w, k)
+			else:
+				for _i in (1 if scope == 0 else 6):
+					Equipment.free_all(w, k)
+			var g := _crew(w, k, 5)
+			if g == 0xFF:
+				continue
+			if Action.group_drop_player_pc98(w, g, k):
+				log.append(["text", 0x1CE])
+				log.append(["box", 0x11CE])
+			if w.fault != "":
+				return 0
+			w.setb(k, 0, w.ub(k, 0) & 0xFB)
+			log.append(["group", g])
+	else:
+		res = 3
+		for i in _pool_n(w):
+			var c: int = w.ds[7 + i]
+			if _crew(w, c, 3) == air and _crew(w, c, 2) == 0:
+				if act == 0:
+					Campaign._unequip(w, c)
+				else:
+					Equipment.free_all(w, c)
+	return res
+
+
+## 1436:D, the pilot roster (rules.sortie_roster_pc98). Returns [the pick's group (0x40
+## free) or -1, the crew picked or -1].
+static func sortie_roster(w: Pd2World, hooks: Hooks, log: Array) -> Array:
+	var rows := Campaign.sortie_roster_rows(w)
+	if rows.is_empty():
+		log.append(["text", 0x1CE])
+		log.append(["box", 0x11CE])
+		return [-1, -1]
+	for _c in rows:                     # each row: sprintf of texts 0x1CC and 0x1CB
+		log.append(["text", 0x1CC])
+		log.append(["text", 0x1CB])
+	log.append(["text", 0x1CD])
+	var last := -1
+	var pick := -1
+	while true:
+		log.append(["list", rows.size()])
+		var a := hooks.list(rows.size())
+		if a == last:
+			continue
+		last = a
+		if a == -2:
+			pick = -1
+			break
+		if a >= 0 and a < 12:
+			ListSort.sort(w, rows, ListSort.ROSTER, a)
+			continue
+		pick = a - 12
+		break
+	if pick != -1 and not (pick >= 0 and pick < rows.size()):
+		w.fault = "sortie_roster_pc98: a pick outside the rows"
+		return [-1, -1]
+	var counts := PackedByteArray()
+	counts.resize(64)
+	var n := 0
+	for c in rows:
+		var g := w.crew[16 * c + 5]
+		if g == 0xFF:
+			w.ds[7 + n] = c
+			n += 1
+		else:
+			if g >= 64:
+				w.fault = "sortie_roster_pc98: a crew in group %d" % g
+				return [-1, -1]
+			w.mem_write(Campaign.GROUPS + 35 * g + 6 + counts[g], c)
+			counts[g] = (counts[g] + 1) & 0xFF
+	if pick == -1:
+		return [-1, -1]
+	var crew: int = rows[pick]
+	var gg := w.crew[16 * crew + 5]
+	return [0x40 if gg == 0xFF else gg, crew]
+
+
+static func _uses(w: Pd2World, k: int, kind: int) -> Array:
+	if kind == 0:
+		return [Flight.s8(w.ub(k, 0xC))]
+	var f := 0xF if kind == 1 else 0x1B
+	var out := []
+	for s in 6:
+		var v := Flight.s8(w.ub(k, f + 2 * s))
+		if v != -1:
+			out.append(v)
+	return out
+
+
+## 615:33BD / 359F / 37DC, who uses which machine / launcher / round
+## (rules.sortie_search_pc98): a crew picked, or a negative answer.
+static func sortie_search(w: Pd2World, hooks: Hooks, kind: int, log: Array) -> int:
+	var size := 32 if kind == 0 else 96
+	var users := []
+	for k in Campaign.sortie_roster_rows(w):
+		if w.ub(k, 0xC) != 0xFF:
+			users.append(k)
+	var counts := PackedByteArray()
+	counts.resize(size)
+	var found := 0
+	for k in users:
+		for v in _uses(w, k, kind):
+			if v < 0 or v >= size:
+				w.fault = "sortie_search_pc98: item %d out of the table" % v
+				return -1
+			if counts[v] == 0:
+				found += 1
+			counts[v] = (counts[v] + 1) & 0xFF
+	if not found:
+		log.append(["text", 0x1DF + kind])
+		log.append(["box", 0x11DF + kind])
+		return -1
+	var items := []
+	for i in size:
+		if counts[i]:
+			items.append(i)
+	while true:
+		log.append(["list", items.size()])
+		var a := hooks.list(items.size())
+		if a < 0:
+			return a
+		if a >= items.size():
+			w.fault = "sortie_search_pc98: an answer past the items"
+			return -1
+		var crews := []
+		for k in users:
+			if items[a] in _uses(w, k, kind):
+				crews.append(k)
+		if crews.is_empty():
+			continue
+		log.append(["list", crews.size()])
+		var b := hooks.list(crews.size())
+		if b >= crews.size():
+			w.fault = "sortie_search_pc98: an answer past the crews"
+			return -1
+		if b >= 0:
+			return crews[b]
+	return -1
+
+
+## 615:1ECD / 2AB5 (rules._req_ok_pc98): requirement i of the group's type is shown.
+static func _req_ok(w: Pd2World, g: int, typ: int, i: int) -> bool:
+	var e := 7 + 0x1C * typ + 7 * i
+	if _rec(w, e) == 0xFF:
+		return false
+	var t := Flight.gb(w, g, 0x1D) | Flight.gb(w, g, 0x1E) << 8
+	var a := _rec(w, e + 2) | _rec(w, e + 3) << 8
+	var b := _rec(w, e + 4) | _rec(w, e + 5) << 8
+	var k := _rec(w, e + 1)
+	var ok := true
+	if k == 1:
+		ok = a <= t and t <= b
+	elif k == 2:
+		ok = not (a < t and t < b)
+	elif k == 3:
+		ok = a == t
+	if _rec(w, 6 + 0x1C * typ + 0x1A) == 1 and not _rec(w, e + 6) & (0x80 >> (Flight.gb(w, g, 0x1F) & 0x1F)):
+		ok = false
+	return ok
+
+
+## Button 0x4E (615:1DAF), the selected group's window (rules.sortie_info_pc98).
+static func sortie_info(w: Pd2World, sel: int, log: Array) -> void:
+	var typ := Flight.gb(w, sel, 0x21) & 0xF
+	log.append(["text", 0xE1 + typ])
+	log.append(["fmt", ["typename", _rec(w, 6 + 0x1C * typ)], ["name", Flight.gb(w, sel, 0)],
+			["sign", Flight.gb(w, sel, 1)], (Flight.s8(Flight.gb(w, sel, 0x20)) * 5) & 0xFFFF])
+	for i in 3:
+		if _req_ok(w, sel, typ, i):
+			log.append(["text", typ * 9 + i * 3 + 0x32])
+			log.append(["fmt"])
+
+
+## 615:A23 / AB6, the roster pick's scroll: [scroll, row on the page].
+static func _find_scroll(idx: int, n: int, k: int, s0: int) -> Array:
+	if idx + k + 4 <= n:
+		return [idx, 0]
+	var s := n - 4 - k if s0 <= n else 0
+	return [s, idx - s]
+
+
+## 615:1C00 / 1D1B, a scroll bar's click: (y - 0xB4) * n / 0xA8 in 16 bits (toward
+## zero), at most n - 4 - k.
+static func _bar(y: int, n: int, k: int) -> int:
+	var p := Flight.s16(((y - 0xB4) * n) & 0xFFFF)
+	var s := p / 0xA8
+	return mini(s, n - 4 - k)
+
+
+# --- the screen ----------------------------------------------------------------------
+
+## The screen's state: the selected group, the layout, the pool and member scrolls.
+static func state() -> Dictionary:
+	return {"sel": 0, "layout": 1, "scroll": 0, "mscroll": 0}
+
+
+## BRIEF3's plan screen (615:8) as its buttons drive it (rules.sortie_screen_pc98; the
+## buttons are listed there): sortie_open, then each button until one ends the screen.
+## Returns [result, log, state]: 0 the operation starts, 1 aborted (or a save file that
+## cannot be made), 2 back (or a load of the same part), 3 a load of another part, null
+## the buttons ran out (or a fault).
+static func sortie_screen(w: Pd2World, hooks: Hooks, buttons: Array, mission: int, fill := 0) -> Array:
+	var log := []
+	var st := state()
+	sortie_open(w)
+	if w.fault != "":
+		return [null, log, st]
+	_pool(w, log, st)
+	log.append(["panel", 1])
+	for b in buttons:
+		var r: Variant = _button(w, hooks, st, int(b), log, mission, fill)
+		if w.fault != "":
+			return [null, log, st]
+		if r != null:
+			return [r, log, st]
+	return [null, log, st]
+
+
+static func _pool(w: Pd2World, log: Array, st: Dictionary) -> void:
+	log.append(["pool", _pool_n(w), st.scroll, 0])
+
+
+static func _members_log(log: Array, st: Dictionary) -> void:
+	log.append(["members", st.mscroll, 0])
+
+
+static func _text_box(log: Array, msg: int) -> void:
+	log.append(["text", msg])
+	log.append(["box", 0x1000 + msg])
+
+
+static func _crew_screen(w: Pd2World, hooks: Hooks, st: Dictionary, log: Array, c: int, member: int) -> void:
+	if w.mem8(CREWS + 16 * c + 2):         # past crew 63: the next tables
+		log.append(["box", NOT_PLAYER[member]])
+		return
+	log.append(["armament", c])
+	hooks.armament(c)
+	if st.layout == 0 or st.layout == 1:
+		_pool(w, log, st)
+	if st.layout == 1 or st.layout == 2:
+		_members_log(log, st)
+	log.append(["panel", 1])
+	st.mscroll = 0
+
+
+## One button of the screen; the screen's result when it ends, else null.
+static func _button(w: Pd2World, hooks: Hooks, st: Dictionary, b: int, log: Array, mission: int, fill: int) -> Variant:
+	var n := _pool_n(w)
+	var sel: int = st.sel
+	if b < 0x18:                                           # the free list
+		var i: int = st.scroll + (b / 3 + 4) % 8
+		if i >= n or n == 0:
+			return null
+		if 7 + i < 0:
+			w.fault = "sortie_screen_pc98: a free-list row before the block"
+			return null
+		var c: int = w.ds[7 + i]
+		if b % 3 == 0:
+			var r := Campaign.group_join(w, sel, c)
+			if r == 0:
+				if st.scroll >= _pool_n(w):
+					st.scroll = 0
+				_pool(w, log, st)
+				_members_log(log, st)
+				log.append(["group", sel])
+			elif JOIN_MSG.has(r):
+				_text_box(log, JOIN_MSG[r])
+		elif b % 3 == 1:
+			_crew_screen(w, hooks, st, log, c, 0)
+		else:
+			log.append(["profile", c])
+			hooks.profile(c)
+	elif b < 0x30:                                         # the members
+		var row := (b - 0x18) / 3
+		var cnt := Flight.gb(w, sel, 5)
+		if not cnt > st.mscroll + row or cnt == 0:
+			return null
+		var c := Flight.gb(w, sel, 6 + st.mscroll + row)
+		if (b - 0x18) % 3 == 0:
+			var r := Action.group_drop_player_pc98(w, sel, c)
+			if w.fault != "":
+				return null
+			if r == 0:
+				w.setb(c, 0, w.ub(c, 0) & 0xFB)
+				_pool(w, log, st)
+				if Flight.gb(w, sel, 5) <= st.mscroll:
+					st.mscroll = 0
+				_members_log(log, st)
+				log.append(["group", sel])
+			else:
+				_text_box(log, 0x1CE)
+		elif (b - 0x18) % 3 == 1:
+			_crew_screen(w, hooks, st, log, c, 1)
+		else:
+			log.append(["profile", c])
+			hooks.profile(c)
+	elif b == 0x30:                                        # who uses what
+		log.append(["list", 3])
+		var a := hooks.list(3)
+		if a in [0, 1, 2]:
+			a = sortie_search(w, hooks, a, log)
+			if w.fault != "":
+				return null
+		if a >= 0:
+			log.append(["profile", a])
+			hooks.profile(a)
+	elif b == 0x31:                                        # the roster
+		var rr := sortie_roster(w, hooks, log)
+		if w.fault != "":
+			return null
+		var r: int = rr[0]
+		var crew: int = rr[1]
+		var keep_layout := true
+		var rows := []
+		if r == 0x40:
+			if st.layout == 2:
+				keep_layout = false
+			for q in _pool_n(w):
+				rows.append(w.ds[7 + q])
+		elif r >= 0:
+			st.sel = r & 0xFF
+			if st.layout == 0:
+				keep_layout = false
+			for q in Flight.gb(w, st.sel, 5):
+				rows.append(Flight.gb(w, st.sel, 6 + q))
+		var idx := 0
+		if r >= 0:
+			idx = rows.find(crew)
+			if idx < 0:                     # the game then goes on with a stale row
+				w.fault = "sortie_screen_pc98: the roster pick is not listed"
+				return null
+		if not keep_layout:
+			st.layout = 1
+		st.mscroll = 0
+		log.append(["panel", 0])
+		var x := 0
+		var y := 0
+		if r >= 0:
+			var si := 0
+			if r == 0x40:
+				var k := 4 if st.layout == 0 else 0
+				var fs := _find_scroll(idx, _pool_n(w), k, 8 if st.layout == 0 else 4)
+				st.scroll = fs[0]
+				si = fs[1]
+				x = (0xDA if st.layout == 0 else 8) - (0xD8 if si >= 4 else 0)
+			else:
+				var k := 4 if st.layout == 2 else 0
+				var fs := _find_scroll(idx, Flight.gb(w, st.sel, 5), k, 8 if st.layout == 2 else 4)
+				st.mscroll = fs[0]
+				si = fs[1]
+				x = (0xD0 if st.layout == 2 else 0x1A8) + (0xD8 if si >= 4 else 0)
+			y = (posmod(si, 4)) * 0x62 + 4
+		_pool(w, log, st)
+		_members_log(log, st)
+		if r >= 0:
+			for _q in 4:
+				log.append(["rect", x, y])
+	elif b == 0x32 or b == 0x33:                           # the bulk menu
+		var r := sortie_bulk(w, hooks, b - 0x32, sel, log)
+		if w.fault != "":
+			return null
+		if r == 1:
+			_pool(w, log, st)
+		if r == 1 or r == 2:
+			st.mscroll = 0
+			_members_log(log, st)
+		if r == 3:
+			_pool(w, log, st)
+	elif b < 0x42:                                         # a group
+		var g := (b - 0x34) * 2 if b < 0x37 else ((b - 0x37) * 2 + 6 if b < 0x3A else b - 0x2E)
+		if Flight.gb(w, g, 2) & 1:
+			st.sel = g
+			st.mscroll = 0
+			log.append(["panel", 0])
+	elif b < 0x45:                                         # the layout
+		var nl := b - 0x42
+		if nl == st.layout:
+			return null
+		st.layout = nl
+		if nl == 2:
+			_members_log(log, st)
+			_pool(w, log, st)
+		else:
+			_pool(w, log, st)
+			_members_log(log, st)
+	elif b == 0x45:                                        # the system menu
+		log.append(["list", 3])
+		var a := hooks.list(3)
+		if a == 0:
+			log.append(["text", 0x1D9])
+			log.append(["ask", 0x11D9])
+			if hooks.ask(0x1D9):
+				return 1
+		elif a == 1:
+			log.append(["save_pick"])
+			var s := hooks.save_pick()
+			if s:
+				var name := SAVE_NAME.to_ascii_buffer()
+				var q := Flight.s16((w.ds16(0x50AD8E) - 1) & 0xFFFF)
+				name[6] = (q / 7 + 0x31) & 0xFF
+				name[7] = (s - 1 + 0x40) & 0xFF
+				log.append(["open", Marshalls.raw_to_base64(name)])
+				if not hooks.open(name):
+					return 1
+				log.append(["write", 0x11C, 0xD20])
+				log.append(["close"])
+		elif a == 2:
+			log.append(["load"])
+			var t := w.mode_663a
+			if hooks.load(w):
+				return 3 if w.mode_663a != t else 2
+	elif b == 0x46:                                        # back
+		return 2
+	elif b == 0x47:                                        # start
+		var r := sortie_check(w, log, mission)
+		if w.fault != "":
+			return null
+		if r[0] == "start":
+			log.append(["text", 0x1C])
+			log.append(["ask", 0x101C])
+			var yes := hooks.ask(0x1C) != 0
+			sortie_start(w, yes, fill)
+			if yes and w.fault == "":
+				return 0
+		elif r[0] == "refused":
+			var code: int = r[1]
+			if code >= 1 and code <= 4:
+				log.append(["text", 0x20 + code])
+				if code == 2 or code == 4:
+					log.append(["fmt", ["sign", Flight.gb(w, r[2], 1)]])
+	elif b < 0x4B:                                         # the pool's scroll
+		if st.layout == 2:
+			return null
+		var k := 4 if st.layout == 0 else 0
+		if b == 0x48:
+			if st.scroll:
+				st.scroll -= 1
+				log.append(["pool", n, st.scroll, 1])
+		elif b == 0x49:
+			if st.scroll + 3 + k < n - 1:
+				st.scroll += 1
+				log.append(["pool", n, st.scroll, 2])
+		elif 4 + k <= n:
+			var old: int = st.scroll
+			st.scroll = _bar(hooks.mouse(), n, k)
+			if st.scroll != old:
+				_pool(w, log, st)
+	elif b < 0x4E:                                         # the members' scroll
+		if st.layout == 0:
+			return null
+		var k := 4 if st.layout == 2 else 0
+		var cnt := Flight.gb(w, sel, 5)
+		if b == 0x4B:
+			if st.mscroll:
+				st.mscroll -= 1
+				log.append(["members", st.mscroll, 1])
+		elif b == 0x4C:
+			if cnt - 1 > st.mscroll + 3 + k:
+				st.mscroll += 1
+				log.append(["members", st.mscroll, 2])
+		elif cnt >= 4 + k:
+			var old: int = st.mscroll
+			st.mscroll = _bar(hooks.mouse(), cnt, k)
+			if st.mscroll != old:
+				_members_log(log, st)
+	elif b == 0x4E:
+		sortie_info(w, sel, log)
+	return null
