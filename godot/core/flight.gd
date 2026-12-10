@@ -409,6 +409,69 @@ static func _radio_speaker(w: Pd2World, rng: Pd2Random, R: Callable) -> Array:
 	return [special, face, voice]
 
 
+## TACTICS ovseg 21 0x400 (0x489430): unit k's portrait by its crew's name id (crew
+## number unit +0xB, signed; crew -1 reads DS:0x2AA, a static 0x18; further outside is
+## not modelled: w.fault). rules._radio_face_pc98.
+static func _radio_face_pc98(w: Pd2World, rng: Pd2Random, k: int) -> int:
+	var c := s8(ub(w, k, 0xB))
+	var v := 0
+	if c == -1:
+		v = 0x18
+	elif c >= 0 and c < 64:
+		v = s8(w.mem8(CREWS + 16 * c))
+	else:
+		w.fault = "the PC-98 radio: crew number %d past the table" % c
+		return 0
+	if v == 0:
+		return rng.r16(100) % 2 + 0x16
+	if v == 1:
+		return 10
+	if (v >= 2 and v < 0x10) or (v >= 0x11 and v < 0x16):
+		return rng.r16(100) % 3 + 0xD
+	if v == 0x10:
+		return 0xC
+	if (v >= 0x16 and v < 0x1D) or v == 0x25 or v == 0x26:
+		return v - 0x16
+	return RADIO_FACE_PC98.get(v, 0)
+
+
+const RADIO_SPECIAL_PC98 := [0xC, 0xD, 0xE, 0xF, 0x10, 0x13, 0x14]      # DS:0x92CC
+const RADIO_FACE_PC98 := {0x1D: 5, 0x1E: 9, 0x1F: 6, 0x20: 5, 0x21: 6, 0x22: 5, 0x23: 6, 0x24: 0x14}
+
+
+## TACTICS ovseg 21 0x67F (0x489510): [special, face, voice]; unset slots (a stale stack
+## word in the game) are null, the flag then 0 (notes/undefined-pass.md). rules._radio_speaker_pc98.
+static func _radio_speaker_pc98(w: Pd2World, rng: Pd2Random, R: Callable) -> Array:
+	var k := 0xFF
+	for i in 16:
+		if R.call(6 + i) != 0xFF:
+			k = R.call(6 + i)
+			break
+	if k == 0xFF:
+		return [0, null, null]
+	var face := _radio_face_pc98(w, rng, k)
+	var m := s8(ub(w, k, 0xC))
+	var c := _machine_class(w, m)
+	var voice: Variant = null
+	if c == 0:
+		voice = 0xC if rng.r16(2) else 3
+	elif c == 1:
+		voice = 0x10
+	elif c == 3:
+		voice = 0xB
+	elif m == 7:
+		voice = 0x12
+	elif m == 8:
+		voice = [9, 10, 14, 15][rng.r16(100) % 4]
+	elif m == 9:
+		voice = 7 + rng.r16(100) % 2
+	elif m == 10:
+		voice = 5 + rng.r16(100) % 2
+	elif m == 12:
+		voice = 0xB
+	return [1 if voice in RADIO_SPECIAL_PC98 else 0, face, voice]
+
+
 ## 0x488DE0: a talk window; with the radar closed it first opens it.
 static func _radio_face(w: Pd2World, hooks: Hooks, a: Variant, code: Variant, b: Variant) -> int:
 	if not w.radar:
@@ -420,7 +483,7 @@ static func _radio_face(w: Pd2World, hooks: Hooks, a: Variant, code: Variant, b:
 
 ## 0x48B460: the speakers of a line: [mode or abort, code, code2, face, voice].
 static func _radio_speak(w: Pd2World, rng: Pd2Random, R: Callable, hooks: Hooks, items: Array) -> Array:
-	var sp := _radio_speaker(w, rng, R)
+	var sp := _radio_speaker_pc98(w, rng, R) if w.pc98 else _radio_speaker(w, rng, R)
 	var special: int = sp[0]
 	var face: Variant = sp[1]
 	var voice: Variant = sp[2]
@@ -507,12 +570,14 @@ static func radio(w: Pd2World, rng: Pd2Random, kind: int, rec: Variant, hooks: H
 	var R: Callable
 	if rec is int:
 		g = rec
-		if g >= 20 or (kind != 9 and not group_alive(w, g)):
+		if g >= (23 if w.pc98 else 20) or (kind != 9 and not group_alive(w, g)):
 			return 0
 		R = func(o: int) -> int: return gb(w, g, o)
 	else:
 		var data: PackedByteArray = rec
 		R = func(o: int) -> int: return data[o]
+	if kind == 0x12 and w.pc98:
+		return _radio_air_loss_pc98(w, rng, R, hooks)
 	if kind > 0x11:
 		return 0
 	var r := _Radio.new(w, rng, R, hooks)
@@ -521,7 +586,7 @@ static func radio(w: Pd2World, rng: Pd2Random, kind: int, rec: Variant, hooks: H
 		var n1 := 0
 		var nf := 0
 		var holding: bool = R.call(2) & 0x30 == 0x20 and not R.call(2) & 0xC0
-		for e in 20:
+		for e in (23 if w.pc98 else 20):
 			if not group_alive(w, e):
 				continue
 			var t := gb(w, e, 0x21) & 0xF0
@@ -772,6 +837,52 @@ class _Radio:
 		if res in AI_ABORT:
 			return abort(res)
 		return final(hooks.radio_say(i + 0x21, [], sp[2]))
+
+
+## TACTICS ovseg 21 0x17FE, the radio's kind 0x12 (PC-98 only; the air fight's loss, on
+## the winner's record R). rules._radio_air_loss_pc98.
+static func _radio_air_loss_pc98(w: Pd2World, rng: Pd2Random, R: Callable, hooks: Hooks) -> int:
+	var bf := _radio_group(w)
+	var c := 0
+	for e in range(23, 64):
+		if group_alive(w, e) and (gb(w, e, 2) >> 1) & 7 == 3 and gb(w, e, 0x16) != 0xFF:
+			c += group_alive(w, e)
+	var face: Variant = _radio_speaker_pc98(w, rng, R)[1]
+	var voice := rng.r16(100) % 3 + 0x13
+	var special := 1 if voice in RADIO_SPECIAL_PC98 else 0
+	var steps: Array = []          # [window a, code, slot] or [line msg, args, code]
+	if c:
+		if rng.r16(100) % 2 == 0:
+			var code := (0xB if rng.r16(2) else 10) | (0x10 if special == 1 else 0x20)
+			steps = [["w", face, code, 0], ["w", voice, code, 1], ["s", 0x9C, [], code]]
+		else:
+			var code := 10
+			var code2 := 0xB
+			if not rng.r16(2):
+				code = 0xB
+				code2 = 10
+			code2 |= 0x10 if special == 1 else 0x30
+			steps = [["w", face, code, null], ["s", 0x9B, [], code], ["w", voice, code2, 1], ["s", 0x9C, [], code]]
+	else:
+		var msg := 0x9E if rng.r16(100) % 2 == 0 else 0x9D
+		rng.r16(2)
+		var code := 10 | (0x10 if special == 1 else 0x20)
+		if bf[0]:
+			steps = [["w", voice, code, 1], ["s", 0x9C, [], code], ["w", face, code, 0],
+					["s", msg, [["sign", R.call(1)], ["sign", gb(w, bf[1], 1)]], code]]
+		else:
+			steps = [["w", voice, code, 1], ["w", face, code, 0], ["s", 0x9C, [], code]]
+	for st in steps:
+		var res := 0
+		if st[0] == "w":
+			res = _radio_face(w, hooks, st[1], st[2], st[3])
+		else:
+			res = hooks.radio_say(st[1], st[2], st[3])
+		if res in AI_ABORT:
+			hooks.radio_close(-1)
+			return res
+	hooks.radio_close(-1)
+	return 0
 
 
 ## The flight engine's call of the radio: hooks.radio may stand for it.
