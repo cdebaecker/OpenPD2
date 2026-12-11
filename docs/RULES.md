@@ -4376,6 +4376,23 @@ the load; on the others each of groups 0–22 with +2 bit 0 gets +5 = 0 and its 
 and the word DS:0x11F = 0. The copy takes 0x39BC / 0xA0 bytes whatever the chunk's size (a
 shorter chunk would copy what follows it: not reached with the shipped data).
 
+**The entry** (BRIEF3 36D:1, `rules.brief3_entry_pc98`, emulated 264 / 264,
+`verify_pc98_brief3.py entry`): the mission's SCN_MIS record (chunk DS:0x121 − 1, 0x224 bytes)
+to DS:0x6072; the init hook (table DS:0xDC by DS:0x121: entry 0, mission 0, is "bad story
+level" and ends the program; missions 1–3 have empty hooks; past 3 the next table's pointers
+are read); then the record's tail into the block: +0x1C6 (a dword) to DS:0x4874, three dwords
++0x1CA / +0x1D6 to DS:0x4878 / 0x4884, eight dwords +0x1E2 / +0x202 to DS:0x4890 / 0x48B0, the
+word +0x222 to DS:0x135.
+
+**BRIEFn's data segment and Plus Dash's.** The save image lies as Plus Dash's from
+DS:0x506638 (BRIEFn DS + 0x50651C: the head and stock 0x11C, crew 0x218, units 0x777, groups
+0x3E40, timed explosives 0x4700, sensors 0x473C) but for the sensor list, **0xA3 bytes** on
+PC‑98 (Plus Dash 0xA8), so the block (Plus Dash DS:0x50AD00, 0xF5 bytes) starts at DS:0x47DF
+(DS:0x486D, the campaign's mission, is the block's +0x8E; DS:0x4871 its +0x92; DS:0x4873 its
++0x94). The record set follows at DS:0x48D4 (machines 31 B, launchers 17 B, rounds 11 B as
+PC‑98 keeps them; BRIEF3's equal TACTICS3's). `rules.ADV_DS_FIELDS`, checked against the
+plan-screen suites' layout (`verify_pc98_brief3.py entry`, its world part).
+
 ## 7. Next steps
 
 1. Still to name:

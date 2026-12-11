@@ -168,6 +168,21 @@ func adv_new_campaign(part: int) -> PackedByteArray:
 	return ds
 
 
+## The plan screen's world for a new campaign of part `part`: adv_new_campaign's data segment,
+## BRIEFn's entry (Brief3.entry: the mission's SCN_MIS record from the import), then
+## Brief3.world_from_ds on the part's PC-98 records. null without the import, with a chunk
+## missing or a mission outside 1-3.
+func adv_brief3_world(part: int) -> Pd2World:
+	var ds := adv_new_campaign(part)
+	if ds.is_empty():
+		return null
+	var doc := mission("adv%d" % part, ds[0x121] - 1)
+	if Brief3.entry(ds, doc.get("record", PackedByteArray())) != 1:
+		return null
+	var t := _raw_tables("adv%d" % part)
+	return Brief3.world_from_ds(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+
+
 ## A campaign's new-game state (SAVEDATA.ORG's memory image, from <campaign>/save.json):
 ## [base address, bytes], or [] with an older import.
 func save_image(campaign: String) -> Array:

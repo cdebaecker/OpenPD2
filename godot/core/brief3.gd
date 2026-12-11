@@ -1644,3 +1644,59 @@ static func mission_load(ds: PackedByteArray, chunk: Callable) -> bool:
 	ds[0x11E] = 0
 	_p16(ds, 0x11F, 0)
 	return true
+
+
+## BRIEFn's entry (BRIEF3 36D:1; rules.brief3_entry_pc98): the mission's SCN_MIS record (0x224
+## B) to DS:0x6072, the init hook (entry 0, mission 0: "bad story level", the program ends;
+## missions 1-3: empty), then the record's tail into the block: +0x1C6 to DS:0x4874, 3 dwords
+## +0x1CA / +0x1D6 to 0x4878 / 0x4884, 8 dwords +0x1E2 / +0x202 to 0x4890 / 0x48B0, the word
+## +0x222 to DS:0x135. Returns 1, 0 for the bad story level, -1 for a mission past 3 (the
+## next table's pointers: not modelled).
+static func entry(ds: PackedByteArray, record: PackedByteArray) -> int:
+	var m := ds[0x121]
+	if m > 3:
+		return -1
+	for i in 0x224:
+		ds[0x6072 + i] = record[i] if i < record.size() else 0
+	if m == 0:
+		return 0
+	var r := 0x6072
+	var cp := func(dst: int, src: int, n: int) -> void:
+		for i in n:
+			ds[dst + i] = ds[src + i]
+	cp.call(0x4874, r + 0x1C6, 4)
+	for i in 3:
+		cp.call(0x4878 + 4 * i, r + 0x1CA + 4 * i, 4)
+		cp.call(0x4884 + 4 * i, r + 0x1D6 + 4 * i, 4)
+	for i in 8:
+		cp.call(0x4890 + 4 * i, r + 0x1E2 + 4 * i, 4)
+		cp.call(0x48B0 + 4 * i, r + 0x202 + 4 * i, 4)
+	cp.call(0x135, r + 0x222, 2)
+	return 1
+
+
+## BRIEFn's data segment as the world's fields (rules.ADV_DS_FIELDS): the save image lies as
+## Plus Dash's from DS:0x506638 (BRIEFn DS + 0x50651C) but for the sensor list, 0xA3 B on
+## PC-98, so the block (DS:0x50AD00) starts at DS:0x47DF; the mission's record at 0x6072
+## (0x224 B). The head DS:0x11C .. 0x138 is kept as it is at DS:0x506638 (static_mem; its
+## mission byte DS:0x121 = DS:0x50663D); mode_663a is DS:0x11E. The record set: the import's
+## PC-98 records (BRIEFn's own; rounds 11 B padded to 12). pc98 set.
+const DS_FIELDS := [["crew", 0x218, 0x400], ["units", 0x777, 255 * 55], ["groups", 0x3E40, 64 * 35],
+		["bombs", 0x4700, 0x3C], ["sensors", 0x473C, 0xA3], ["ds", 0x47DF, 0xF5],
+		["stock", 0x138, 0xE0], ["scenario", 0x6072, 0x224]]
+
+
+static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launchers_pc98: PackedByteArray,
+		ammo_pc98: PackedByteArray) -> Pd2World:
+	var ammo := PackedByteArray()
+	for i in 96:
+		ammo.append_array(ammo_pc98.slice(11 * i, 11 * i + 11))
+		ammo.append(0)
+	var w := Pd2World.new(machines, launchers_pc98, ammo, PackedByteArray(), 255)
+	w.n_units = 254
+	w.pc98 = true
+	for f in DS_FIELDS:
+		w.set(f[0], ds.slice(f[1], f[1] + f[2]))
+	w.mode_663a = ds[0x11E]
+	w.static_mem[0x506638] = ds.slice(0x11C, 0x138)
+	return w
