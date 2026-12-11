@@ -151,10 +151,16 @@ func _menu() -> void:
 	match i:
 		0:
 			var picks := SaveFiles.choice_texts(0x50D86C)
+			var adv_at := -1
+			if not GameData.adv_parts().is_empty():   # (the port's: the PC-98 import found)
+				adv_at = picks.size()
+				picks.append(ui("UI_ADVANCED"))
 			var opening_at := picks.size()
 			picks.append(ui("UI_OPENING"))        # (the port's: OPENING's word is OPTIONS)
 			var pick: int = await list_window(0x120, 0xD8, 20, picks, true)
-			if pick == opening_at:
+			if pick == adv_at and adv_at >= 0:
+				await _advanced()
+			elif pick == opening_at:
 				await title.opening()             # 0x4783A0 (its result is not looked at)
 				await _show_title()
 			elif pick == 0:
@@ -541,6 +547,50 @@ func _title_done(entry: String, res: Array, w: Pd2World) -> void:
 	get_tree().root.add_child(battle)
 	get_tree().current_scene = battle
 	queue_free()
+
+
+func _advanced() -> void:
+	## The port's entry to Advanced POWER DoLLS 2 (PC-98): PD2SHELL's campaign list (DS:0x13B,
+	## the three campaigns; its scenario select is not offered yet), its question "%sキャンペーン：
+	## %sを始めます" (kind, name), then the new game (MAKEINIT "0": GameData.adv_brief3_world)
+	## and BRIEFn's plan screen in the battle scene.
+	var sh := GameData.adv_shell()
+	var names: Array = sh.get("campaigns", [])
+	var kinds: Array = sh.get("kinds", [])
+	var parts := GameData.adv_parts()
+	var rows := []
+	for p in parts:
+		rows.append(_adv_name("UI_ADV_CAMPAIGN_%d" % p, str(names[p - 1]).strip_edges() if p - 1 < names.size() else ""))
+	var pick: int = await list_window(0x120, 0xB0, 24, rows, true)
+	if pick < 0 or pick >= parts.size():
+		_menu()
+		return
+	var part: int = parts[pick]
+	var kind := _adv_name("UI_ADV_KIND_%d" % part, str(kinds[part - 1]) if part - 1 < kinds.size() else "")
+	var q := _adv_name("UI_ADV_START", str(sh.get("start", "%s %s")).replace("%s", "{}"))
+	if not await question(q.format([kind, rows[pick]], "{}"), 0):
+		_menu()
+		return
+	var w := GameData.adv_brief3_world(part)
+	if w == null:
+		_show(ui("UI_TITLE_FAULT") % "adv_brief3_world", [[ui("UI_OK"), 0]], func(_a): _menu())
+		return
+	await title.fade(0)
+	var battle := (load(BATTLE) as PackedScene).instantiate()
+	battle.campaign = "adv%d" % part
+	battle.mission_index = w.mem8(0x50663D) - 1          # BRIEFn's DS:0x121
+	battle.title_carry = {"adv_world": w}
+	get_tree().root.add_child(battle)
+	get_tree().current_scene = battle
+	queue_free()
+
+
+func _adv_name(key: String, ja: String) -> String:
+	## a PC-98 text: Japanese as the program has it, else the port's translation
+	if GameData.language == "ja" or ja == "":
+		return ja if ja != "" else ui(key)
+	var t := ui(key)
+	return t if t != key else ja
 
 
 func _start(camp: String, m: int) -> void:

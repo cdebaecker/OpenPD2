@@ -125,13 +125,15 @@ func refresh() -> void:
 		2:
 			_side(0xD0, 0x36, "50D739")
 	# the free pilots' cards (0x4645A0)
-	var n: int = w.crew_pool_n
+	# (PC-98, BRIEFn: the free list at the block's +7, its count the word +5)
+	var n: int = w.ds16(0x50AD05) if w.pc98 else w.crew_pool_n
+	var at := 7 if w.pc98 else 2
 	if page == 0:
 		for k in 8:
-			_card(0xE0 - (k >> 2) * 0xD8, 4 + 0x62 * (k & 3), w.ds[2 + pool_first + k] if pool_first + k < n else -1)
+			_card(0xE0 - (k >> 2) * 0xD8, 4 + 0x62 * (k & 3), w.ds[at + pool_first + k] if pool_first + k < n else -1)
 	elif page == 1:
 		for k in 4:
-			_card(8, 4 + 0x62 * k, w.ds[2 + pool_first + k] if pool_first + k < n else -1)
+			_card(8, 4 + 0x62 * k, w.ds[at + pool_first + k] if pool_first + k < n else -1)
 	# the members' (0x464140)
 	var g: int = battle.sortie_sel
 	var units := Flight.gb(w, g, 5)

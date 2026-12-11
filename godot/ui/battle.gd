@@ -235,6 +235,9 @@ func _ready() -> void:
 	if carried.has("world"):
 		_ready_loaded(carried)
 		return
+	if carried.has("adv_world"):
+		_ready_adv(carried)
+		return
 	if not carried.is_empty():
 		save = [Debrief.SAVE_BASE, carried.image]     # the debrief's (or the title's) save
 		pick = Campaign.Hooks.new() if carried.get("new_campaign", false) else null
@@ -383,6 +386,97 @@ func _ready_loaded(carried: Dictionary) -> void:
 	_scene_setup()
 	GameAudio.mission_music(Debrief.chunk(w))     # 0x4847C0's load: the mission's tune (5.26)
 	_resumed_phase()
+
+
+func _ready_adv(carried: Dictionary) -> void:
+	## Advanced POWER DoLLS 2 (PC-98): BRIEFn's world (GameData.adv_brief3_world: the new
+	## game, the mission load, the entry) on BRIEFn's plan screen, drawn in the sortie screen's
+	## frames (the decision of 2026-12-11) with BRIEFn's buttons (Brief3._button). Its plan
+	## pages, the armament and crew screens, the lists and the system menu are not wired yet;
+	## TACTICSn's battle is not ported: the start ends at the title.
+	w = carried.adv_world
+	w.play_safe = true
+	rng = Pd2Random.new(int(Time.get_ticks_usec()) & 0xFFFF, true)
+	script_no = 0
+	_battle_hooks()
+	_build_hud()                    # (the windows' root; no map: BRIEFn's world has no terrain)
+	adv_state = Brief3.state()
+	Brief3.sortie_open(w)
+	sortie_hooks = BattleSortieHooks.new()
+	sortie_hooks.battle = self
+	sortie_page = adv_state.layout
+	sortie_pool_first = 0
+	sortie_member_first = 0
+	sortie_sel = adv_state.sel
+	_fade_now(0)
+	_sortie_draw()
+	screen_fade(100)
+
+
+var adv_state := {}            # BRIEFn's screen state (Brief3.state: sel, layout, scroll, mscroll)
+
+
+class AdvBriefHooks extends Brief3.Hooks:
+	## BRIEFn's windows the PC-98 screen does not show yet: lists closed, the scroll bar at the
+	## pointer
+	var y := 0xB4
+
+	func mouse() -> int:
+		return y
+
+
+func _adv_region(r: int, at: Vector2) -> void:
+	## BRIEFn 615:8's answer to button r (Brief3._button), its texts shown as notes
+	var mission := w.mem8(0x50663D)
+	adv_state.sel = sortie_sel
+	adv_state.layout = sortie_page
+	adv_state.scroll = sortie_pool_first
+	adv_state.mscroll = sortie_member_first
+	if (r < 0x30 and r % 3 != 0) or r in [0x30, 0x31, 0x32, 0x33, 0x45, 0x4E]:
+		note_box(ui("UI_ADV_NOT_YET"))
+		return
+	if r == 0x47:                       # the start: the check, then "start?" (MES 0x1C)
+		var log := []
+		var res := Brief3.sortie_check(w, log, mission)
+		_adv_log(log)
+		if res[0] == "start":
+			_sortie_box(mes(0x1C), 0, func(yes: bool):
+				Brief3.sortie_start(w, yes, 0)
+				if yes:
+					show_line(ui("UI_ADV_NO_BATTLE"), true)
+					after_lines(_to_title)
+				else:
+					_sortie_draw())
+		elif res[0] == "refused":
+			var code: int = res[1]
+			if code >= 1 and code <= 4:
+				var args := [GameData.call_sign(campaign, Flight.gb(w, res[2], 1))] if code == 2 or code == 4 else []
+				note_box(mes(0x20 + code, args))
+		return
+	var hk := AdvBriefHooks.new()
+	hk.y = int(at.y)
+	var log := []
+	var ret: Variant = Brief3._button(w, hk, adv_state, r, log, mission, 0)
+	_adv_log(log)
+	if w.fault != "":
+		show_line("[color=red]%s[/color]" % w.fault, true)
+	sortie_sel = adv_state.sel
+	sortie_page = adv_state.layout
+	sortie_pool_first = adv_state.scroll
+	sortie_member_first = adv_state.mscroll
+	if ret != null and int(ret) == 2:
+		_to_title()
+		return
+	_sortie_draw()
+
+
+func _adv_log(log: Array) -> void:
+	## the texts BRIEFn's buttons put in its boxes (["text", MES id], the hooks' dialogs)
+	for e in log:
+		if e[0] == "text":
+			note_box(mes(int(e[1])))
+		elif e[0] == "dialog" and e[1] != null:
+			note_box(mes(int(e[1])))
 
 
 func _battle_hooks() -> void:
@@ -2600,6 +2694,9 @@ var sortie_member_first := 0
 
 func _sortie_region(r: int, at: Vector2) -> void:
 	## 0x45ED60's answer to region r (DS:0x515FC8)
+	if w.pc98:
+		_adv_region(r, at)
+		return
 	var g := sortie_sel
 	var n: int = w.crew_pool_n
 	var units := Flight.gb(w, g, 5)

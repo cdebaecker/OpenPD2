@@ -126,6 +126,12 @@ func adv_parts() -> Array:
 	return out
 
 
+## PD2SHELL's campaign list (adv/shell.json): {"campaigns": the three campaigns and the
+## scenario select, "kinds": サブ / メイン / ビギナー, "start": the start question's format}.
+func adv_shell() -> Dictionary:
+	return _json(ROOT + "/adv/shell.json")
+
+
 ## The PC-98 new game's sources (adv/save.json): {"base", "image": SAVEDATA.ORG decoded,
 ## "makeinit_ds": MAKEINIT's data segment}, or {} without the import.
 func adv_save() -> Dictionary:

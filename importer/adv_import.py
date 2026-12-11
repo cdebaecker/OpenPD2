@@ -11,6 +11,7 @@ DIR defaults to Godot's user folder for the engine (user://import), as pd2_impor
 three parts are told apart by their programs TACTICS1-3.EXE (SHA-256 in versions.json).
 Written, next to the Plus Dash import:
   adv/manifest.json              the versions found, the programs' hashes, missions per part
+  adv/shell.json                 PD2SHELL's campaign list, kinds and start question
   adv/save.json                  the new game's sources: SAVEDATA.ORG decoded (the data segment
                                  from DS:0x11C, 0x47B8 B, as BRIEFn / MAKEINIT load it, its CRC
                                  checked) and MAKEINIT.EXE's initialized data segment
@@ -160,6 +161,27 @@ def _texts(raw):
 
 # --- the parts ----------------------------------------------------------------------------
 
+def named_lists(names):
+    part = lambda a, b: [names[i] if i < len(names) else '' for i in range(a, b)]
+    return {'launcher_names': {str(i): v for i, v in enumerate(part(0, 96))},
+            'launcher_codes': {str(i): v for i, v in enumerate(part(96, 192))},
+            'launcher_short': part(192, 288), 'machine_names': part(288, 320),
+            'machine_codes': part(320, 352), 'ammo_names': {str(i): v for i, v in enumerate(part(352, 448))},
+            'ammo_long': part(448, 544), 'ammo_codes': part(544, 640), 'call_signs': names[640:]}
+
+
+def export_shell(files, out):
+    """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
+    kinds (DS:0x158) and the start question ("%sキャンペーン：%sを始めます")."""
+    ds = data_segment(files['PD2SHELL.EXE'])
+    ptr = lambda a, n: [_str(ds, struct.unpack_from('<H', ds, a + 2 * i)[0]) for i in range(n)]
+    q = ds.find('キャンペーン：'.encode('cp932'))
+    doc = {'campaigns': ptr(0x13B, 4), 'kinds': ptr(0x158, 3),
+           'start': _str(ds, ds.rfind(b'\0', 0, q) + 1)}
+    with open(os.path.join(out, 'adv', 'shell.json'), 'w', encoding='utf-8') as f:
+        json.dump(doc, f, ensure_ascii=False)
+
+
 def export_tables(part, exe, by_name, out):
     ds = data_segment(exe)
     s = SHIFT[part]
@@ -187,6 +209,8 @@ def export_tables(part, exe, by_name, out):
         'crew': b64(ds[CREW_TABLE - s: CREW_TABLE - s + 64 * 16]),
         'map_chg': [b64(c) for c in pd2dt.split_pck(by_name['MAP_CHG.PCK'])],
         'data_image': [0, b64(ds)],             # [DS offset, bytes], as pd2_import's
+        # the name table's parts by those indices, keyed as pd2_import's
+        **named_lists([_str(ds, q) for q in ptrs]),
     }
     with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -314,6 +338,7 @@ def main():
         export_missions(part, by_name, a.out, pal)
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)
+    export_shell(files, a.out)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
                                        for p, (h, v) in found.items()}}
     json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)
