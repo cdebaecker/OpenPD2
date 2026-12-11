@@ -54,9 +54,12 @@ func tables(campaign: String) -> Dictionary:
 ## translation (or without Japanese) stays as Pd2.exe has it.
 func _named(campaign: String, raw: Dictionary) -> Dictionary:
 	var t := raw.duplicate()
+	var adv := campaign.begins_with("adv")
 	var nm := func(k: String, ja: Variant) -> Variant:
 		if not (ja is String) or ja == "":
 			return ja
+		if adv:
+			return _adv_name(k, ja)
 		var tr := _translated("names", campaign + "." + k)
 		if tr == "":
 			tr = _translated("names", k)
@@ -81,6 +84,34 @@ func _named(campaign: String, raw: Dictionary) -> Dictionary:
 		cn.append([nm.call("crew.%d.given" % i, e[0] if e.size() > 0 else ""), nm.call("crew.%d.family" % i, e[1] if e.size() > 1 else "")])
 	t.crew_names = cn
 	return t
+
+
+## Advanced's names (adv1-3): the PC-98 tables are not Pd2.exe's index for index (BRIEF3 /
+## TACTICSn add and reorder launchers and rounds, rename two machines, and have their own
+## call signs past 29), so a name takes "adv.<key>" first, else the translation of the
+## Pd2.exe entry with the same Japanese (the Plus Dash import's tables), else stays as the
+## PC-98 program has it.
+func _adv_name(k: String, ja: String) -> String:
+	var tr := _translated("names", "adv." + k)
+	if tr != "":
+		return tr
+	var parts := k.split(".")
+	var list: String = {"machine": "machine_names", "launcher": "launcher_names", "ammo": "ammo_names",
+		"branch": "branches", "rank": "ranks", "crew": "crew_names"}.get(parts[0], "")
+	if list == "":
+		return ja
+	var dash := _raw_tables("dash")
+	var src: Variant = dash.get(list, [])
+	var keys: Array = src.keys() if src is Dictionary else range(src.size())
+	for j in keys:
+		var d: Variant = src[j]
+		if parts[0] == "crew":
+			d = d[0 if parts[2] == "given" else 1] if d is Array and d.size() > 1 else ""
+		if d is String and d == ja:
+			var key := "%s.%s" % [parts[0], str(j)] + ("." + parts[2] if parts[0] == "crew" else "")
+			var t2 := _translated("names", key)
+			return t2 if t2 != "" else ja
+	return ja
 
 
 func _raw_tables(campaign: String) -> Dictionary:
@@ -283,13 +314,29 @@ func battle_raw(campaign: String, id: int, entry := 0) -> String:
 
 ## The radio's call sign n (DS:0x50C7E5, the campaign's set), translated (callsigns.csv,
 ## key "<campaign>.<n>", else "<n>"; the English names are the game's own and need none).
+## A unit's name (a group's +0): the call-sign table's entry 39 + i in Pd2.exe (DS:0x50C881),
+## 54 + i in Advanced (BRIEF3's DS:0x5D38, TACTICSn's name table 640 + 54).
+func unit_name(campaign: String, i: int) -> String:
+	return call_sign(campaign, (54 if campaign.begins_with("adv") else 39) + i)
+
+
 func call_sign(campaign: String, n: int) -> String:
+	var signs: Array = tables(campaign).call_signs
+	if campaign.begins_with("adv"):
+		# (the PC-98 call signs, translated as Pd2.exe's entry with the same text: _adv_name)
+		var raw: String = signs[n] if n >= 0 and n < signs.size() else ""
+		var a := _translated("callsigns", "adv.%d" % n)
+		if a != "":
+			return a
+		var ds: Array = _raw_tables("dash").call_signs
+		var j := ds.find(raw)
+		var t2 := _translated("callsigns", "%d" % j) if raw != "" and j >= 0 else ""
+		return t2 if t2 != "" else raw
 	var t := _translated("callsigns", "%s.%d" % [campaign, n])
 	if t == "":
 		t = _translated("callsigns", "%d" % n)
 	if t != "":
 		return t
-	var signs: Array = tables(campaign).call_signs
 	return signs[n] if n >= 0 and n < signs.size() else ""
 
 

@@ -17,6 +17,9 @@ extends GameWindow
 ##   "given family", crew +9, +0xA, +0xC, +0xB, +0xD, SCOUT / COVER / COM / ENG for crew +8
 ##   bits 0, 3, 2, 1); no pilot: the face's square filled with colour 0 and MES 0x1D2 with
 ##   " No Character ";
+## - (Advanced, w.pc98: BRIEFn's 615:296D / 2C50 are the same windows and texts; they
+##   name and count all 64 group records and test the requirements on BRIEFn's record,
+##   unsigned: Brief3._req_ok)
 ## - the centre (0x463790): the group's name DS:0x50C881 and call sign DS:0x50C7E5 at
 ##   (0x1F0, 0x18 / 0x26) 16 x 1 of 12 px (DS:0x50D719, solid 0xC0); its requirements at
 ##   (0x1C0, 0x36) 22 x 3 of 16 px (DS:0x50D721, solid 0xC0: "%c%a0D", then MES 0x31 + 9 t
@@ -216,6 +219,8 @@ func _card(x: int, y: int, c: int) -> void:
 func _group_on(g: int) -> bool:
 	## +2 bit 0 (past the 20 groups the table's memory runs on, as the game reads it)
 	var w: Pd2World = battle.w
+	if w.pc98:                          # (BRIEFn's 64 group records)
+		return Flight.gb(w, g, 2) & 1 != 0
 	return (Flight.gb(w, g, 2) if g < 20 else w.mem8(0x50A35C + 0x23 * g + 2)) & 1 != 0
 
 
@@ -228,7 +233,7 @@ func _centre(g: int, dx: int) -> void:
 	# still ends inside the game's box (0x1F0 + 0x80), no further than the logo (0x1D8): 25
 	# letters. A longer group name takes two lines from 0x12, the call sign then at 0x2A,
 	# above the requirements (0x36).)
-	var gname := GameData.call_sign(camp, 39 + Flight.gb(w, g, 0))
+	var gname := GameData.unit_name(camp, Flight.gb(w, g, 0))
 	var lines := [gname]
 	if GameWindow.translated(gname) and GameWindow.text_cols(gname) > 25:
 		lines = Array(GameWindow.fit(gname, 25).split("\n")).slice(0, 2)
@@ -245,6 +250,14 @@ func _centre(g: int, dx: int) -> void:
 		cw.print_text("\n".join(e[1]))
 	var rq := _win(0x1C0 + dx, 0x36, 0x16, 3, 0x10, 1, "50D721", 0xC0)
 	var reqs := Plan.requirements(w, g)
+	if w.pc98:
+		# 615:296D: BRIEFn's record at its own place, the time compared unsigned
+		# (Brief3._req_ok); the same texts, 0x31 + 9 t + 3 i
+		reqs = []
+		var typ := Flight.gb(w, g, 0x21) & 0xF
+		for i in 3:
+			if Brief3._req_ok(w, g, typ, i):
+				reqs.append(0x31 + 9 * typ + 3 * i)
 	var rt := "\u000c\u0001" + char(0x0D)
 	for i in reqs.size():
 		var tx := GameData.base_raw(camp, reqs[i], battle.mission_index)
@@ -256,8 +269,10 @@ func _centre(g: int, dx: int) -> void:
 	for k in 64:
 		if k >= 12 or k % 2 == 0:
 			if _group_on(k):
-				_win(0x1D8 + dx, y, 0xC, 1, 8, 2, "50D729", 0x8F).print_text(fmt("%a0F%12s", [GameData.call_sign(camp, Flight.gb(w, k, 1)) if k < 20 else ""]))
-				if k < 20:
+				# (615:296D names and counts all 64; Pd2.exe's 20 group records)
+				var real := k < 20 or w.pc98
+				_win(0x1D8 + dx, y, 0xC, 1, 8, 2, "50D729", 0x8F).print_text(fmt("%a0F%12s", [GameData.call_sign(camp, Flight.gb(w, k, 1)) if real else ""]))
+				if real:
 					_counts(k, dx)
 			y += 0x1C if k < 12 and (k / 2) % 3 == 2 else 0xC
 

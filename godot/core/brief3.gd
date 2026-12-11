@@ -21,6 +21,12 @@ class Hooks:
 	func list(_rows: int) -> int:
 		return -2
 
+	## (the port's: which list the next `list` shows, for its window: "system", "kinds",
+	## "items" [kind, items, counts], "crews" [kind, crews], "roster" [rows], "bulk_scope",
+	## "bulk_action" [scope]; no effect on the rules)
+	func showing(_kind: String, _data: Array) -> void:
+		pass
+
 	## FDC:4A7, yes / no: non-zero yes
 	func ask(_msg: int) -> int:
 		return 1
@@ -395,11 +401,13 @@ static func sortie_bulk(w: Pd2World, hooks: Hooks, air: int, sel: int, log: Arra
 	var act := 0
 	while true:
 		log.append(["list", 3])
+		hooks.showing("bulk_scope", [])
 		scope = hooks.list(3)
 		if scope == -2:
 			return 0
 		var rows := 3 if scope == 0 or scope == 1 else 2
 		log.append(["list", rows])
+		hooks.showing("bulk_action", [scope])
 		act = hooks.list(rows)
 		if act != -2:
 			break
@@ -466,6 +474,7 @@ static func sortie_roster(w: Pd2World, hooks: Hooks, log: Array) -> Array:
 	var pick := -1
 	while true:
 		log.append(["list", rows.size()])
+		hooks.showing("roster", rows.duplicate())
 		var a := hooks.list(rows.size())
 		if a == last:
 			continue
@@ -543,6 +552,10 @@ static func sortie_search(w: Pd2World, hooks: Hooks, kind: int, log: Array) -> i
 			items.append(i)
 	while true:
 		log.append(["list", items.size()])
+		var shown := []
+		for i in items:
+			shown.append(counts[i])
+		hooks.showing("items", [kind, items, shown])
 		var a := hooks.list(items.size())
 		if a < 0:
 			return a
@@ -556,6 +569,7 @@ static func sortie_search(w: Pd2World, hooks: Hooks, kind: int, log: Array) -> i
 		if crews.is_empty():
 			continue
 		log.append(["list", crews.size()])
+		hooks.showing("crews", [kind, crews])
 		var b := hooks.list(crews.size())
 		if b >= crews.size():
 			w.fault = "sortie_search_pc98: an answer past the crews"
@@ -723,6 +737,7 @@ static func _button(w: Pd2World, hooks: Hooks, st: Dictionary, b: int, log: Arra
 			hooks.profile(c)
 	elif b == 0x30:                                        # who uses what
 		log.append(["list", 3])
+		hooks.showing("kinds", [])
 		var a := hooks.list(3)
 		if a in [0, 1, 2]:
 			a = sortie_search(w, hooks, a, log)
@@ -812,6 +827,7 @@ static func _button(w: Pd2World, hooks: Hooks, st: Dictionary, b: int, log: Arra
 			_members_log(log, st)
 	elif b == 0x45:                                        # the system menu
 		log.append(["list", 3])
+		hooks.showing("system", [])
 		var a := hooks.list(3)
 		if a == 0:
 			log.append(["text", 0x1D9])

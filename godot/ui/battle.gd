@@ -416,28 +416,64 @@ func _ready_adv(carried: Dictionary) -> void:
 var adv_state := {}            # BRIEFn's screen state (Brief3.state: sel, layout, scroll, mscroll)
 
 
-class AdvBriefHooks extends Brief3.Hooks:
-	## BRIEFn's windows the PC-98 screen does not show yet: lists closed, the scroll bar at the
-	## pointer
+class AdvDriveHooks extends Brief3.Hooks:
+	## BRIEFn's lists and questions answered from a queue (as SortieDriveHooks); past its end
+	## the request is recorded and cancelled (lists -2, questions 0). The crew and armament
+	## screens are kept to open once the button is done; the save and load are not ported yet.
+	var answers: Array
+	var request: Variant = null
+	var shown: Array = ["", []]
+	var screens: Array = []
 	var y := 0xB4
+	var not_yet := false
+
+	func _init(a: Array) -> void:
+		answers = a.duplicate()
+
+	func _next(req: Array, d: int) -> int:
+		if not answers.is_empty():
+			return answers.pop_front()
+		if request == null:
+			request = req
+		return d
+
+	func showing(kind: String, data: Array) -> void:
+		shown = [kind, data]
+
+	func list(rows: int) -> int:
+		return _next(["adv_list", shown[0], shown[1], rows], -2)
+
+	func ask(msg: int) -> int:
+		return _next(["ask", msg], 0)
+
+	func armament(c: int) -> void:
+		screens.append(["armament", c])
+
+	func profile(c: int) -> void:
+		screens.append(["profile", c])
 
 	func mouse() -> int:
 		return y
 
+	func save_pick() -> int:
+		not_yet = true
+		return 0
+
+	func load(_w: Pd2World) -> int:
+		not_yet = true
+		return 0
+
 
 func _adv_region(r: int, at: Vector2) -> void:
-	## BRIEFn 615:8's answer to button r (Brief3._button), its texts shown as notes
-	var mission := w.mem8(0x50663D)
-	adv_state.sel = sortie_sel
-	adv_state.layout = sortie_page
-	adv_state.scroll = sortie_pool_first
-	adv_state.mscroll = sortie_member_first
-	if (r < 0x30 and r % 3 != 0) or r in [0x30, 0x31, 0x32, 0x33, 0x45, 0x4E]:
+	## BRIEFn 615:8's answer to button r (Brief3._button): its lists and questions in the
+	## sortie screen's windows (the same texts, places and kinds as Pd2.exe's), replayed
+	## from the start with the answers so far (as _sortie_advance)
+	if r == 0x4E:
 		note_box(ui("UI_ADV_NOT_YET"))
 		return
 	if r == 0x47:                       # the start: the check, then "start?" (MES 0x1C)
 		var log := []
-		var res := Brief3.sortie_check(w, log, mission)
+		var res := Brief3.sortie_check(w, log, w.mem8(0x50663D))
 		_adv_log(log)
 		if res[0] == "start":
 			_sortie_box(mes(0x1C), 0, func(yes: bool):
@@ -453,30 +489,110 @@ func _adv_region(r: int, at: Vector2) -> void:
 				var args := [GameData.call_sign(campaign, Flight.gb(w, res[2], 1))] if code == 2 or code == 4 else []
 				note_box(mes(0x20 + code, args))
 		return
-	var hk := AdvBriefHooks.new()
-	hk.y = int(at.y)
+	sortie_act = ["adv", r, int(at.y)]
+	sortie_answers = []
+	sortie_text = ""
+	_adv_advance()
+
+
+func _adv_state() -> Dictionary:
+	return {"sel": sortie_sel, "layout": sortie_page, "scroll": sortie_pool_first, "mscroll": sortie_member_first}
+
+
+func _adv_advance() -> void:
+	var b: int = sortie_act[1]
+	var mission := w.mem8(0x50663D)
+	var dh := AdvDriveHooks.new(sortie_answers)
+	dh.y = sortie_act[2]
+	Brief3._button(w.duplicate_world(), dh, _adv_state(), b, [], mission, 0)
+	sortie_request = dh.request
+	if sortie_request != null:
+		_sortie_draw()
+		return
+	var hk := AdvDriveHooks.new(sortie_answers)
+	hk.y = sortie_act[2]
+	var st := _adv_state()
 	var log := []
-	var ret: Variant = Brief3._button(w, hk, adv_state, r, log, mission, 0)
-	_adv_log(log)
+	var ret: Variant = Brief3._button(w, hk, st, b, log, mission, 0)
+	sortie_act = null
+	sortie_sel = st.sel
+	sortie_page = st.layout
+	sortie_pool_first = st.scroll
+	sortie_member_first = st.mscroll
 	if w.fault != "":
 		show_line("[color=red]%s[/color]" % w.fault, true)
-	sortie_sel = adv_state.sel
-	sortie_page = adv_state.layout
-	sortie_pool_first = adv_state.scroll
-	sortie_member_first = adv_state.mscroll
-	if ret != null and int(ret) == 2:
+	_adv_log(log)
+	if hk.not_yet:
+		note_box(ui("UI_ADV_NOT_YET"))
+	if ret != null and int(ret) in [1, 2]:      # aborted / back: BRIEFn returns to the shell
 		_to_title()
 		return
 	_sortie_draw()
+	if not hk.screens.is_empty():
+		# the crew screen (14CD:C) and the armament (9D4:0) are not drawn yet: Pd2.exe's
+		# data window reads its own tables (ranks, the AP table), not BRIEFn's
+		note_box(ui("UI_ADV_NOT_YET"))
 
 
 func _adv_log(log: Array) -> void:
-	## the texts BRIEFn's buttons put in its boxes (["text", MES id], the hooks' dialogs)
-	for e in log:
-		if e[0] == "text":
+	## the texts BRIEFn's buttons put in their boxes (["text", id] then ["box", ..])
+	for i in log.size():
+		var e: Array = log[i]
+		if e[0] == "text" and i + 1 < log.size() and log[i + 1][0] == "box":
 			note_box(mes(int(e[1])))
-		elif e[0] == "dialog" and e[1] != null:
-			note_box(mes(int(e[1])))
+
+
+func _adv_request_win(dx: int) -> void:
+	## an open BRIEFn list (AdvDriveHooks' request) in Pd2.exe's windows
+	var kind: String = sortie_request[1]
+	var data: Array = sortie_request[2]
+	match kind:
+		"system":
+			var labels := [0x510504, 0x510510, 0x51051C].map(func(a): return GameData.exe_text(campaign, a))
+			var gw := _sortie_list_win(0x1B2 + dx, 0x13A, 8, labels, [], "", 0, true, "sortie_system")
+			gw.chosen.connect(func(v: int): _sortie_answer(v))
+		"kinds":
+			var gw := _sortie_list_win(0x1B8 + dx, 0x8C, 8, LIST_KINDS.map(func(a): return GameData.exe_text(campaign, a)), [], "", 0, true, "sortie_lists")
+			gw.chosen.connect(func(v: int): _sortie_answer(v))
+		"items", "crews":
+			var it: Array = data[1] if kind == "items" else []
+			var t: Dictionary = GameData.tables(campaign)
+			var k: int = data[0]
+			var names_t: Variant = t.get(["machine_names", "launcher_names", "ammo_names"][k], {})
+			if kind == "crews":
+				# the items' list stays up under the crews' (its labels from the last items request)
+				it = sortie_adv_items[1]
+			var rows := []
+			for i in it.size():
+				var nm := ""
+				if names_t is Array:
+					nm = str(names_t[it[i]]) if it[i] < names_t.size() else ""
+				else:
+					nm = str(names_t.get(str(it[i]), ""))
+				rows.append(wsp("%-18s%2d", [nm, sortie_adv_items[2][i] if kind == "crews" else data[2][i]]))
+			if kind == "items":
+				sortie_adv_items = data.duplicate()
+			var gw := _sortie_list_win(0xE8, 0x60, 0x14, rows, [], "", 0, kind == "items", "sortie_list_items")
+			if kind == "items":
+				gw.chosen.connect(func(v: int): _sortie_answer(v))
+				return
+			var labels := []
+			for c in data[1]:
+				var cn: Array = names.crew
+				var n := w.cb(c, 0)
+				var nm2: Array = cn[n] if n < cn.size() else ["", ""]
+				labels.append(wsp("%-14s", [wsp("%s %s", [nm2[0], nm2[1] if nm2.size() > 1 else ""])]))
+			var mw := _sortie_list_win(0xF8, 0x68, 0xE, labels, [], "", 0, true, "sortie_list_crews")
+			mw.chosen.connect(func(v: int): _sortie_answer(v))
+		"roster":
+			sortie_request = ["roster", data]
+			_sortie_request_win()
+		"bulk_scope", "bulk_action":
+			sortie_request = ["bulk", "scope" if kind == "bulk_scope" else "action"]
+			_sortie_bulk_lists(dx, true)
+
+
+var sortie_adv_items: Array = [0, [], []]    # BRIEFn's who-uses-what: the last items list shown
 
 
 func _battle_hooks() -> void:
@@ -713,6 +829,9 @@ func _sortie_press(act: Array) -> void:
 
 func _sortie_answer(a: int) -> void:
 	sortie_answers.append(a)
+	if sortie_act != null and sortie_act[0] == "adv":
+		_adv_advance()
+		return
 	_sortie_advance()
 
 
@@ -844,7 +963,7 @@ func mes(id: int, args := []) -> String:
 
 func group_name(g: int) -> String:
 	## a group's name: entry +0 of the table at DS:0x50C881 (the call signs' second part)
-	return GameData.call_sign(campaign, 39 + Flight.gb(w, g, 0))
+	return GameData.unit_name(campaign, Flight.gb(w, g, 0))
 
 
 func sortie_arg(arg: Array) -> String:
@@ -1021,7 +1140,7 @@ func _plan_list_show() -> void:
 		var tgt := plan_target(g)
 		if Plan.kind(w, g) == 0:                  # (here wsprintfA "%d-%d", DS:0x514AB0)
 			tgt = "%d-%d" % [Flight.s8(Flight.gb(w, g, 0x1A)), Flight.s8(Flight.gb(w, g, 0x1B))]
-		var text := GameData.base_text(campaign, 0xF1 + t, [plan_time(time), GameData.call_sign(campaign, 39 + Flight.gb(w, g, 0)),
+		var text := GameData.base_text(campaign, 0xF1 + t, [plan_time(time), GameData.unit_name(campaign, Flight.gb(w, g, 0)),
 				GameData.call_sign(campaign, Flight.gb(w, g, 1)), tgt, 5 * Flight.s8(Flight.gb(w, g, 0x20))], mission_index)   # (its 0x0C and '@' kept)
 		if GameWindow.translated(text):
 			text = GameWindow.fit(text, 0x1C)
@@ -1601,7 +1720,7 @@ func _plan_list_window(a: Array) -> void:
 			at = Vector2i(0x148, 0xE0)
 			c = 15
 			for i in a[1]:
-				labels.append(GameData.call_sign(campaign, 39 + i))
+				labels.append(GameData.unit_name(campaign, i))
 		"type":
 			var names := SaveFiles.choice_texts(Plan.TYPE_NAMES)
 			for v in a[1]:
@@ -1797,7 +1916,7 @@ func _plan_ask_ui(box: VBoxContainer) -> void:
 					"group":
 						b.text = "%s  %s" % [GameData.call_sign(campaign, Flight.gb(w, row_v, 1)), group_name(row_v)]
 					"name":
-						b.text = GameData.call_sign(campaign, 39 + row_v)
+						b.text = GameData.unit_name(campaign, row_v)
 					"type":
 						var names := SaveFiles.choice_texts(Plan.TYPE_NAMES)
 						var n: int = w.scenario[Plan.entry(row_v)] if w.scenario.size() > Plan.entry(row_v) else 0
@@ -2516,9 +2635,12 @@ func _sortie_request_win() -> void:
 	## .., 0x9C) 0x12 columns or for the pool DS:0x50D6F9 (0x218 - .., 0x9C) 8 columns, the
 	## scopes' list staying up) and their question 0x451E30(MES 0x1CF, kind 1)
 	var dx := -0xD8 * sortie_page
+	if sortie_request[0] == "adv_list":
+		_adv_request_win(dx)
+		return
 	match sortie_request[0]:
 		"ask":
-			if sortie_act != null and sortie_act[0] == "bulk":
+			if sortie_act != null and (sortie_act[0] == "bulk" or sortie_act[0] == "adv" and sortie_act[1] in [0x32, 0x33]):
 				_sortie_bulk_lists(dx, false)
 			_sortie_box(mes(sortie_request[1]), 1, func(yes: bool): _sortie_answer(1 if yes else 0))
 		"roster":
@@ -2811,7 +2933,7 @@ func _sortie_brief() -> void:
 		if ev is InputEventMouseButton and ev.pressed:
 			tw.outside(ev.button_index))
 	var txt := SortieView.fmt(GameData.base_raw(campaign, 0xE1 + t, mission_index), [plan_type_name(g),
-		GameData.call_sign(campaign, 39 + Flight.gb(w, g, 0)), GameData.call_sign(campaign, Flight.gb(w, g, 1)),
+		GameData.unit_name(campaign, Flight.gb(w, g, 0)), GameData.call_sign(campaign, Flight.gb(w, g, 1)),
 		plan_target(g), Flight.s8(Flight.gb(w, g, 0x20)) * 5])
 	for r in Plan.requirements(w, g):
 		txt += "\n" + SortieView.fmt(GameData.base_raw(campaign, int(r) + 1, mission_index), [])
@@ -8376,7 +8498,7 @@ func radio_args(args: Array) -> Array:
 			"sign":
 				out.append(GameData.call_sign(campaign, a[1]))
 			"name":
-				out.append(GameData.call_sign(campaign, 39 + a[1]))   # a group name (DS:0x50C881)
+				out.append(GameData.unit_name(campaign, a[1]))   # a group name (DS:0x50C881)
 			"crew":
 				var cn: Array = GameData.tables(campaign).crew_names
 				out.append(cn[a[1]][0] if a[1] >= 0 and a[1] < cn.size() else "")   # a crew's given name (DS:0x50BCB5)
