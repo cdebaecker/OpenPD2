@@ -1,0 +1,279 @@
+"""Import Advanced POWER DoLLS 2 (PC-98) from your own copy into the engine's data folder.
+
+    python -X utf8 adv_import.py SOURCE [--out DIR]
+
+SOURCE is a folder holding any of:
+  - the nine floppy images (.fdd / .vfd, VFD1.00), zipped or not;
+  - their files, extracted (all in one folder, or in d1 .. d9 subfolders);
+  - an installed game (the \\KOGADO\\PD2_3 folder).
+
+DIR defaults to Godot's user folder for the engine (user://import), as pd2_import.py. The
+three parts are told apart by their programs TACTICS1-3.EXE (SHA-256 in versions.json).
+Written, next to the Plus Dash import:
+  adv/manifest.json              the versions found, the programs' hashes, missions per part
+  tables/adv<n>.json             part n's records: machines (32 x 31 B, as TACTICSn has them),
+                                 launchers and ammunition in the engine's layout (17 / 12 B:
+                                 the PC-98 fields moved where Pd2World reads them) and as the
+                                 PC-98 programs keep them (launchers_pc98 17 B, ammo_pc98
+                                 11 B: BRIEFn's armament screen reads those); TACTICSn's name
+                                 table (DS:0x586E, all its strings), the crew names, the
+                                 crew table, MAP_CHG.PCK's entries; TACTICSn's initialized
+                                 data segment (data_image: the scripts' own tables)
+  adv<n>/missions/mNN.json       the 548 B record (and its parsed fields), raw INIT, NPC,
+                                 the 27-crew roster (SAVEDATA.TMP), S / M / H layers, texts
+  adv<n>/maps/mNN.png            the tactical map (HEX_G.GCP's palette)
+  adv<n>/messages.json           mes / wmes (MESn / WMESn.PCK entries), rmes (RMESn.SLD),
+                                 mes0 (MES0.SLD), each a list of Shift-JIS strings decoded
+Nothing from the game is in this repository: everything comes from SOURCE.
+The format readers are in formats/.
+"""
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, 'formats'))
+import gcp       # noqa: E402
+import missions  # noqa: E402
+import pd2dt     # noqa: E402
+import vfd       # noqa: E402
+
+KNOWN = json.load(open(os.path.join(HERE, 'versions.json'), encoding='utf-8')).get('adv', {})
+PARTS = missions.PARTS                       # part: missions
+# TACTICS3's data segment is TACTICS1's and TACTICS2's less 0x80 from DS:0x10A on (the
+# records, the name and crew tables all lie past it)
+SHIFT = {1: 0, 2: 0, 3: 0x80}
+MACH, LAUN, AMMO, NAMES = 0x4976, 0x4D56, 0x53B6, 0x586E
+CREW_NAMES = (0x57D6, 0x5822)                # given / family name pointers, 38 each
+CREW_TABLE = 0x2BA                           # the crew table (64 x 16 B), TACTICS1 DS
+
+
+def b64(data):
+    return base64.b64encode(bytes(data)).decode('ascii')
+
+
+def pc98_launcher(rec):
+    """A PC-98 launcher record (17 B) in the engine's layout (RULES.md 6): AP load +7
+    bits 0-4 as they are; the AP cost (word +7 bits 5-9) to +8 bits 0-4; the kind (+8 bits 2-4) to +8 bits 5-7; the blast radius (+8 bits 5-7) to +9
+    bits 0-2; the magazine flag (+9 bit 0) to +9 bit 3. The rest as they are."""
+    r = bytearray(rec)
+    ap = ((rec[7] | rec[8] << 8) >> 5) & 0x1F
+    r[8] = ap | ((rec[8] >> 2) & 7) << 5
+    r[9] = (rec[9] & 0xF0) | (rec[9] & 1) << 3 | ((rec[8] >> 5) & 7)
+    return bytes(r)
+
+
+def pc98_ammo(rec):
+    """A PC-98 round (11 B) in the engine's 12-byte layout: +0..+6 as they are; the
+    warhead (+7 bits 2-5) also at +8 low 4 bits; the reload AP (word +6 bits 5-9) at +7
+    bits 0-4."""
+    r = bytearray(rec[:8]) + bytearray(4)
+    r[8] = (rec[7] >> 2) & 15
+    r[7] = ((rec[6] | rec[7] << 8) >> 5) & 0x1F
+    return bytes(r)
+
+
+# --- the source -------------------------------------------------------------------------
+
+def _disk_files(data):
+    """The files of one VFD1.00 floppy image (FAT12)."""
+    keys, secs = vfd.vfd_to_raw(data)
+    img = vfd.raw_image(keys, secs)
+    with tempfile.TemporaryDirectory() as t:
+        out = io.StringIO()
+        saved, sys.stdout = sys.stdout, out          # (fat12 lists what it writes)
+        try:
+            vfd.fat12(img, t)
+        finally:
+            sys.stdout = saved
+        files = {}
+        for root, _, names in os.walk(t):
+            for n in names:
+                files[n.upper()] = open(os.path.join(root, n), 'rb').read()
+        return files
+
+
+def gather(source):
+    """Every game file found under SOURCE, by its upper-case name."""
+    files = {}
+    for root, _, names in os.walk(source):
+        for n in sorted(names):
+            p = os.path.join(root, n)
+            low = n.lower()
+            if low.endswith(('.fdd', '.vfd')):
+                files.update(_disk_files(open(p, 'rb').read()))
+            elif low.endswith('.zip'):
+                with zipfile.ZipFile(p) as z:
+                    for e in z.namelist():
+                        if e.lower().endswith(('.fdd', '.vfd')):
+                            files.update(_disk_files(z.read(e)))
+            else:
+                files.setdefault(n.upper(), open(p, 'rb').read())
+    return files
+
+
+def archive(files):
+    """The PD2DT archive's entries by name (PD2DT.IDX over PD2DT.000-005)."""
+    with tempfile.TemporaryDirectory() as t:
+        for n, d in files.items():
+            if n.startswith('PD2DT.'):
+                open(os.path.join(t, n), 'wb').write(d)
+        idx = pd2dt.read_index(os.path.join(t, 'PD2DT.IDX'))
+        blob = pd2dt.read_volumes(t)
+    return {n: blob[o:o + s] for n, s, o in idx}
+
+
+def data_segment(exe):
+    """An MZ program's initialized data segment (DGROUP, from `mov dx, DGROUP` at the entry)
+    up to the load module's end (the FBOV overlays after it are left out)."""
+    hdr = struct.unpack_from('<H', exe, 8)[0] * 16
+    last, pages = struct.unpack_from('<HH', exe, 2)
+    end = pages * 512 - (512 - last if last else 0)
+    ip, cs = struct.unpack_from('<HH', exe, 0x14)
+    seg = struct.unpack_from('<H', exe, hdr + cs * 16 + ip + 1)[0]
+    return exe[hdr + seg * 16:min(end, hdr + seg * 16 + 0x10000)]     # (one segment at most)
+
+
+def _str(ds, p):
+    return ds[p:p + 64].split(b'\0')[0].decode('cp932', 'replace')
+
+
+def _decoded(by_name, name):
+    return [pd2dt.decode_chunk(c) if pd2dt.decode_chunk(c) is not None else c
+            for c in pd2dt.split_pck(by_name[name])]
+
+
+def _texts(raw):
+    return [t.decode('cp932', 'replace') for t in raw.split(b'\0')] if raw else []
+
+
+# --- the parts ----------------------------------------------------------------------------
+
+def export_tables(part, exe, by_name, out):
+    ds = data_segment(exe)
+    s = SHIFT[part]
+    mach = [ds[MACH - s + 31 * i: MACH - s + 31 * (i + 1)] for i in range(32)]
+    laun = [ds[LAUN - s + 17 * i: LAUN - s + 17 * (i + 1)] for i in range(96)]
+    ammo = [ds[AMMO - s + 11 * i: AMMO - s + 11 * (i + 1)] for i in range(96)]
+    ptrs = []
+    p = NAMES - s
+    while not ptrs or p < min(ptrs):           # the pointer table runs up to its first string
+        ptrs.append(struct.unpack_from('<H', ds, p)[0])
+        p += 2
+    given = struct.unpack_from('<38H', ds, CREW_NAMES[0] - s)
+    family = struct.unpack_from('<38H', ds, CREW_NAMES[1] - s)
+    doc = {
+        'part': part,
+        'machines': [b64(r) for r in mach],
+        'launchers': [b64(pc98_launcher(r)) for r in laun],
+        'ammo': [b64(pc98_ammo(r)) for r in ammo],
+        'launchers_pc98': [b64(r) for r in laun],
+        'ammo_pc98': [b64(r) for r in ammo],
+        # TACTICSn DS:0x586E: 0 launchers, 96 launcher codes, 192 tags, 288 machines, 320
+        # machine codes, 352 rounds, 448 round codes, 544 round tags, 640 call signs, ...
+        'names': [_str(ds, q) for q in ptrs],
+        'crew_names': [[_str(ds, given[i]), _str(ds, family[i])] for i in range(38)],
+        'crew': b64(ds[CREW_TABLE - s: CREW_TABLE - s + 64 * 16]),
+        'map_chg': [b64(c) for c in pd2dt.split_pck(by_name['MAP_CHG.PCK'])],
+        'data_image': b64(ds),
+    }
+    with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
+        json.dump(doc, f, ensure_ascii=False)
+
+
+def _roster(by_name):
+    """The 27-crew starting roster: SAVEDATA.TMP from +260 (crews 0-26 by their name ids)."""
+    for name in ('SAVEDATA.TMP', 'SAVEDATA.ORG'):
+        save = by_name.get(name, b'')
+        for off in range(max(0, len(save) - 16 * 27)):
+            if all(save[off + 16 * i] == i for i in range(27)):
+                return save[off:off + 16 * 27]
+    return b''
+
+
+def export_missions(part, by_name, out, pal):
+    layers = {k: _decoded(by_name, f'MISSON{k}D.PCK') for k in 'SMHPC'}
+    recs = pd2dt.split_pck(by_name[f'SCN_MIS{part}.PCK'])
+    mes = _decoded(by_name, f'MES{part}.PCK')
+    texts = missions.mission_texts(mes)
+    inits = _decoded(by_name, f'INIT{part}.PCK')
+    npcs = _decoded(by_name, f'NPC{part}.PCK')
+    roster = _roster(by_name)
+    base = os.path.join(out, 'adv%d' % part)
+    os.makedirs(os.path.join(base, 'missions'), exist_ok=True)
+    os.makedirs(os.path.join(base, 'maps'), exist_ok=True)
+    for m in range(PARTS[part]):
+        g = missions.global_mission(part, m)
+        mhs, cp = missions.LAYER_TABLE_MHS[g] - 1, missions.LAYER_TABLE_CP[g] - 1
+        w, h, img = missions.render_tactical(layers['M'][mhs], layers['C'][cp], layers['P'][cp])
+        gcp.write_png(os.path.join(base, 'maps', f'm{m:02d}.png'), w, h, img, pal)
+        rec = recs[m]
+        doc = {
+            'campaign': 'adv%d' % part, 'part': part, 'mission': m,
+            'record': b64(rec), 'parsed': missions.parse_mission(rec),
+            'start_time': struct.unpack_from('<H', rec, 546)[0],
+            'map_chunks': {'M_H_S': mhs, 'C_P': cp},
+            'init': b64(inits[m]) if m < len(inits) else '',
+            'npc': b64(npcs[m]) if m < len(npcs) else '',
+            'roster': b64(roster),
+            'S': b64(layers['S'][mhs]), 'M': b64(layers['M'][mhs]), 'H': b64(layers['H'][mhs]),
+            'text': {i: t for i, t in texts[m]} if m < len(texts) else {},
+        }
+        with open(os.path.join(base, 'missions', f'm{m:02d}.json'), 'w', encoding='utf-8') as f:
+            json.dump(doc, f, ensure_ascii=False)
+
+
+def export_messages(part, by_name, out):
+    doc = {'mes': [_texts(c) for c in _decoded(by_name, f'MES{part}.PCK')],
+           'wmes': [_texts(c) for c in _decoded(by_name, f'WMES{part}.PCK')],
+           'rmes': _texts(pd2dt.decode_chunk(by_name[f'RMES{part}.SLD'])),
+           'mes0': _texts(pd2dt.decode_chunk(by_name['MES0.SLD']))}
+    with open(os.path.join(out, 'adv%d' % part, 'messages.json'), 'w', encoding='utf-8') as f:
+        json.dump(doc, f, ensure_ascii=False)
+
+
+def default_out():
+    if os.name == 'nt':
+        return os.path.join(os.environ['APPDATA'], 'Godot', 'app_userdata', 'OpenPD2', 'import')
+    return os.path.expanduser('~/.local/share/godot/app_userdata/OpenPD2/import')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('source')
+    ap.add_argument('--out', default=default_out())
+    a = ap.parse_args()
+    files = gather(a.source)
+    found = {}
+    for part in PARTS:
+        exe = files.get('TACTICS%d.EXE' % part)
+        if exe is None:
+            raise SystemExit('TACTICS%d.EXE not found under %s' % (part, a.source))
+        h = hashlib.sha256(exe).hexdigest()
+        if h not in KNOWN:
+            raise SystemExit('unknown TACTICS%d.EXE (SHA-256 %s): only the versions in versions.json'
+                             ' are supported' % (part, h))
+        found[part] = (h, KNOWN[h])
+    by_name = archive(files)
+    pal = gcp.palette_rgb(gcp.parse_header(by_name['HEX_G.GCP']))
+    os.makedirs(os.path.join(a.out, 'tables'), exist_ok=True)
+    os.makedirs(os.path.join(a.out, 'adv'), exist_ok=True)
+    for part in PARTS:
+        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out)
+        export_missions(part, by_name, a.out, pal)
+        export_messages(part, by_name, a.out)
+    manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
+                                       for p, (h, v) in found.items()}}
+    json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)
+    print('imported Advanced POWER DoLLS 2: parts %s into %s' % (sorted(found), a.out))
+
+
+if __name__ == '__main__':
+    main()
