@@ -893,3 +893,627 @@ static func _button(w: Pd2World, hooks: Hooks, st: Dictionary, b: int, log: Arra
 	elif b == 0x4E:
 		sortie_info(w, sel, log)
 	return null
+
+
+# --- the plan editor (474:163) ---------------------------------------------------------
+
+## The plan editor's windows (rules.plan_orders_pc98's hooks): answers only, the editor
+## writes the log.
+class EditorHooks:
+	## 474:A5E's pointer: [x, y, left, right]
+	func mouse() -> Array:
+		return [8, 0x20, 0, 1]
+
+	## FDC:A86, a list of n rows: the row, -2 closed
+	func pick(_kind: String, _n: int) -> int:
+		return -2
+
+	## the site list's question: non-zero yes
+	func yesno() -> int:
+		return 1
+
+	## the orders hook's box: 0 leaves
+	func box(_msg: int) -> int:
+		return 0
+
+
+## 474:CD7's state (rules.PlanViewPc98): the target marker DS:0x8444-0x844A (x0 = -1 none)
+## and the group drawn last DS:0x844C.
+static func view() -> Dictionary:
+	return {"marker": [-1, -1, -1, -1], "last": -1}
+
+
+static func _cell(x: int, y: int) -> Array:
+	return [(x * 24 + 9) & 0xFFFF, (y * 24 + 0x21) & 0xFFFF, (x * 24 + 0x1F) & 0xFFFF, (y * 24 + 0x37) & 0xFFFF]
+
+
+static func _marker_off(v: Dictionary, log: Array) -> void:
+	var m: Array = v.marker
+	if Flight.s16(m[0] & 0xFFFF) != -1:
+		log.append(["rect", m[0], m[1], m[2], m[3], 4, 0xF, 2])
+		log.append(["rect", (m[0] + 2) & 0xFFFF, (m[1] + 2) & 0xFFFF, (m[2] - 2) & 0xFFFF, (m[3] - 2) & 0xFFFF, 4, 0xF, 2])
+	m[0] = 0xFFFF
+
+
+static func _win(log: Array, x: int, y: int, width: int) -> void:
+	log.append(["win", x, y, width])
+
+
+## 474:CD7(g), the editor's panel for group g (rules.plan_show_pc98).
+static func plan_show(w: Pd2World, v: Dictionary, g: int, log: Array) -> void:
+	var typ := Flight.gb(w, g, 0x21) & 0xF
+	var e := 6 + 0x1C * typ
+	for row in [[0x188, 0xF6, 0xC, 0x84E8, ["sign", Flight.gb(w, g, 1)]], [0x1F0, 0xF6, 0xF, 0x84F1, ["name", Flight.gb(w, g, 0)]],
+			[0x188, 0x106, 0x1C, 0x84FA, ["typename", _rec(w, e)]]]:
+		_win(log, row[0], row[1], row[2])
+		log.append(["fmt", row[3], row[4]])
+		log.append(["put", null])
+		log.append(["end"])
+	_win(log, 0x188, 0x154, 0x1C)
+	log.append(["fmt", 0x8503, 0xC])
+	log.append(["put", null])
+	for i in 3:
+		if _req_ok(w, g, typ, i):
+			var m := typ * 9 + i * 3 + 0x31
+			log.append(["text", m])
+			log.append(["fmt", 0x1000 + m])
+			log.append(["put", null])
+			if i < 2:
+				log.append(["put", 0x8506])
+	log.append(["end"])
+	_win(log, 0x188, 0x116, 0x13)
+	log.append(["text", 0xC1 + typ])
+	log.append(["fmt", 0x8508, 0x1000 + 0xC1 + typ])
+	log.append(["put", null])
+	log.append(["end"])
+	_win(log, 0x230, 0x116, 5)
+	log.append(["time", Flight.gb(w, g, 0x1D) | Flight.gb(w, g, 0x1E) << 8])
+	log.append(["fmt", 0x8511, 0x3000])
+	log.append(["put", null])
+	log.append(["end"])
+	_win(log, 0x188, 0x136, 0x11)
+	log.append(["text", 0xD1 + typ])
+	log.append(["fmt", 0x8515, 0x1000 + 0xD1 + typ])
+	log.append(["put", null])
+	log.append(["end"])
+	var kind := _rec(w, e + 0x1A)
+	if kind == 0:
+		if v.last != g:
+			var tx := Flight.s8(Flight.gb(w, g, 0x1A))
+			var ty := Flight.s8(Flight.gb(w, g, 0x1B))
+			var r := _cell(tx, ty)
+			if Flight.s16(v.marker[0] & 0xFFFF) != -1:
+				_marker_off(v, log)
+			log.append(["cursor", 0x190])
+			for _i in 4:
+				log.append(["wait", 3, 0])
+				log.append(["rect", r[0], r[1], r[2], r[3], 4, 0xF, 2])
+			v.marker = r.duplicate()
+			log.append(["rect", r[0], r[1], r[2], r[3], 4, 0xF, 2])
+			log.append(["rect", r[0] + 2, r[1] + 2, (r[2] - 2) & 0xFFFF, (r[3] - 2) & 0xFFFF, 4, 0xF, 2])
+			log.append(["cursor", 0x16C])
+			_win(log, 0x218, 0x136, 0xA)
+			log.append(["fmt", 0x851E, tx & 0xFFFF, ty & 0xFFFF])
+			log.append(["put", null])
+			log.append(["end"])
+	elif kind >= 1 and kind <= 3:
+		_marker_off(v, log)
+		_win(log, 0x218, 0x136, 0xA)
+		log.append(["put", ["dirname" if kind == 1 else "sitename", Flight.s8(Flight.gb(w, g, 0x1F))]])
+		log.append(["end"])
+	elif kind == 4:
+		_win(log, 0x218, 0x136, 0xA)
+		log.append(["fmt", 0x8526, 0x5E31])
+		log.append(["put", null])
+		log.append(["end"])
+	else:
+		_marker_off(v, log)
+	_win(log, 0x188, 0x38, 0x1C)
+	log.append(["text", 0xE1 + typ])
+	log.append(["fmt", 0x1000 + 0xE1 + typ])
+	log.append(["put", null])
+	log.append(["end"])
+	v.last = g
+
+
+## 474:A5E, the target picker (rules.plan_target_pc98): [result, x, y].
+static func plan_target(w: Pd2World, hooks: EditorHooks, log: Array) -> Array:
+	log.append(["cursor", 0x190])
+	var si := -1
+	var di := -1
+	var cx := -1
+	var cy := -1
+	var left := 0
+	var right := 0
+	while true:
+		if left or right:
+			if not (cx == w.ds16(0x50AD95) and cy == w.ds16(0x50AD97) and not right):
+				break
+		var p := hooks.mouse()
+		var x: int = p[0]
+		var y: int = p[1]
+		left = p[2]
+		right = p[3]
+		cx = (x - 8) / 24
+		cy = (y - 0x20) / 24
+		if cx != si or cy != di:
+			if si != -1:
+				log.append(["rect"] + _cell(si, di) + [4, 7, 2])
+			si = cx
+			di = cy
+			log.append(["rect"] + _cell(si, di) + [4, 7, 2])
+	log.append(["rect"] + _cell(si, di) + [4, 7, 2])
+	log.append(["cursor", 0x16C])
+	if right:
+		return [0, si, di]
+	var r := _cell(si, di)
+	var k := 0
+	var j := -4
+	while j < 12:
+		if k % 2:
+			log.append(["wait", 1, 0])
+		if k < 12:
+			log.append(["rect", (r[0] + k) & 0xFFFF, (r[1] + k) & 0xFFFF, (r[2] - k) & 0xFFFF, (r[3] - k) & 0xFFFF, 4, 7, 1])
+		if j >= 0:
+			log.append(["rect", (r[0] + j) & 0xFFFF, (r[1] + j) & 0xFFFF, (r[2] - j) & 0xFFFF, (r[3] - j) & 0xFFFF, 4, 7, 1])
+		k += 1
+		j += 1
+	return [1, si, di]
+
+
+static func _pick(hooks: EditorHooks, log: Array, kind: String, n: int) -> int:
+	log.append(["pick", n & 0xFFFF])
+	return hooks.pick(kind, n)
+
+
+## BRIEF3's plan editor 474:163 (rules.plan_orders_pc98): group 0 shown, then each region
+## (0 leave, 1 select, 2 name, 3 type, 4 time, 5 target / direction / site) until a leave.
+## `orders` is the mission's orders hook (-1 in part 3). Returns the log.
+static func plan_orders(w: Pd2World, hooks: EditorHooks, regions: Array, v: Dictionary, orders := -1) -> Array:
+	var log := []
+	var g := 0
+	plan_show(w, v, g, log)
+	var q := regions.duplicate()
+	while true:
+		var r: int = int(q.pop_front()) if not q.is_empty() else 0
+		if r == 0:
+			if orders < 0:
+				_marker_off(v, log)
+				v.last = -1
+				return log
+			log.append(["box", 0x20 + orders])
+			if hooks.box(0x20 + orders) == 0:
+				_marker_off(v, log)
+				v.last = -1
+				return log
+		elif r == 1:
+			var rows := []
+			for h in 23:
+				if Flight.gb(w, h, 2) & 1 and (h >= 12 or h % 2 == 0):
+					rows.append(h)
+			var c := _pick(hooks, log, "group", rows.size())
+			if c >= 0:
+				if c >= rows.size():
+					w.fault = "plan_orders_pc98: a group row past the list"
+					return log
+				if rows[c] != g:
+					g = rows[c]
+					plan_show(w, v, g, log)
+		elif r == 2:
+			var c := _pick(hooks, log, "name", 34)
+			if c >= 0 and c != Flight.gb(w, g, 0):
+				Flight.setgb(w, g, 0, c)
+				plan_show(w, v, g, log)
+		elif r == 3:
+			var rows := Plan.rows_types(w, g)
+			if not rows.is_empty():
+				var c := _pick(hooks, log, "type", rows.size())
+				if c >= 0:
+					if c >= rows.size():
+						w.fault = "plan_orders_pc98: a type row past the list"
+						return log
+					if rows[c] != Flight.gb(w, g, 0x21) & 15:
+						v.last = -1
+						Plan.set_type(w, g, rows[c])
+						plan_show(w, v, g, log)
+		elif r == 4:
+			var e := Plan.entry(Flight.gb(w, g, 0x21))
+			var first := Plan._rec16(w, e + 0x16)
+			var n := Flight.s16((Plan._rec16(w, e + 0x18) - first + 1) & 0xFFFF)
+			if n < 0:
+				w.fault = "plan_orders_pc98: a time list of negative length"
+				return log
+			if n:
+				var c := _pick(hooks, log, "time", n)
+				if c >= 0:
+					var t := (first + c) & 0xFFFF
+					Flight.setgb(w, g, 0x1D, t & 0xFF)
+					Flight.setgb(w, g, 0x1E, t >> 8)
+					plan_show(w, v, g, log)
+		elif r == 5:
+			var kind := _rec(w, Plan.entry(Flight.gb(w, g, 0x21)) + 0x1A)
+			if kind == 0:
+				var t := plan_target(w, hooks, log)
+				if t[0]:
+					v.last = -1
+					Flight.setgb(w, g, 0x1A, t[1])
+					Flight.setgb(w, g, 0x1B, t[2])
+					plan_show(w, v, g, log)
+			elif kind == 1:
+				var c := _pick(hooks, log, "direction", 8)
+				if c >= 0 and c != Flight.s8(Flight.gb(w, g, 0x1F)):
+					if c <= 7:
+						log.append(["flash"])
+					Flight.setgb(w, g, 0x1F, c)
+					plan_show(w, v, g, log)
+			elif kind == 2 or kind == 3:
+				var rows := Plan.sites(w, Plan.SITES_A if kind == 2 else Plan.SITES_B)
+				while true:
+					var c := _pick(hooks, log, "site", rows.size())
+					if c == -2:
+						break
+					if c < 0 or c >= rows.size():
+						w.fault = "plan_orders_pc98: a site row past the list"
+						return log
+					log.append(["flash"])
+					log.append(["yesno"])
+					if hooks.yesno():
+						Flight.setgb(w, g, 0x1F, rows[c])
+						plan_show(w, v, g, log)
+						break
+	return log
+
+
+# --- the armament screen (9D4:0) -------------------------------------------------------
+
+## 9D4:0's windows (rules.EquipHooksPc98): answers only.
+class ArmHooks:
+	## FDC:A86: an answer (column headers first), -2 closed
+	func list(_n: int, _headers: int) -> int:
+		return -2
+
+	## FDC:4A7 with its default: non-zero yes
+	func ask(_msg: int, default: int) -> int:
+		return default
+
+	## the template menu 36A4 (a stand-in)
+	func template(_c: int, _k: int) -> void:
+		pass
+
+	## the BIOS shift keys (0:053A; Ctrl + Alt = 0x18 opens the debug menu)
+	func shift_keys() -> int:
+		return 0
+
+
+const STOCK_MACH := 0x506654
+const STOCK_LAUN := 0x506674
+const STOCK_AMMO := 0x5066D4
+
+
+static func _lb(w: Pd2World, l: int, f: int) -> int:
+	return w.mem8(0x50B1D5 + 17 * l + f)
+
+
+static func _ab(w: Pd2World, a: int, f: int) -> int:
+	return w.mem8(0x50B835 + 12 * a + f)
+
+
+static func _stock_add(w: Pd2World, addr: int, d: int) -> void:
+	w.mem_write(addr, w.mem8(addr) + d)
+
+
+## 9D4:1F4E (rules.equip_slot_list_pc98): [launcher, round] pairs slot s takes.
+static func slot_list(w: Pd2World, k: int, s: int) -> Array:
+	var t92 := w.ds16(0x50AD92)
+	var m := Flight.s8(Flight.ub(w, k, 0xC))
+	var mask := w.mem8(MACHS + 31 * m + 0xB + 2 * s) | w.mem8(MACHS + 31 * m + 0xC + 2 * s) << 8
+	var out := []
+	for lid in 96:
+		var lm := _lb(w, lid, 0) | _lb(w, lid, 1) << 8
+		if not lm & mask or _lb(w, lid, 0xE) or _lb(w, lid, 0x10) > t92:
+			continue
+		var takes := []
+		for i in 3:
+			takes.append(Flight.s8(_lb(w, lid, 0xA + i)))
+		for i in 3:
+			var a: int = takes[i]
+			if a == -1:
+				break
+			if i == 1 and takes[0] == takes[1]:
+				continue
+			if _ab(w, a, 0xA) <= t92:
+				out.append([lid, a])
+	return out
+
+
+## 9D4:27B0 with 2B25 (rules.equip_item_list_pc98): the pocket items.
+static func item_list(w: Pd2World) -> Array:
+	var t92 := w.ds16(0x50AD92)
+	var out := []
+	for a in 96:
+		var f := _ab(w, a, 7)
+		var kd := (f >> 2) & 0xF
+		if _ab(w, a, 8) == 0 and f & 0x40 and _ab(w, a, 0xA) <= t92 and (f & 0x80 or (kd >= 10 and kd <= 14)):
+			out.append(a)
+	return out
+
+
+## 9D4:27B0 with 2B8A (rules.equip_magazine_list_pc98): launcher lid's rounds in by now.
+static func magazine_list(w: Pd2World, lid: int) -> Array:
+	var t92 := w.ds16(0x50AD92)
+	var takes := []
+	for i in 3:
+		takes.append(Flight.s8(_lb(w, lid, 0xA + i)))
+	var out := []
+	for a in 96:
+		if a in takes and _ab(w, a, 0xA) <= t92:
+			out.append(a)
+	return out
+
+
+## The pickers' loop 9D4:1762 / 1CC4 / 2904 (rules._equip_pick_pc98): the row picked, or
+## null (closed, or a fault).
+static func _arm_pick(w: Pd2World, hooks: ArmHooks, log: Array, n: int, offset: int, keep: int, table: String,
+		rows: Array, first: int, refuse: Callable) -> Variant:
+	var last := -1
+	while true:
+		log.append(["list", n])
+		var a := hooks.list(n, offset)
+		if a == last:
+			continue
+		if a < keep:
+			last = a
+		if a == -2:
+			return null
+		if a >= 0 and a < offset:
+			var tail := rows.slice(first)
+			ListSort.sort(w, tail, table, a)
+			for i in tail.size():
+				rows[first + i] = tail[i]
+			continue
+		var j := a - offset
+		if j < 0 or j >= rows.size():
+			w.fault = "equipment_screen_pc98: a list answer outside the rows"
+			return null
+		var msg: Variant = refuse.call(rows[j])
+		if msg == null:
+			return rows[j]
+		log.append(["text", msg])
+		log.append(["box", 0x1000 + int(msg)])
+	return null
+
+
+static func _slot_drawn(layout: int, s: int) -> bool:
+	return layout == 2 and s < 6 or layout == 0 and s < 4 or layout == 1 and s < 3
+
+
+static func _class_raw(w: Pd2World, m: int) -> int:
+	return w.mem8(MACHS + 31 * m) & 0xF
+
+
+static func _arm_text_box(log: Array, msg: int) -> void:
+	log.append(["text", msg])
+	log.append(["box", 0x1000 + msg])
+
+
+static func _arm_ask(hooks: ArmHooks, log: Array, msg: int, default: int) -> bool:
+	log.append(["text", msg])
+	log.append(["ask", 0x1000 + msg, default])
+	return hooks.ask(msg, default) != 0
+
+
+## BRIEF3's armament screen 9D4:0 for unit k (rules.equipment_screen_pc98; its buttons
+## are listed there). Returns the log.
+static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Array) -> Array:
+	var log := []
+	var base := UNITS + 55 * k
+	var copy := PackedByteArray()
+	for i in 55:
+		copy.append(w.mem8(base + i))
+	var changed := false
+	var m0 := Flight.s8(w.mem8(base + 0xC))
+	var layout := 0
+	if m0 == -1:
+		layout = 0 if w.crew[16 * k + 3] == 0 else 2
+	elif w.crew[16 * k + 3] == 1:
+		layout = 2
+	else:
+		layout = 0 if _class_raw(w, m0) == 0 else 1
+	for bv in buttons:
+		var b := int(bv)
+		var m := Flight.s8(w.mem8(base + 0xC))
+		if b == -2:
+			log.append(["list", 3])
+			var c := hooks.list(3, 0)
+			if c >= 0:
+				log.append(["template", c])
+				hooks.template(c, k)
+		elif b == 2:
+			var rows := Equipment.machine_list(w, k)
+			if rows.is_empty():
+				_arm_text_box(log, 0x1AE)
+				continue
+			log.append(["text", 0x1AF])
+			var pick: Variant = _arm_pick(w, hooks, log, rows.size(), 6, 6, ListSort.MACHINE, rows, 0,
+					func(e): return null if w.mem8(STOCK_MACH + e) else 0x1B0)
+			if w.fault != "":
+				return log
+			if pick == null:
+				continue
+			changed = true
+			layout = Flight._machine_class(w, pick)
+			Equipment.free_all(w, k)
+			w.mem_write(base + 0xC, pick)
+			_stock_add(w, STOCK_MACH + pick, -1)
+		elif b == 3:
+			if m == -1:
+				_arm_text_box(log, 0x1DE)
+			elif _arm_ask(hooks, log, 0x1A3, 1):
+				Equipment.free_all(w, k)
+				changed = true
+		elif b == 4:
+			var g := w.crew[16 * k + 5]
+			if g == 0xFF:
+				return log
+			var old := Flight.s8(copy[0xC])
+			var leave := false
+			if Flight._machine_class(w, m) != Flight._machine_class(w, old):
+				leave = true
+			elif Flight._machine_class(w, old) == 2:
+				var pilots := 0
+				for i in Flight.gb(w, g, 5):
+					if w.mem8(CREWS + 16 * Flight.gb(w, g, 6 + i) + 3) == 1:
+						pilots += 1
+				if pilots > 1 and old != m and not (old in [7, 12] and m in [7, 12]):
+					leave = true
+				var c := _class_raw(w, m)
+				if c == 2 or c == 3:
+					if g >= 11:
+						leave = true
+				elif (c == 4 or c == 5) and g < 12:
+					leave = true
+			if m == -1:
+				if _arm_ask(hooks, log, 0x1DA, 0):
+					_leave_group(w, g, k, base)
+					return log
+			elif leave:
+				if _arm_ask(hooks, log, 0x1A4, 0):
+					_leave_group(w, g, k, base)
+					return log
+			else:
+				return log
+		elif b == 5:
+			if not changed:
+				return log
+			if _arm_ask(hooks, log, 0x1A5, 1):
+				Equipment.free_all(w, k)
+				for i in 55:
+					w.mem_write(base + i, copy[i])
+				if Flight.s8(w.mem8(base + 0xC)) != -1:
+					for s in 6:
+						var l := Flight.s8(w.mem8(base + 0xF + 2 * s))
+						if l != -1:
+							_stock_add(w, STOCK_LAUN + l, -1)
+					for p in 6:
+						var a := Flight.s8(w.mem8(base + 0x1B + 2 * p))
+						if a != -1:
+							_stock_add(w, STOCK_AMMO + a, -1)
+					_stock_add(w, STOCK_MACH + Flight.s8(w.mem8(base + 0xC)), -1)
+				return log
+		elif b >= 6 and b <= 11:
+			var s := b - 6
+			if m == -1:
+				_arm_text_box(log, 0x1DE)
+				continue
+			var has := Flight.s8(w.mem8(base + 0xF + 2 * s)) != -1
+			var ents := slot_list(w, k, s)
+			if ents.is_empty() and not has:
+				_arm_text_box(log, 0x1B1)
+				continue
+			for _e in ents:
+				log.append(["text", 0x1B5])
+			log.append(["text", 0x1B2])
+			var rows: Array = (["remove"] if has else []) + ents
+			var refuse := func(e):
+				if e is String:
+					return null
+				if not w.mem8(STOCK_LAUN + e[0]):
+					return 0x1B3
+				if not w.mem8(STOCK_AMMO + e[1]):
+					return 0x1B4
+				return null
+			var pick: Variant = _arm_pick(w, hooks, log, rows.size(), 0xD, 0xC, ListSort.SLOT98, rows, int(has), refuse)
+			if w.fault != "":
+				return log
+			if pick == null:
+				continue
+			if has:                     # 9D4:1688 redraws what it frees
+				var nib := w.mem8(base + 0x10 + 2 * s) & 0xF
+				if nib < 6 and Flight.s8(w.mem8(base + 0x1B + 2 * nib)) != -1 or _slot_drawn(Flight._machine_class(w, m), s):
+					changed = true
+			Equipment.free_slot(w, k, s)
+			if not pick is String:
+				var lid: int = pick[0]
+				var a: int = pick[1]
+				w.mem_write(base + 0xF + 2 * s, lid)
+				w.mem_write(base + 0x10 + 2 * s, ((w.mem8(base + 0x10 + 2 * s) & 0xF0) | ((s + 6) & 0xF)) & 0xCF)
+				_stock_add(w, STOCK_LAUN + lid, -1)
+				w.mem_write(base + 0x1B + 2 * (s + 6), a)
+				w.mem_write(base + 0x1C + 2 * (s + 6), _ab(w, a, 0) & 0x3F)
+				_stock_add(w, STOCK_AMMO + a, -1)
+				if _slot_drawn(layout, s):
+					changed = true
+		elif b >= 12 and b <= 24 and b != 0x12:
+			if m == -1:
+				_arm_text_box(log, 0x1DE)
+				continue
+			var p := b - 12 if b < 0x13 else b - 0x13
+			if p >= w.mem8(MACHS + 31 * m + 0x17):
+				continue
+			var mags := []
+			for s in 6:
+				var l := Flight.s8(w.mem8(base + 0xF + 2 * s))
+				if l != -1 and _lb(w, l, 9) & 1:
+					mags.append(l)
+			var has := Flight.s8(w.mem8(base + 0x1B + 2 * p)) != -1
+			if has:
+				log.append(["text", 0x1A6])
+			log.append(["text", 0x1A7])
+			for _x in mags:
+				log.append(["text", 0x1A8])
+			var n := mags.size() + 1 + int(has)
+			log.append(["list", n])
+			var c := hooks.list(n, 0)
+			if c == -2:
+				continue
+			var got: Variant = "garbage"
+			if has:
+				c -= 1
+				if c == -1:
+					got = "remove"
+			if c >= 0:
+				if c > mags.size():
+					w.fault = "equipment_screen_pc98: a pocket menu row past the magazines"
+					return log
+				var ents2 := []
+				var empty := 0
+				if c == 0:
+					ents2 = item_list(w)
+					empty = 0x1B6
+				else:
+					ents2 = magazine_list(w, mags[c - 1])
+					empty = 0x1B9
+				if ents2.is_empty():
+					_arm_text_box(log, empty)
+					got = "remove"
+				else:
+					for _e in ents2:
+						log.append(["text", 0x1B7])
+					log.append(["text", 0x1B8])
+					got = _arm_pick(w, hooks, log, ents2.size(), 7, 7, ListSort.ITEM98, ents2, 0,
+							func(e): return null if w.mem8(STOCK_AMMO + e) else 0x1B0)
+					if w.fault != "":
+						return log
+					if got == null:
+						continue
+			if got is String and got == "garbage":
+				w.fault = "equipment_screen_pc98: a pocket answer the code leaves unset"
+				return log
+			if has:                     # 9D4:1713 redraws the pocket it empties
+				changed = true
+			Equipment.free_pocket(w, k, p)
+			if not got is String:
+				w.mem_write(base + 0x1B + 2 * p, got)
+				w.mem_write(base + 0x1C + 2 * p, _ab(w, got, 0) & 0x3F)
+				_stock_add(w, STOCK_AMMO + got, -1)
+				changed = true
+		elif b == 0x12:
+			if hooks.shift_keys() == 0x18:
+				w.fault = "equipment_screen_pc98: the debug menu"
+				return log
+	return log
+
+
+static func _leave_group(w: Pd2World, g: int, k: int, base: int) -> void:
+	Action.group_drop_player_pc98(w, g, k)
+	w.mem_write(base, w.mem8(base) & 0xFB)

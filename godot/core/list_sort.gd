@@ -20,7 +20,10 @@ const PICK := "pick"          # 0x513980, the new campaign's pilot choice (0x422
 const MACHINE := "machine"    # 0x5152E8, the armament screen's machines (0x457380)
 const SLOT := "slot"          # 0x515300, its (launcher, round) pairs (0x457C80)
 const ITEM := "item"          # 0x515338, its pocket items and magazines (0x458E40)
-const COLUMNS := {"roster": 12, "pick": 9, "machine": 6, "slot": 13, "item": 7}
+const SLOT98 := "slot98"      # BRIEF3 DS:0x8B26 (9D4:22BB ..), the PC-98 slot list: Plus Dash's
+							  # but 7 (AP cost, launcher +7 word bits 5-9), 8 (+8 >> 5), 10 (+9 bit 0)
+const ITEM98 := "item98"      # BRIEF3 DS:0x8B5A (9D4:2BD9 ..): Plus Dash's but 5 (round +6 word bits 5-9)
+const COLUMNS := {"roster": 12, "pick": 9, "machine": 6, "slot": 13, "item": 7, "slot98": 13, "item98": 7}
 
 
 ## 0x4172B0(rows, n, size, cmp), in place, with table's column col.
@@ -55,6 +58,14 @@ static func _ab(w: Pd2World, a: int, f: int) -> int:
 	return w.mem8(AMMOS + 12 * a + f)
 
 
+## 9D4:255A: launcher +7 as a word, bits 5-9, signed
+static func _ap98(w: Pd2World, l: int) -> int:
+	var v := ((_lb(w, l, 7) | _lb(w, l, 8) << 8) << 6) & 0xFFFF
+	if v >= 0x8000:
+		v -= 0x10000
+	return v >> 11
+
+
 static func _roster_state(w: Pd2World, c: int) -> int:
 	var s6 := _crew(w, c, 6)
 	if s6 & 1:
@@ -82,6 +93,16 @@ static func _cap_first(w: Pd2World, a: int, b: int) -> int:
 
 ## The comparator: > 0 swaps the rows.
 static func cmp(w: Pd2World, table: String, col: int, a: Variant, b: Variant) -> int:
+	if table == SLOT98:
+		match col:
+			7: return _desc(_ap98(w, a[0]), _ap98(w, b[0]))
+			8: return 1 if _lb(w, a[0], 8) >> 5 > _lb(w, b[0], 8) >> 5 else -1
+			10: return _desc(_lb(w, a[0], 9) & 1, _lb(w, b[0], 9) & 1)
+		table = SLOT
+	elif table == ITEM98:
+		if col == 5:
+			return _desc(((_ab(w, a, 6) | _ab(w, a, 7) << 8) >> 5) & 0x1F, ((_ab(w, b, 6) | _ab(w, b, 7) << 8) >> 5) & 0x1F)
+		table = ITEM
 	match table:
 		ROSTER:
 			match col:
