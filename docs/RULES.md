@@ -4343,6 +4343,39 @@ of the plan screen on PC‑98:
   the whole member count, past 16 too (groups merged at the opening can hold more); the model
   stopped at 16.
 
+### 6.3 Advanced's new game and mission load (PC‑98: `MAKEINIT`, `BRIEFn`)
+
+**The save image.** The programs hand the campaign over in `SAVEDATA.TMP`: an 8‑byte
+signature `PD2DTRB\0`, then the data segment from DS:0x11C, 0x47B8 bytes (BRIEFn's offsets;
+MAKEINIT keeps the same image 0x92 lower), XORed with one byte taken from the file's time
+(seconds / 2 + minutes + hours; the writer stamps the file with that time). Its last word
+DS:0x48D2 is a CRC‑16 (polynomial 0x1021, the first two bytes the initial register) over the
+image with that word 0, stored high byte first; the reader's run over the whole image must
+end at 0. The header word DS:0x11C: bit 15 for a `.TMP` file, its high byte the part
+((DS:0x486D − 1) / 7 + 1). Emulated: MAKEINIT 700:379 writes, the file decodes to
+`rules.adv_save_image_pc98` (`verify_pc98_brief3.py newgame`, 300 / 300).
+
+**The new game** (PD2SHELL runs `MAKEINIT 0 <part>`; 34C:140 … 698,
+`rules.adv_new_game_pc98`, emulated 300 / 300): `SAVEDATA.ORG` (the shipped default roster;
+its CRC accepts one key, 48) is loaded; the header word 1; the campaign's mission
+DS:0x486D = (part − 1) × 7 + 1; the counter DS:0x4871 = 1. `ADJUSTDT.DAT` is read if present,
+but only `CONVERT.EXE` writes one, so a new game derives each crew's 13‑byte record
+DS:0x618 + 13 × (+0xF) (crews with +0xF ≥ 0, signed): byte 0 = MAKEINIT's table DS:0x5DE4
+[+9] − byte 0, bytes 1–4 = table DS:0x5E1F [+0xA … +0xD] − the byte (signed indices, bytes
+wrap). The mission DS:0x121 = **3 for part 1**, 1 for parts 2 and 3 (part 1's campaign starts
+with INIT1's third chunk). DS:0x4873 = 0.
+
+**The mission load** (BRIEF3 1950:20A … 2EF and 1950:48A, after the save is read;
+`rules.brief3_mission_load_pc98`, emulated 300 / 300, `verify_pc98_brief3.py load`). Only with
+DS:0x4873 = 0 (no plan made yet): chunk DS:0x121 − 1 of `INITq.PCK` over DS:0xD44 (0x39BC
+bytes: units 27–254 and the 64 groups) and of `NPCq.PCK` over DS:0x3C8 (0xA0 bytes: crews
+27–36), q the digit '1' + (DS:0x486D − 1) / 7 (C strings: a digit byte 0 ends the name). On a
+part's first mission ((DS:0x486D − 1) % 7 = 0) groups 0 and 2 keep their +5 … +0x15 across
+the load; on the others each of groups 0–22 with +2 bit 0 gets +5 = 0 and its 16 members
+0xFF, and each crew with +2 = 0 and +4 ≤ DS:0x4871 (signed) gets +5 = 0xFF. Then DS:0x11E = 0
+and the word DS:0x11F = 0. The copy takes 0x39BC / 0xA0 bytes whatever the chunk's size (a
+shorter chunk would copy what follows it: not reached with the shipped data).
+
 ## 7. Next steps
 
 1. Still to name:

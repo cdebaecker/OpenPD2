@@ -1517,3 +1517,130 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 static func _leave_group(w: Pd2World, g: int, k: int, base: int) -> void:
 	Action.group_drop_player_pc98(w, g, k)
 	w.mem_write(base, w.mem8(base) & 0xFB)
+
+
+# --- the new game (MAKEINIT "0") and the mission load (BRIEF3 1950:20A) --------------------
+## The save image is BRIEFn's data segment from DS:0x11C, 0x47B8 B, its CRC word last
+## (DS:0x48D2); MAKEINIT keeps it 0x92 lower. These work on a whole BRIEFn data segment
+## (a PackedByteArray of 0x10000, BRIEFn's offsets; rules.py adv_*_pc98).
+const SAVE_BASE := 0x11C
+const SAVE_SIZE := 0x47B8
+const MAKEINIT_SHIFT := 0x92
+
+
+static func _g16(b: PackedByteArray, o: int) -> int:
+	return b[o] | (b[o + 1] << 8)
+
+
+static func _p16(b: PackedByteArray, o: int, v: int) -> void:
+	b[o] = v & 0xFF
+	b[o + 1] = (v >> 8) & 0xFF
+
+
+## MAKEINIT "0" (34C:140 .. 698), the new campaign for `part` on SAVEDATA.ORG's image: the
+## header word 1, the campaign's mission DS:0x486D = (part - 1) * 7 + 1, the counter
+## DS:0x4871 = 1; no ADJUSTDT.DAT (only CONVERT.EXE writes one), so each crew with +0xF >= 0
+## has its 13-byte record DS:0x618 + 13 * +0xF recomputed from MAKEINIT's tables DS:0x5DE4
+## (by +9) and 0x5E1F (by +0xA .. +0xD), signed indices; the mission DS:0x121 = 3 for part
+## 1, 1 for parts 2 and 3; DS:0x4873 = 0. mk_ds: MAKEINIT's data segment.
+static func new_game(ds: PackedByteArray, mk_ds: PackedByteArray, part: int) -> void:
+	_p16(ds, 0x11C, 1)
+	_p16(ds, 0x486D, 1)
+	_p16(ds, 0x4871, 1)
+	_p16(ds, 0x486D, (_g16(ds, 0x486D) + (part - 1) * 7) & 0xFFFF)
+	for c in 64:
+		var a := 0x218 + 16 * c
+		var r := Flight.s8(ds[a + 0xF])
+		if r < 0:
+			continue
+		var p := (0x586 + 13 * r + MAKEINIT_SHIFT) & 0xFFFF
+		ds[p] = (mk_ds[0x5DE4 + Flight.s8(ds[a + 9])] - ds[p]) & 0xFF
+		for i in range(1, 5):
+			ds[p + i] = (mk_ds[0x5E1F + Flight.s8(ds[a + 9 + i])] - ds[p + i]) & 0xFF
+	if part == 1:
+		ds[0x121] = 3
+	elif part == 2 or part == 3:
+		ds[0x121] = 1
+	ds[0x4873] = 0
+
+
+## The saves' CRC (BRIEF3 1940:6, MAKEINIT 19B5:E): polynomial 0x1021, the first two bytes
+## the initial register; an image ending in its CRC gives 0.
+static func save_crc(d: PackedByteArray) -> int:
+	var ax := (d[0] << 8) | d[1]
+	for j in range(2, d.size()):
+		var b := d[j]
+		for i in 8:
+			var c := ax >> 15
+			ax = ((ax << 1) | ((b >> (7 - i)) & 1)) & 0xFFFF
+			if c:
+				ax ^= 0x1021
+	return ax
+
+
+## The image a save writes (MAKEINIT 700:379, BRIEFn's save): the header word's bit 15 for a
+## .TMP file (the hand-over between the programs), its high byte the part ((DS:0x486D - 1)
+## / 7 + 1, C division); the CRC over the image with its word 0, stored high byte first.
+## Changes ds; returns the image (before the file's XOR key).
+static func save_image(ds: PackedByteArray, tmp := true) -> PackedByteArray:
+	var h := _g16(ds, 0x11C) & 0x7FFF
+	if tmp:
+		h |= 0x8000
+	_p16(ds, 0x48D2, 0)
+	var k := Flight.s16(_g16(ds, 0x486D))
+	var q := int((k - 1) / 7) + 1        # GDScript int division truncates toward 0, as C
+	_p16(ds, 0x11C, (h & 0x80FF) | ((q << 8) & 0xFFFF))
+	var r := save_crc(ds.slice(SAVE_BASE, SAVE_BASE + SAVE_SIZE))
+	ds[0x48D2] = r >> 8
+	ds[0x48D3] = r & 0xFF
+	return ds.slice(SAVE_BASE, SAVE_BASE + SAVE_SIZE)
+
+
+## BRIEFn's mission load after the save is read (BRIEF3 1950:20A .. 2EF, INIT / NPC 1950:48A;
+## rules.brief3_mission_load_pc98). With DS:0x4873 = 0: chunk DS:0x121 - 1 of INITq.PCK over
+## DS:0xD44 (0x39BC B: units 27-254, the 64 groups) and of NPCq.PCK over DS:0x3C8 (0xA0 B:
+## crews 27-36), q = '1' + (DS:0x486D - 1) / 7; on a part's first mission groups 0 and 2
+## keep +5 .. +0x15, on the others groups 0-22 with +2 bit 0 are emptied and crews with
+## +2 = 0 and +4 <= DS:0x4871 (signed) get +5 = 0xFF. Then DS:0x11E = 0, DS:0x11F = 0 (word).
+## chunk.call(name: PackedByteArray, index) gives the chunk; a short one (the copy would
+## read past it, not modelled) returns false.
+static func mission_load(ds: PackedByteArray, chunk: Callable) -> bool:
+	if ds[0x4873] == 0:
+		var k := Flight.s16(_g16(ds, 0x486D))
+		var q := int((k - 1) / 7)
+		var first := (k - 1) - 7 * q + 1 == 1
+		var digit := (0x31 + q) & 0xFF
+		var index := (ds[0x121] - 1) & 0xFFFF
+		var tail := PackedByteArray([digit]) + ".PCK".to_ascii_buffer() if digit else PackedByteArray()
+		var init: PackedByteArray = chunk.call("INIT".to_ascii_buffer() + tail, index)   # (C strings: a digit
+		var npc: PackedByteArray = chunk.call("NPC".to_ascii_buffer() + tail, index)     # byte 0 ends the name)
+		if init.size() < 0x39BC or npc.size() < 0xA0:
+			return false
+		var keep := []
+		if first:
+			for g in [0, 2]:
+				keep.append(ds.slice(0x3E40 + 35 * g + 5, 0x3E40 + 35 * g + 0x16))
+		for i in 0x39BC:
+			ds[0xD44 + i] = init[i]
+		for i in 0xA0:
+			ds[0x3C8 + i] = npc[i]
+		if first:
+			for j in 2:
+				var a: int = 0x3E40 + 35 * (0 if j == 0 else 2) + 5
+				for i in 0x11:
+					ds[a + i] = keep[j][i]
+		else:
+			for g in 23:
+				var a := 0x3E40 + 35 * g
+				if ds[a + 2] & 1:
+					ds[a + 5] = 0
+					for i in 16:
+						ds[a + 6 + i] = 0xFF
+			var t := Flight.s16(_g16(ds, 0x4871))
+			for c in 64:
+				var a := 0x218 + 16 * c
+				if ds[a + 2] == 0 and ds[a + 4] <= t:
+					ds[a + 5] = 0xFF
+	ds[0x11E] = 0
+	_p16(ds, 0x11F, 0)
+	return true

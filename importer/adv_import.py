@@ -11,6 +11,9 @@ DIR defaults to Godot's user folder for the engine (user://import), as pd2_impor
 three parts are told apart by their programs TACTICS1-3.EXE (SHA-256 in versions.json).
 Written, next to the Plus Dash import:
   adv/manifest.json              the versions found, the programs' hashes, missions per part
+  adv/save.json                  the new game's sources: SAVEDATA.ORG decoded (the data segment
+                                 from DS:0x11C, 0x47B8 B, as BRIEFn / MAKEINIT load it, its CRC
+                                 checked) and MAKEINIT.EXE's initialized data segment
   tables/adv<n>.json             part n's records: machines (32 x 31 B, as TACTICSn has them),
                                  launchers and ammunition in the engine's layout (17 / 12 B:
                                  the PC-98 fields moved where Pd2World reads them) and as the
@@ -18,7 +21,7 @@ Written, next to the Plus Dash import:
                                  11 B: BRIEFn's armament screen reads those); TACTICSn's name
                                  table (DS:0x586E, all its strings), the crew names, the
                                  crew table, MAP_CHG.PCK's entries; TACTICSn's initialized
-                                 data segment (data_image: the scripts' own tables)
+                                 data segment (data_image [0, bytes]: the scripts' tables)
   adv<n>/missions/mNN.json       the 548 B record (and its parsed fields), raw INIT, NPC,
                                  the 27-crew roster (SAVEDATA.TMP), S / M / H layers, texts
   adv<n>/maps/mNN.png            the tactical map (HEX_G.GCP's palette)
@@ -61,8 +64,9 @@ def b64(data):
 
 def pc98_launcher(rec):
     """A PC-98 launcher record (17 B) in the engine's layout (RULES.md 6): AP load +7
-    bits 0-4 as they are; the AP cost (word +7 bits 5-9) to +8 bits 0-4; the kind (+8 bits 2-4) to +8 bits 5-7; the blast radius (+8 bits 5-7) to +9
-    bits 0-2; the magazine flag (+9 bit 0) to +9 bit 3. The rest as they are."""
+    bits 0-4 as they are; the AP cost (word +7 bits 5-9) to +8 bits 0-4; the kind (+8 bits
+    2-4) to +8 bits 5-7; the blast radius (+8 bits 5-7) to +9 bits 0-2; the
+    magazine flag (+9 bit 0) to +9 bit 3. The rest as they are."""
     r = bytearray(rec)
     ap = ((rec[7] | rec[8] << 8) >> 5) & 0x1F
     r[8] = ap | ((rec[8] >> 2) & 7) << 5
@@ -182,7 +186,7 @@ def export_tables(part, exe, by_name, out):
         'crew_names': [[_str(ds, given[i]), _str(ds, family[i])] for i in range(38)],
         'crew': b64(ds[CREW_TABLE - s: CREW_TABLE - s + 64 * 16]),
         'map_chg': [b64(c) for c in pd2dt.split_pck(by_name['MAP_CHG.PCK'])],
-        'data_image': b64(ds),
+        'data_image': [0, b64(ds)],             # [DS offset, bytes], as pd2_import's
     }
     with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -245,6 +249,46 @@ def default_out():
     return os.path.expanduser('~/.local/share/godot/app_userdata/OpenPD2/import')
 
 
+SAVE_BASE, SAVE_SIZE = 0x11C, 0x47B8     # BRIEFn's DS:0x11C .. 0x48D4 (the CRC word last)
+SAVE_SIGN = b'PD2DTRB\0'
+
+
+def save_crc(d):
+    """The saves' CRC (BRIEF3 1940:6, MAKEINIT 19B5:E): CRC-16 polynomial 0x1021 over the
+    image, its first two bytes the initial register; a good image (its last word the CRC)
+    gives 0."""
+    ax = (d[0] << 8) | d[1]
+    for b in d[2:]:
+        for i in range(8):
+            c = ax >> 15
+            ax = ((ax << 1) | ((b >> (7 - i)) & 1)) & 0xFFFF
+            if c:
+                ax ^= 0x1021
+    return ax
+
+
+def decode_save(raw):
+    """A PC-98 save (SAVEDATA.ORG, .TMP, the slots): the 8-byte signature, then the image
+    XORed with one byte that BRIEFn takes from the file's time (154B:566: seconds / 2 +
+    minutes + hours). The archive keeps no time, so the key is the one the CRC accepts."""
+    if raw[:8] != SAVE_SIGN or len(raw) < 8 + SAVE_SIZE:
+        raise ValueError('not a PC-98 save')
+    body = raw[8:8 + SAVE_SIZE]
+    for k in range(256):
+        d = bytes(x ^ k for x in body)
+        if save_crc(d) == 0:
+            return d
+    raise ValueError('save CRC fails with every key')
+
+
+def export_save(files, by_name, out):
+    doc = {'base': SAVE_BASE, 'image': b64(decode_save(by_name['SAVEDATA.ORG'])),
+           'makeinit_sha256': hashlib.sha256(files['MAKEINIT.EXE']).hexdigest(),
+           'makeinit_ds': b64(data_segment(files['MAKEINIT.EXE']))}
+    with open(os.path.join(out, 'adv', 'save.json'), 'w', encoding='utf-8') as f:
+        json.dump(doc, f)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('source')
@@ -269,6 +313,7 @@ def main():
         export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out)
         export_missions(part, by_name, a.out, pal)
         export_messages(part, by_name, a.out)
+    export_save(files, by_name, a.out)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
                                        for p, (h, v) in found.items()}}
     json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)

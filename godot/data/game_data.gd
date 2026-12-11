@@ -107,9 +107,65 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"script_choices": doc.get("script_choices", {}),
 			"map_chg": doc.get("map_chg", []).map(func(e): return Marshalls.base64_to_raw(e)),
 			"data_image": [int(doc.data_image[0]), Marshalls.base64_to_raw(doc.data_image[1])] if doc.has("data_image") else [],
+			# Advanced (adv1-3): the records as the PC-98 programs keep them (BRIEFn's armament)
+			"launchers_pc98": _join(doc.get("launchers_pc98", [])),
+			"ammo_pc98": _join(doc.get("ammo_pc98", [])),
 		}
 		_tables[campaign] = t
 	return _tables[campaign]
+
+
+## Advanced POWER DoLLS 2 (PC-98, adv_import.py): the parts the import found (1-3), each
+## read as the campaign "adv<part>" by tables(), mission(), map_texture(), battle_text().
+func adv_parts() -> Array:
+	var m: Dictionary = _json(ROOT + "/adv/manifest.json")
+	var out := []
+	for k in m.get("parts", {}):
+		out.append(int(k))
+	out.sort()
+	return out
+
+
+## The PC-98 new game's sources (adv/save.json): {"base", "image": SAVEDATA.ORG decoded,
+## "makeinit_ds": MAKEINIT's data segment}, or {} without the import.
+func adv_save() -> Dictionary:
+	var doc: Dictionary = _json(ROOT + "/adv/save.json")
+	if not doc.has("image"):
+		return {}
+	return {"base": int(doc.base), "image": Marshalls.base64_to_raw(doc.image),
+			"makeinit_ds": Marshalls.base64_to_raw(doc.makeinit_ds)}
+
+
+## A new campaign for part `part` as the PC-98 programs build it: MAKEINIT "0" on
+## SAVEDATA.ORG (Brief3.new_game), the SAVEDATA.TMP it writes (Brief3.save_image) read back
+## by BRIEFn, then BRIEFn's mission load (Brief3.mission_load: INITq / NPCq, chunk DS:0x121 -
+## 1, from the import's missions). BRIEFn's data segment (0x10000 B), or empty without the
+## import or with a chunk missing.
+func adv_new_campaign(part: int) -> PackedByteArray:
+	var sv := adv_save()
+	if sv.is_empty():
+		return PackedByteArray()
+	var ds := PackedByteArray()
+	ds.resize(0x10000)
+	var img: PackedByteArray = sv.image
+	for i in img.size():
+		ds[int(sv.base) + i] = img[i]
+	Brief3.new_game(ds, sv.makeinit_ds, part)
+	var tmp := Brief3.save_image(ds)
+	ds.fill(0)
+	for i in tmp.size():
+		ds[Brief3.SAVE_BASE + i] = tmp[i]
+	var chunk := func(name: PackedByteArray, index: int) -> PackedByteArray:
+		var s := name.get_string_from_ascii()
+		var key := "init" if s.begins_with("INIT") else "npc"
+		var q := s.substr(key.length(), 1)
+		if not q.is_valid_int() or s.substr(key.length() + 1) != ".PCK":
+			return PackedByteArray()
+		var doc := mission("adv" + q, index)
+		return doc.get(key, PackedByteArray())
+	if not Brief3.mission_load(ds, chunk):
+		return PackedByteArray()
+	return ds
 
 
 ## A campaign's new-game state (SAVEDATA.ORG's memory image, from <campaign>/save.json):
