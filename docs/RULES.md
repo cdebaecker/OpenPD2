@@ -4313,6 +4313,26 @@ of the plan screen on PC‑98:
     +9 bit 0.
   - The right button's menu (登録 / 呼出 / 複写, templates, `st99.ask`) is always offered;
     button 0x12 opens the debug menu only with Ctrl + Alt held (BIOS 0:053A = 0x18).
+  - *The lists' rows* (`rules.arm_machine_rows_pc98` / `arm_slot_rows_pc98` /
+    `arm_item_rows_pc98`, emulated with BRIEF3's own sprintf 0:33F5: 1580 lists, 0 bad,
+    `verify_pc98_brief3.py rows`). The lists sit where Pd2.exe's do (machines (0x78, 0x80)
+    0x31 columns, slots (0, 0x80) 0x4B, items (0x90, 0x80) 0x2C, the pocket menu (0xC8, 0x80)
+    0x1C). Names come from BRIEF3's name table (DS:0x57CC, TACTICSn's order: launchers +0,
+    machines +288, rounds +352; part 2's TACTICS2 spells some differently).
+    - Machines (9D4:196F): Pd2.exe's columns (DS:0x8F1E / 0x8F4D, %a4F for no stock).
+    - Slots (9D4:1F4E, MES 0x1B5 `%s%-14s%3d%4s%%%3d%4s%%%3d %2d:%1d %3d:%2d %c%1d %2d %s
+      %-20s%aFF`): range = launcher +4 + round +3; "**" accuracies for 0xFF; ground attack
+      +3 + round +1; air attack +6 + round +2. **The next two columns read the launcher's
+      first round (+0xA), not the row's.** Then −(s5(+7) + (round +6 & 0x1F)) (132A:269,
+      a byte), the signed field bits 5–9 of the word +7, `"DRMS\0- +"`[(+8 >> 2) & 7]
+      (DS:0x5E07; **index 4 is the string's end: the row stops there**), (+8 >> 5) & 7, the
+      stock, ○ / × by +9 bit 0, the round ("%-20s" when its +0 < 0, "%-14sx%2d" when +0xB
+      = 0xFF, else "%-14sx%2d %2d" with the round's stock). A slot holding a launcher has
+      "%30s%-46s" of %a7F and 武器をはずす (DS:0x8B76) first.
+    - Items (9D4:27B0, MES 0x1B7): the count "  --" (DS:0x8FB4) for +0 = 0xFF, else "%4d";
+      +1, +2, +4, +5, −(+6 & 0x1F), bits 5–9 of the word +6, the stock.
+    - Rows are buffers of 0x3A / 0x54 / 0x35 bytes written in order: a longer row runs into
+      the next one, which then overwrites it (the port shows each row whole).
   - *Layout.* On opening: no machine → 0 for a ground crew (+3 = 0), else 2; a machine → 2
     for +3 = 1, else 0 for class nibble 0, else 1. After a machine pick: its class (0–3).
     Layout 0 draws slots 0–3, 1 slots 0–2, 2 slots 0–5, 3 none.

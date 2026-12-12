@@ -165,6 +165,9 @@ func duplicate_world() -> Pd2World:
 	c.exp0 = exp0.duplicate()
 	c.script_no = script_no
 	c.stash = stash.duplicate()
+	c.pc98 = pc98
+	c.pc98_gap = pc98_gap
+	c.pc98_static = pc98_static
 	return c
 
 

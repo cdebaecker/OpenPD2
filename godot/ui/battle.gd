@@ -527,10 +527,13 @@ func _adv_advance() -> void:
 	if ret != null and int(ret) in [1, 2]:      # aborted / back: BRIEFn returns to the shell
 		_to_title()
 		return
+	if not hk.screens.is_empty() and hk.screens[0][0] == "armament":
+		_adv_arm_begin(int(hk.screens[0][1]))
+		return
 	_sortie_draw()
 	if not hk.screens.is_empty():
-		# the crew screen (14CD:C) and the armament (9D4:0) are not drawn yet: Pd2.exe's
-		# data window reads its own tables (ranks, the AP table), not BRIEFn's
+		# the crew screen (14CD:C) is not drawn yet: Pd2.exe's data window reads its own
+		# tables (ranks, the AP table), not BRIEFn's
 		note_box(ui("UI_ADV_NOT_YET"))
 
 
@@ -3410,6 +3413,192 @@ func _sortie_load_ui(box: VBoxContainer) -> void:
 
 # --- the armament screen (0x454E60) ---------------------------------------------------
 
+## BRIEFn's armament screen 9D4:0 (Brief3.equipment_screen) in the Plus Dash screen's
+## frames (EquipView): the screen runs from the world it opened on with the buttons and
+## answers so far (as _adv_advance); a run that leaves a list or question unanswered shows
+## it, one whose buttons run out keeps the screen open, else it closed.
+var adv_arm := {}
+
+class AdvArmHooks extends Brief3.ArmHooks:
+	var answers: Array
+	var request: Variant = null
+	var shown: Array = ["", []]
+	var layout := 0
+	var open := false
+
+	func _init(a: Array) -> void:
+		answers = a.duplicate()
+
+	func list(n: int, headers: int) -> int:
+		if not answers.is_empty():
+			return answers.pop_front()
+		if request == null:
+			request = ["list", shown[0], shown[1], n, headers]
+		return -2
+
+	func ask(msg: int, default: int) -> int:
+		if not answers.is_empty():
+			return answers.pop_front()
+		if request == null:
+			request = ["ask", msg, default]
+		return 0
+
+	func showing(kind: String, data: Array) -> void:
+		if kind == "layout":
+			layout = data[0]
+		else:
+			shown = [kind, data]
+
+	func ran_out() -> void:
+		open = true
+
+
+func _adv_arm_begin(k: int) -> void:
+	adv_arm = {"k": k, "w0": w.duplicate_world(), "buttons": [], "answers": [], "log": 0, "button": null}
+	equip_request = null
+	equip_text = ""
+	_adv_arm_run(null)
+
+
+func _adv_arm_run(b: Variant) -> void:
+	## replay the screen with the buttons so far (+ b being answered) on its opening world
+	var buttons: Array = adv_arm.buttons + ([b] if b != null else [])
+	var wr: Pd2World = adv_arm.w0.duplicate_world()
+	var hk := AdvArmHooks.new(adv_arm.answers)
+	var log := Brief3.equipment_screen(wr, adv_arm.k, hk, buttons)
+	equip_request = hk.request
+	if equip_request != null:
+		_equip_draw()
+		return
+	w = wr
+	adv_arm.buttons = buttons
+	adv_arm.button = null
+	adv_arm.layout = hk.layout
+	var lines := []
+	for i in range(adv_arm.log, log.size()):
+		var e: Array = log[i]
+		if e[0] == "text" and i + 1 < log.size() and log[i + 1][0] == "box":
+			lines.append(mes(int(e[1])))
+	adv_arm.log = log.size()
+	equip_text = "\n".join(lines)
+	if w.fault != "":
+		equip_text += "\n" + w.fault
+	if hk.open and w.fault == "":
+		equip_sess = {"k": adv_arm.k, "layout": hk.layout, "adv": true}
+		_equip_draw()
+		return
+	for l in lines:
+		note_box(l)
+	adv_arm = {}
+	equip_sess = {}
+	equip_text = ""
+	await screen_fade(0)
+	_sortie_draw()
+	screen_fade(100)
+
+
+func _adv_arm_press(b: int) -> void:
+	adv_arm.button = b
+	_adv_arm_run(b)
+
+
+func _adv_arm_answer(a: int) -> void:
+	adv_arm.answers.append(a)
+	_adv_arm_run(adv_arm.button)
+
+
+func _adv_arm_request() -> void:
+	## the open list or question in Pd2.exe's windows at BRIEF3's places (FDC:A86 at the
+	## same places, columns and headers as 0x452A10's): the rows Brief3's row builders
+	## (9D4:196F / 1F4E / 27B0), the headers MES 0x1AF / 0x1B2 / 0x1B8
+	if equip_request[0] == "ask":                # FDC:4A7(text, kind): kind 1 実行 / 中止, 0 了解 / 中止
+		var l: Array = BOX_LABELS[int(equip_request[2])]
+		var wins := box_windows(mes(int(equip_request[1])), [GameData.exe_text(campaign, l[0]), GameData.exe_text(campaign, l[1])], 0xAA)
+		var hold := Control.new()
+		hold.size = Vector2(MAIN_W, MAIN_H)
+		hold.mouse_filter = Control.MOUSE_FILTER_STOP
+		for wn in wins:
+			hold.add_child(wn)
+		hold.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed:
+				wins[1].outside(ev.button_index))
+		sortie_panel.add_child(hold)
+		wins[0].print_text(wins[0].get_meta("text"))
+		wins[1].role = "equip_ask"
+		wins[1].chosen.connect(func(v: int): _adv_arm_answer(1 if v == 0 else 0))
+		return
+	var kind: String = equip_request[1]
+	var data: Array = equip_request[2]
+	var nm := GameData.adv_brief_names(campaign)
+	var k: int = adv_arm.k
+	var labels := []
+	match kind:
+		"machine":
+			var all := Brief3.machine_rows(w, k, nm)
+			var order := Equipment.machine_list(w, k)
+			for e in data[0]:
+				labels.append(_adv_row(all[order.find(e)]))
+			var regs := _equip_head_regions([[0x90, 0xAF], [0xB8, 0xD7], [0xE0, 0xFF], [0x108, 0x127], [0x138, 0x167], [0x178, 0x187]])
+			var gw := _equip_list(0x78, 0x80, 0x31, labels, regs, mes_raw_line(0x1AF), "equip_machine")
+			gw.chosen.connect(func(v: int): _adv_arm_answer(v))
+		"slot":
+			var s: int = data[1]
+			var all := Brief3.slot_rows(w, k, s, nm, GameData.base_raw(campaign, 0x1B5, mission_index),
+				[0x5156C0, 0x5158A8, 0x5158AC].map(func(a): return GameData.exe_text(campaign, a)))
+			var order := Brief3.slot_list(w, k, s)
+			var first := 1 if not data[0].is_empty() and data[0][0] is String else 0
+			for e in data[0]:
+				if e is String:
+					labels.append(_adv_row(all[0]))
+				else:
+					var j := -1
+					for i in order.size():
+						if order[i][0] == e[0] and order[i][1] == e[1]:
+							j = i
+							break
+					labels.append(_adv_row(all[first + j]))
+			var regs := _equip_head_regions([[0x70, 0x8F], [0x98, 0xB7], [0xC0, 0xCF], [0xD8, 0xF7], [0x100, 0x10F],
+				[0x118, 0x137], [0x140, 0x157], [0x160, 0x16F], [0x178, 0x187], [400, 0x19F], [0x1A8, 0x1B7], [0x1C0, 0x247], [0x250, 0x25F]])
+			var gw := _equip_list(0, 0x80, 0x4B, labels, regs, mes_raw_line(0x1B2), "equip_slot")
+			gw.chosen.connect(func(v: int): _adv_arm_answer(v))
+		"item":
+			for r in Brief3.item_rows(w, data[0], nm, GameData.base_raw(campaign, 0x1B7, mission_index)):
+				labels.append(_adv_row(r))
+			var regs := _equip_head_regions([[0x80, 0x9F], [0xA8, 0xC7], [0xD0, 0xEF], [0xF8, 0x117], [0x120, 0x137], [0x140, 0x14F], [0x158, 0x167]])
+			var gw := _equip_list(0x90, 0x80, 0x2C, labels, regs, mes_raw_line(0x1B8), "equip_item")
+			gw.chosen.connect(func(v: int): _adv_arm_answer(v))
+		"pocket":                                # 9D4:8E9: MES 0x1A6 of "" (DS:0x5E31), 0x1A7, 0x1A8 of each launcher's name
+			if data[0]:
+				labels.append(_adv_row(Brief3.c_sprintf(GameData.base_raw(campaign, 0x1A6, mission_index), [""])))
+			labels.append(_adv_row(GameData.base_raw(campaign, 0x1A7, mission_index)))
+			for l in data[1]:
+				labels.append(_adv_row(Brief3.c_sprintf(GameData.base_raw(campaign, 0x1A8, mission_index), [Brief3._nm(nm, int(l))])))
+			var gw := _equip_list(0xC8, 0x80, 0x1C, labels, [], "", "equip_pocket")
+			gw.chosen.connect(func(v: int): _adv_arm_answer(v))
+		_:                                       # (the template menu 36A4: not read yet)
+			note_box(ui("UI_ADV_NOT_YET"))
+			_adv_arm_answer.call_deferred(-2)
+
+
+func mes_raw_line(id: int) -> String:
+	## a header message as the list prints it (its colour codes kept)
+	return _adv_row(GameData.base_raw(campaign, id, mission_index))
+
+
+static func _adv_row(t: String) -> String:
+	## BRIEFn's window printer codes "%aHH" as the port's windows take them (wsp's)
+	var out := ""
+	var i := 0
+	while i < t.length():
+		if t[i] == "%" and i + 3 < t.length() and t[i + 1] == "a":
+			out += "\u0001" + char(("0x" + t.substr(i + 2, 2)).hex_to_int())
+			i += 4
+			continue
+		out += t[i]
+		i += 1
+	return out
+
+
 class EquipDriveHooks extends Equipment.Hooks:
 	## Answers the screen's lists and questions from a queue; past its end it records the
 	## request and cancels (lists -2, questions 0): a dry run finds the next question.
@@ -3588,7 +3777,7 @@ func _equip_draw() -> void:
 	equip_view.refresh()
 	equip_view.pressed.connect(_equip_region)
 	equip_view.chosen.connect(func(v: int):
-		if v == -2 and equip_request == null:
+		if v == -2 and equip_request == null and adv_arm.is_empty():
 			equip_cursor = equip_view.last
 			_equip_press("menu"))
 	if equip_text != "":
@@ -3599,6 +3788,9 @@ func _equip_draw() -> void:
 				note_box(l)
 		equip_text = ""
 	if equip_request == null:
+		return
+	if equip_sess.get("adv", false) or not adv_arm.is_empty():
+		_adv_arm_request()
 		return
 	if equip_request[0] == "ask":
 		_equip_ask(equip_request[1])
@@ -4071,6 +4263,11 @@ func _equip_region(r: int) -> void:
 	## window, 2 the machine, 3 clear, 4 close, 5 undo, 6 .. 11 the slots, 12 .. 17 and 19 ..
 	## 24 the pockets, 18 the debug menu with Ctrl + Alt held (0x4595F0)
 	if equip_request != null:
+		return
+	if not adv_arm.is_empty():
+		# BRIEFn's buttons are EquipView's regions (but 0 / 1, the info windows Pd2.exe adds)
+		if r >= 2 and r <= 24 and r != 18:
+			_adv_arm_press(r)
 		return
 	var m := Flight.s8(w.ub(equip_sess.k, 0xC))
 	match r:

@@ -53,9 +53,16 @@ static func make(b: Node) -> EquipView:
 
 func palette16() -> Array:
 	if _pal.is_empty():
+		# (BRIEFn's world has no Pd2.exe data: Plus Dash's palette, its frames' colours)
+		var img: Array = GameData._raw_tables("dash").data_image if battle.w.pc98 else []
 		for i in 16:
 			var a := 0x50D6A1 + 4 * i
-			_pal.append(Color8(battle.w.mem8(a + 2), battle.w.mem8(a + 1), battle.w.mem8(a)))
+			if not img.is_empty():
+				var o: int = a - int(img[0])
+				var b: PackedByteArray = img[1]
+				_pal.append(Color8(b[o + 2], b[o + 1], b[o]))
+			else:
+				_pal.append(Color8(battle.w.mem8(a + 2), battle.w.mem8(a + 1), battle.w.mem8(a)))
 	return _pal
 
 

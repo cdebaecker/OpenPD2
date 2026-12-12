@@ -91,6 +91,28 @@ func _named(campaign: String, raw: Dictionary) -> Dictionary:
 ## call signs past 29), so a name takes "adv.<key>" first, else the translation of the
 ## Pd2.exe entry with the same Japanese (the Plus Dash import's tables), else stays as the
 ## PC-98 program has it.
+## BRIEF3's name table (tables/adv<n>.json "brief_names", TACTICSn's order), its launchers
+## (0-95), machines (288-319) and rounds (352-447) translated as _adv_name does.
+func adv_brief_names(campaign: String) -> Array:
+	var key := campaign + ":brief:" + language
+	if _tables.has(key):
+		return _tables[key]
+	var raw: Array = _raw_tables(campaign).get("brief_names", [])
+	var out := []
+	for i in raw.size():
+		var ja: String = raw[i]
+		var k := ""
+		if i < 96:
+			k = "launcher.%d" % i
+		elif i >= 288 and i < 320:
+			k = "machine.%d" % (i - 288)
+		elif i >= 352 and i < 448:
+			k = "ammo.%d" % (i - 352)
+		out.append(_adv_name(k, ja) if k != "" and ja != "" and language != "ja" else ja)
+	_tables[key] = out
+	return out
+
+
 func _adv_name(k: String, ja: String) -> String:
 	var tr := _translated("names", "adv." + k)
 	if tr != "":
@@ -141,6 +163,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			# Advanced (adv1-3): the records as the PC-98 programs keep them (BRIEFn's armament)
 			"launchers_pc98": _join(doc.get("launchers_pc98", [])),
 			"ammo_pc98": _join(doc.get("ammo_pc98", [])),
+			"brief_names": doc.get("brief_names", []),
 		}
 		_tables[campaign] = t
 	return _tables[campaign]

@@ -1200,6 +1200,16 @@ class ArmHooks:
 	func shift_keys() -> int:
 		return 0
 
+	## (the port's, for its windows: the list the next `list` shows: "machine" / "slot" /
+	## "item" [rows as they stand], "pocket" [has, magazines' launchers], "template"; and
+	## "layout" [the screen's layout] when the buttons run out)
+	func showing(_kind: String, _data: Array) -> void:
+		pass
+
+	## (the port's: the buttons ran out without the screen closing)
+	func ran_out() -> void:
+		pass
+
 
 const STOCK_MACH := 0x506654
 const STOCK_LAUN := 0x506674
@@ -1340,6 +1350,7 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 		var m := Flight.s8(w.mem8(base + 0xC))
 		if b == -2:
 			log.append(["list", 3])
+			hooks.showing("template", [])
 			var c := hooks.list(3, 0)
 			if c >= 0:
 				log.append(["template", c])
@@ -1350,6 +1361,7 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 				_arm_text_box(log, 0x1AE)
 				continue
 			log.append(["text", 0x1AF])
+			hooks.showing("machine", [rows])
 			var pick: Variant = _arm_pick(w, hooks, log, rows.size(), 6, 6, ListSort.MACHINE, rows, 0,
 					func(e): return null if w.mem8(STOCK_MACH + e) else 0x1B0)
 			if w.fault != "":
@@ -1430,6 +1442,7 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 				log.append(["text", 0x1B5])
 			log.append(["text", 0x1B2])
 			var rows: Array = (["remove"] if has else []) + ents
+			hooks.showing("slot", [rows, s])
 			var refuse := func(e):
 				if e is String:
 					return null
@@ -1479,6 +1492,7 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 				log.append(["text", 0x1A8])
 			var n := mags.size() + 1 + int(has)
 			log.append(["list", n])
+			hooks.showing("pocket", [has, mags])
 			var c := hooks.list(n, 0)
 			if c == -2:
 				continue
@@ -1506,6 +1520,7 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 					for _e in ents2:
 						log.append(["text", 0x1B7])
 					log.append(["text", 0x1B8])
+					hooks.showing("item", [ents2])
 					got = _arm_pick(w, hooks, log, ents2.size(), 7, 7, ListSort.ITEM98, ents2, 0,
 							func(e): return null if w.mem8(STOCK_AMMO + e) else 0x1B0)
 					if w.fault != "":
@@ -1527,7 +1542,145 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 			if hooks.shift_keys() == 0x18:
 				w.fault = "equipment_screen_pc98: the debug menu"
 				return log
+	hooks.showing("layout", [layout])
+	hooks.ran_out()
 	return log
+
+
+# --- the armament lists' rows (9D4:196F / 1F4E / 27B0; rules.arm_*_rows_pc98) -------------
+
+## A text's length in Shift-JIS bytes: ASCII and half-width katakana 1, the rest 2.
+static func sjis_len(t: String) -> int:
+	var n := 0
+	for i in t.length():
+		var c := t.unicode_at(i)
+		n += 1 if c < 0x80 or (c >= 0xFF61 and c <= 0xFF9F) else 2
+	return n
+
+
+## Borland's sprintf (0:33F5) as the rows use it (rules.c_sprintf): %[-][width] s / d / c,
+## widths in Shift-JIS bytes, %d signed 16 bits, %%; "%a" and the like copied as they are.
+## A %c of 0 (the string's end in C) gives U+E000, which slot_rows cuts at.
+static func c_sprintf(fmt: String, args: Array) -> String:
+	var out := ""
+	var ai := 0
+	var i := 0
+	while i < fmt.length():
+		var ch := fmt[i]
+		if ch != "%":
+			out += ch
+			i += 1
+			continue
+		var j := i + 1
+		var left := j < fmt.length() and fmt[j] == "-"
+		if left:
+			j += 1
+		var width := 0
+		while j < fmt.length() and fmt[j] >= "0" and fmt[j] <= "9":
+			width = width * 10 + int(fmt[j])
+			j += 1
+		var conv := fmt[j] if j < fmt.length() else ""
+		if conv == "%":
+			out += "%"
+		elif conv == "s" or conv == "d" or conv == "c":
+			var v: Variant = args[ai]
+			ai += 1
+			var t := ""
+			if conv == "s":
+				t = str(v)
+			elif conv == "d":
+				t = str(Flight.s16(int(v) & 0xFFFF))
+			else:
+				t = char(int(v) & 0xFF) if int(v) & 0xFF else "\uE000"
+			var pad := " ".repeat(maxi(0, width - sjis_len(t)))
+			out += t + pad if left else pad + t
+		else:
+			out += fmt.substr(i, j + 1 - i)
+		i = j + 1
+	return out
+
+
+static func _stock(w: Pd2World, base: int, i: int) -> int:
+	return w.mem8(0x506654 - 0x138 + base + i)
+
+
+static func _nm(names: Array, i: int) -> String:
+	return str(names[i]) if i < names.size() else ""
+
+
+## 9D4:196F, the machine list's rows (rules.arm_machine_rows_pc98); names: the name table
+## (TACTICSn's order: 288 + m the machines).
+static func machine_rows(w: Pd2World, k: int, names: Array) -> Array:
+	var out := []
+	for m in Equipment.machine_list(w, k):
+		var b: int = MACHS + 31 * m
+		var st := _stock(w, 0x138, m)
+		var q := Flight.s8(w.crew[16 * k + 9]) * w.mem8(b + 0x18)
+		q = int(q / 10.0) if q >= 0 else -int(-q / 10.0)
+		var vals := [_nm(names, 288 + m), w.mem8(b + 4), w.mem8(b + 5), w.mem8(b + 6), w.mem8(b + 7),
+			w.mem8(b + 8), w.mem8(b + 0x18), q, st]
+		if w.crew[16 * k + 3] == 0:
+			out.append(c_sprintf("%s%-17s%4d %4d %4d %2d:%1d %2d0%%(%2d) %2d%aFF", [("%a4F" if st == 0 else "%a7F")] + vals))
+		else:
+			out.append(c_sprintf("%-17s%4d %4d %4d %2d:%1d %2d0%%(%2d) %2d", vals))
+	return out
+
+
+static func _fig(v: int) -> String:
+	return c_sprintf("%4s", ["**"]) if v == 0xFF else c_sprintf("%4d", [v])
+
+
+## 9D4:1F4E, slot s's rows (rules.arm_slot_rows_pc98): the remove row first when the slot
+## holds a launcher, then MES 0x1B5 (row_fmt) per slot_list entry; the round columns +4 /
+## +5 read the launcher's first round; "DRMS"[4] is the table's NUL, which ends the row.
+## texts: [武器をはずす (DS:0x8B76), ○ (0x8FAE), × (0x8FB1)] (a translation's in the port's window).
+static func slot_rows(w: Pd2World, k: int, s: int, names: Array, row_fmt: String,
+		texts := ["武器をはずす", "○", "×"]) -> Array:
+	var out := []
+	if Flight.s8(w.mem8(UNITS + 55 * k + 0xF + 2 * s)) != -1:
+		out.append(c_sprintf("%30s%-46s", ["%a7F", texts[0]]))
+	var drms := [0x44, 0x52, 0x4D, 0x53, 0, 0x2D, 0x20, 0x2B]       # DS:0x5E07
+	for e in slot_list(w, k, s):
+		var l: int = e[0]
+		var a: int = e[1]
+		var L := func(f: int) -> int: return _lb(w, l, f)
+		var A := func(f: int) -> int: return _ab(w, a, f)
+		var a0 := Flight.s8(L.call(0xA))
+		var A0 := func(f: int) -> int: return _ab(w, a0, f)
+		var ls := _stock(w, 0x158, l)
+		var ast := _stock(w, 0x1B8, a)
+		var rnd := ""
+		if Flight.s8(A.call(0)) < 0:
+			rnd = c_sprintf("%-20s", [_nm(names, 352 + a)])
+		elif L.call(0xB) == 0xFF:
+			rnd = c_sprintf("%-14sx%2d", [_nm(names, 352 + a), Flight.s8(A.call(0))])
+		else:
+			rnd = c_sprintf("%-14sx%2d %2d", [_nm(names, 352 + a), Flight.s8(A.call(0)), ast])
+		var hand: int = (((L.call(7) & 0x1F) ^ 0x10) - 0x10 + (A.call(6) & 0x1F)) & 0xFF
+		var word: int = L.call(7) | L.call(8) << 8
+		var bits := Flight.s16((word << 6) & 0xFFFF) >> 11
+		var row := c_sprintf(row_fmt, ["%a4F" if ls == 0 or ast == 0 else "%a7F", _nm(names, l),
+			(L.call(4) + A.call(3)) & 0xFF, _fig(L.call(2)), (L.call(3) + A.call(1)) & 0xFF, _fig(L.call(5)),
+			(L.call(6) + A.call(2)) & 0xFF, A0.call(4), A0.call(5), -hand, bits,
+			Flight.s8(drms[(L.call(8) >> 2) & 7]), (L.call(8) >> 5) & 7, ls,
+			texts[1] if L.call(9) & 1 else texts[2], rnd])
+		var nul := row.find("\uE000")
+		out.append(row if nul < 0 else row.substr(0, nul))
+	return out
+
+
+## 9D4:27B0, the pocket items' / magazines' rows (rules.arm_item_rows_pc98): MES 0x1B7.
+static func item_rows(w: Pd2World, rounds: Array, names: Array, row_fmt: String) -> Array:
+	var out := []
+	for av in rounds:
+		var a: int = av
+		var A := func(f: int) -> int: return _ab(w, a, f)
+		var st := _stock(w, 0x1B8, a)
+		var cnt := "  --" if A.call(0) == 0xFF else c_sprintf("%4d", [Flight.s8(A.call(0))])
+		out.append(c_sprintf(row_fmt, ["%a4F" if st == 0 else "%a7F", _nm(names, 352 + a), cnt,
+			A.call(1), A.call(2), A.call(4), A.call(5), -(A.call(6) & 0x1F),
+			((A.call(6) | A.call(7) << 8) >> 5) & 0x1F, st]))
+	return out
 
 
 static func _leave_group(w: Pd2World, g: int, k: int, base: int) -> void:
