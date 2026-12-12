@@ -205,6 +205,13 @@ def brief_names(files):
     return [_str(ds, q) for q in ptrs]
 
 
+def brief_ranks(files):
+    """BRIEF3's 32 strings at the pointers DS:0x5D86 (its crew screen's ranks by +0xE & 0x1F:
+    ranks 0-15, then the branch pointers DS:0x5DA6 at 16-23 and other data's after)."""
+    ds = data_segment(files['BRIEF3.EXE'])
+    return [_str(ds, struct.unpack_from('<H', ds, 0x5D86 + 2 * i)[0]) for i in range(32)]
+
+
 def brief_data(files):
     """BRIEF3's DS:0x5DF0-0x5F3F ([0x5DF0, bytes]: every signed index): the signs "- +" (0x5E0C), the rank
     tables (AP 0x5E76, stats 0x5EB1, read at signed indices) for its pilot window."""
@@ -224,7 +231,7 @@ def export_shell(files, out):
         json.dump(doc, f, ensure_ascii=False)
 
 
-def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None):
+def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, branks=None):
     ds = data_segment(exe)
     s = SHIFT[part]
     mach = [ds[MACH - s + 31 * i: MACH - s + 31 * (i + 1)] for i in range(32)]
@@ -257,6 +264,7 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None):
         'exe_text': texts or {},
         'brief_names': bnames or [],
         'brief_data': bdata or [],
+        'brief_ranks': branks or [],
     }
     with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -379,9 +387,9 @@ def main():
     pal = gcp.palette_rgb(gcp.parse_header(by_name['HEX_G.GCP']))
     os.makedirs(os.path.join(a.out, 'tables'), exist_ok=True)
     os.makedirs(os.path.join(a.out, 'adv'), exist_ok=True)
-    texts, bnames, bdata = brief_texts(files), brief_names(files), brief_data(files)
+    texts, bnames, bdata, branks = brief_texts(files), brief_names(files), brief_data(files), brief_ranks(files)
     for part in PARTS:
-        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata)
+        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks)
         export_missions(part, by_name, a.out, pal)
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)

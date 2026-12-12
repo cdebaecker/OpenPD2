@@ -2039,6 +2039,84 @@ static func machine_window(w: Pd2World, k: int, names: Array, fmt: String, pocke
 	return out
 
 
+# --- the crew screen (14CD:C; rules.crew_screen_pc98) ---------------------------------------
+
+## 14CD:C: the crew screen's windows in drawing order, [[x, y, columns, rows (-1: a stale stack word,
+## class 3), [texts]], ...], and the face (crew +1); [] with w.fault set when the original
+## breaks (P1 / P13 off). mes: {MES id: text}; texts: [有, 無, ○, ×]; ranks: GameData.
+## adv_brief_ranks (32), raw_ranks the Japanese (the overflow test counts its bytes).
+static func crew_screen(w: Pd2World, k: int, names: Array, crew_names: Array, mes: Dictionary,
+		bd: Array, ranks: Array, texts: Array, raw_ranks: Array = []) -> Array:
+	var base := UNITS + 55 * k
+	var C := func(f: int) -> int: return _crew8(w, k, f)
+	var yn := func(b: int) -> String: return texts[0] if (C.call(8) >> b) & 1 else texts[1]
+	var wins := []
+	var m := Flight.s8(w.mem8(base + 0xC))
+	if m != -1:
+		var M := func(f: int) -> int: return w.mem8(MACHS + 31 * m + f)
+		var cls := Flight._machine_class(w, m)
+		if cls == 0:
+			var t := [str(mes[0x1BC])]
+			for p in 6:
+				t.append("\n")
+				var a := Flight.s8(w.mem8(base + 0x1B + 2 * p))
+				if M.call(0x17) <= p:
+					t.append(str(mes[0x1DD]))
+				elif a == -1:
+					t.append(str(mes[0x1BB]))
+				else:
+					t.append(fmt_1161(str(mes[0x1BA]), [_nm(names, 352 + a), Flight.s8(_ab(w, a, 0)), _ab(w, a, 1),
+						_ab(w, a, 2), _ab(w, a, 4), _ab(w, a, 5), -(_ab(w, a, 6) & 0x1F),
+						((_ab(w, a, 6) | _ab(w, a, 7) << 8) >> 5) & 0x1F], w))
+			wins.append([0, 0x100, 0x29, 7, t])
+		var n: int = [4, 3, 6, 0][cls]
+		var st := [str(mes[0x1BE])]
+		var drms := [0x44, 0x52, 0x4D, 0x53, 0, 0x2D, 0x20, 0x2B]       # DS:0x5E07
+		for sl in n:
+			st.append("\n")
+			var l := Flight.s8(w.mem8(base + 0xF + 2 * sl))
+			if l == -1:
+				st.append(str(mes[0x1BB]))
+				continue
+			var a := Flight.s8(w.mem8(base + 0x1B + 2 * (w.mem8(base + 0x10 + 2 * sl) & 0xF)))
+			var L := func(f: int) -> int: return _lb(w, l, f)
+			var R := func(f: int) -> int: return _round_byte(w, a, f)
+			var r0 := Flight.s8(R.call(0))
+			var rnd := c_sprintf("%-17s", [_nm(names, 352 + a)]) if r0 < 0 else c_sprintf("%-14sx%2d", [_nm(names, 352 + a), r0])
+			var word: int = L.call(7) | L.call(8) << 8
+			st.append(fmt_1161(str(mes[0x1BD]), [_nm(names, l), (L.call(4) + R.call(3)) & 0xFF, _fig(L.call(2)),
+				(L.call(3) + R.call(1)) & 0xFF, _fig(L.call(5)), (L.call(6) + R.call(2)) & 0xFF, R.call(4), R.call(5),
+				-((_s5(L.call(7)) + (R.call(6) & 0x1F)) & 0xFF), Flight.s16((word << 6) & 0xFFFF) >> 11,
+				Flight.s8(drms[(L.call(8) >> 2) & 7]), (L.call(8) >> 5) & 7, texts[2] if L.call(9) & 1 else texts[3], rnd], w))
+		wins.append([0, 0xA0, 0x47, n + 1 if cls < 3 else -1, st])
+		wins.append([0xF8, 0, 0x12, 6, [fmt_1161(str(mes[0x1BF]), [_nm(names, 288 + m), M.call(4), M.call(5), melee(w, k),
+			M.call(6), recon(w, k, 0), M.call(7), recon(w, k, 1), M.call(8)], w)]])
+	var nn := Flight.s8(C.call(0))
+	var nm: Array = crew_names[nn] if nn >= 0 and nn < crew_names.size() else ["", ""]
+	var t := []
+	var lv := [0x1C8, 0x1C7, 0x1C6, 0x1C5]
+	for i in 4:
+		var v := Flight.s8(C.call(0xA + i))
+		t += [str(mes[lv[i]]), fmt_1161(str(mes[0x1CA if v < 0 else 0x1C9]), [v, rank_next(w, k, i, bd)], w)]
+	t.append(fmt_1161(str(mes[0x1C4]), [yn.call(0)], w))
+	t.append(fmt_1161(str(mes[0x1C3]), [yn.call(1)], w))
+	t.append(fmt_1161(str(mes[0x1C2]), [str(nm[0]), yn.call(2)], w))
+	t.append(fmt_1161(str(mes[0x1C1]), [c_sprintf("%2s%-10s ", ["", str(nm[1])]), yn.call(3)], w))
+	var e := C.call(0xE) as int
+	var br := _nm(ranks, 16 + ((e >> 5) & 7)) + _nm(ranks, e & 0x1F)
+	var rr: Array = ranks if raw_ranks.is_empty() else raw_ranks      # (the original's bytes)
+	if sjis_len(_nm(rr, 16 + ((e >> 5) & 7)) + _nm(rr, e & 0x1F)) >= 16:   # a 16-byte local: P13
+		if not w.safe_hit("P13", "crew screen: a branch and rank text of 16 bytes or more"):
+			w.fault = "crew_screen_pc98: branch + rank of 16 bytes or more overflows 14CD:D4"
+			return []
+	var ap := max_ap(w, k)
+	if w.fault != "":
+		return []
+	t.append(fmt_1161(str(mes[0x1C0]), [br, ap, Flight.s8(C.call(9)), ap_next(w, k, bd)], w))
+	wins.append([0, 0, 0x1D, 9, t])
+	return [wins, Flight.s8(C.call(1))]
+
+
 static func _leave_group(w: Pd2World, g: int, k: int, base: int) -> void:
 	Action.group_drop_player_pc98(w, g, k)
 	w.mem_write(base, w.mem8(base) & 0xFB)

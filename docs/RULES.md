@@ -3619,6 +3619,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P9 | the opening's merge and the start's split (615:8, 615:15F7) | a group past 29 members (the 35‑byte record) is written into the next group's record; a transport the merge skips (it needs +2 bit 0 on both groups) keeps its pilots, and each start adds more | R | the members past 29 stay in the transport; the pilot stays in its group |
 | P10 | the air fight (ovseg 18 0x4D95) | as H6: no pair left while both groups live, it loops forever | R | the fight ends |
 | P11 | the reinforcements (ovseg 20 0x704) | as H3: a member that stays in its slot runs it forever | U | next slot |
+| P13 | the crew screen's rank line (BRIEF3 14CD:D4) | "%s%s" of the branch and rank (+0xE: BRIEF3's pointers DS:0x5D86 at & 0x1F, ranks 16 and up reading the branch table and the mission names after it) into a 16‑byte local: 16 bytes or more overwrite the frame | N (the shipped crews reach 14) | the text is shown whole |
 | P12 | the support request's unit list (ovseg 22 0x734) | as C2: more than 92 rows (members of groups 0–22 of types 3–5); the 93rd overwrites its own state array and runs past its 92‑pointer heap block | not counted per mission | the first 92 are listed |
 | P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 
@@ -4370,6 +4371,22 @@ of the plan screen on PC‑98:
       (132A:56B / 5AC: 2 when unit +1 & 3 = 2, else machine +7 / +8 plus the slots' loading
       rounds' +4 / +5 for slots whose state bits 4–5 are not 2), +7, +8; then for a class‑0
       machine " ポケット %3dカ所" (DS:0x8F0C) of +0x17.
+- **The crew screen** (BRIEF3 14CD:C; Plus Dash 0x46B040): display only, windows
+  FDC:977(1, x, y, columns, rows, 16, 1) drawn in turn, a click (181C:1B1) closes them
+  (`rules.crew_screen_pc98`, emulated 850 cases 0 bad, `verify_pc98_brief3.py crew`):
+  - with a machine: for a class‑0 one the pockets ((0, 0x100) **0x29** × 7; Plus Dash 0x2A):
+    MES 0x1BC, per pocket 0–5 "\n" and 0x1DD at or past machine +0x17, 0x1BB for none, else
+    0x1BA with the last field **(word +6 >> 5) & 0x1F** (Plus Dash: +7 & 0x1F); the slots
+    ((0, 0xA0) 0x47 × n + 1, n = 4 / 3 / 6 by class 0 / 1 / 2 (DS:0x9600); **class 3 reads the
+    table's fourth word, a stale stack word, for the rows and the count, and prints no slot**;
+    the port shows the title row); 0x1BE, per slot 0x1BB or 0x1BD as Plus Dash's (the round
+    columns of the slot's loading pocket, round −1 reading launcher 95's end); the machine
+    ((0xF8, 0) 0x12 × 6, MES 0x1BF as the armament's 0x1AD);
+  - the pilot ((0, 0) 0x1D × 9): as Plus Dash's (0x1C8 … 0x1C0, ranks 16AD:237–4A1 and
+    16AD:173, max AP 132A:C), the branch and rank from BRIEF3's pointer table DS:0x5D86 (32
+    entries: ranks 0–15, the branches at 16–23, mission names after; P13); the face (crew +1)
+    at (8, 8) (1629:D).
+  The MES texts are Plus Dash's. Order: pockets, slots, machine, pilot.
   - *Layout.* On opening: no machine → 0 for a ground crew (+3 = 0), else 2; a machine → 2
     for +3 = 1, else 0 for class nibble 0, else 1. After a machine pick: its class (0–3).
     Layout 0 draws slots 0–3, 1 slots 0–2, 2 slots 0–5, 3 none.

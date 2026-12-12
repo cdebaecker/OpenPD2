@@ -531,10 +531,44 @@ func _adv_advance() -> void:
 		_adv_arm_begin(int(hk.screens[0][1]))
 		return
 	_sortie_draw()
-	if not hk.screens.is_empty():
-		# the crew screen (14CD:C) is not drawn yet: Pd2.exe's data window reads its own
-		# tables (ranks, the AP table), not BRIEFn's
-		note_box(ui("UI_ADV_NOT_YET"))
+	if not hk.screens.is_empty() and hk.screens[0][0] == "profile":
+		_adv_crew(int(hk.screens[0][1]))
+
+
+func _adv_crew(c: int) -> void:
+	## BRIEFn's crew screen 14CD:C (Brief3.crew_screen) in Plus Dash's frames: its windows
+	## (flags 1, 16 px rows) in turn, the face at (8, 8); a click closes them. A class-3
+	## machine's slot window takes its rows from a stale stack word: the title row only here.
+	var raw := func(id: int) -> String: return GameData.base_raw(campaign, id, mission_index)
+	var mes := {}
+	for id in [0x1BA, 0x1BB, 0x1BC, 0x1BD, 0x1BE, 0x1BF, 0x1C0, 0x1C1, 0x1C2, 0x1C3, 0x1C4, 0x1C5, 0x1C6,
+			0x1C7, 0x1C8, 0x1C9, 0x1CA, 0x1DD]:
+		mes[id] = raw.call(id)
+	var bd: Array = GameData._raw_tables(campaign).get("brief_data", [])
+	var r := Brief3.crew_screen(w, c, GameData.adv_brief_names(campaign), names.crew, mes,
+		[int(bd[0]), Marshalls.base64_to_raw(bd[1])] if bd.size() == 2 else [0, PackedByteArray()],
+		GameData.adv_brief_ranks(campaign), [GameData.exe_text(campaign, 0x50CBB3), GameData.exe_text(campaign, 0x50CBB6),
+		GameData.exe_text(campaign, 0x5158A8), GameData.exe_text(campaign, 0x5158AC)],
+		GameData._raw_tables(campaign).get("brief_ranks", []))
+	if r.is_empty():
+		show_line("[color=red]%s[/color]" % w.fault, true)
+		w.fault = ""
+		return
+	var hold := Control.new()
+	hold.size = Vector2(MAIN_W, MAIN_H)
+	hold.mouse_filter = Control.MOUSE_FILTER_STOP
+	sortie_panel.add_child(hold)
+	for e in r[0]:
+		var gw := GameWindow.text_window(int(e[0]), int(e[1]), int(e[2]), maxi(int(e[3]), 1), 1)
+		gw.waits = false
+		gw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hold.add_child(gw)
+		gw.print_text("".join(e[4]))
+		if int(e[1]) == 0 and int(e[0]) == 0:
+			gw.blit("%s/images/face/%02d.bmp" % [GameData.ROOT, int(r[1])], 8, 8)
+	hold.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed:
+			hold.queue_free())
 
 
 func _adv_log(log: Array) -> void:

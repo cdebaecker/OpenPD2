@@ -113,6 +113,22 @@ func adv_brief_names(campaign: String) -> Array:
 	return out
 
 
+## BRIEF3's crew-screen ranks (tables/adv<n>.json "brief_ranks", the 32 pointers DS:0x5D86):
+## 0-15 Pd2.exe's ranks, 16-23 its branches (translated as _adv_name), the rest as they are.
+func adv_brief_ranks(campaign: String) -> Array:
+	var key := campaign + ":ranks:" + language
+	if _tables.has(key):
+		return _tables[key]
+	var raw: Array = _raw_tables(campaign).get("brief_ranks", [])
+	var out := []
+	for i in raw.size():
+		var ja: String = raw[i]
+		var k := "rank.%d" % i if i < 16 else ("branch.%d" % (i - 16) if i < 24 else "")
+		out.append(_adv_name(k, ja) if k != "" and ja != "" and language != "ja" else ja)
+	_tables[key] = out
+	return out
+
+
 func _adv_name(k: String, ja: String) -> String:
 	var tr := _translated("names", "adv." + k)
 	if tr != "":
@@ -165,6 +181,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"ammo_pc98": _join(doc.get("ammo_pc98", [])),
 			"brief_names": doc.get("brief_names", []),
 			"brief_data": doc.get("brief_data", []),
+			"brief_ranks": doc.get("brief_ranks", []),
 		}
 		_tables[campaign] = t
 	return _tables[campaign]
