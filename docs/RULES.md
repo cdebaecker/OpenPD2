@@ -4244,8 +4244,25 @@ target, a direction (eight rows; an answer above 7 is stored without the arrow) 
   map (x 8–0x16F, y 0x20–0x187); the cell under it is framed; the right button cancels
   (the cell is still returned, unused), the left picks it — except on the block's own cell
   (+0x95, +0x97), where the left button does nothing.
-- *The flash* (474:158F) blinks the new direction's arrow on a timer until a click: no
-  state, left as a stand‑in.
+- *The flash* (474:158F, read): two boxes (from (0xB0, 0x50)) XORed in colour 15 (filled)
+  every 8 ticks until a click, erased if shown — Plus Dash's 0x445750; the direction's two
+  bars are Plus Dash's (0x444730's table).
+- *Its windows* (read, drawn in Plus Dash's frames): on entry plan_gb.gcp at (0x178, 0xF0)
+  (plan_gc.gcp put back on leaving), the panel, the title DS:0x62C6 at (0x188, 0x18). The
+  lists at Plus Dash's places: groups (0x1F8, 0xE0) 12 columns "%s%-12s%s" (%a7F for 0 2 4,
+  %aEF for 6 8 10, %aCF the others), names (0x148, 0xE0) "%-15s", types (0x178, 0xE0)
+  "%-28s", times (0x178, 0xE0) "%-5s" of FDC:13CE, directions DS:0x6298 (0x178, 0xE0) 4.
+  A direction: a saving window (1, 0xA8, 0x48, 0x12 × 9 of 16 px), the camera's cell
+  flashed (474:1522: XOR 15 four times, 3 ticks apart), MMAPq at (0xB0, 0x50), the list.
+  A site (474:167B): the same window (8 px rows, flags 2), the site +0x1F marked (a colour‑7
+  box (2x + 0xAE, 2y + 0x4E)–(2x + 0xB4, 2y + 0x54); **+0x1F out of 0–7 reads past the
+  table**: the port marks nothing), the names' list (0x178, 0xE0) 8 kept up while asking;
+  a pick takes the mark off, flashes the site, marks it and asks FDC:4A7(DS:0x8533 「この地点
+  でよろしいですか」, 0): yes sets +0x1F, **no keeps the mark on the site picked** (Plus Dash
+  puts it back on +0x1F) and lists again; −2 leaves. The target picker's frame is a filled
+  XOR in colour 7 under the pointer; a pick draws 16 closing steps (outlines k shrunk, the
+  ones 4 behind erased, a tick per two). The pointer shape changes (0x190 / 0x16C) are not
+  copied.
 
 **The formation part** (615:8 itself; `rules.sortie_screen_pc98`, emulated 1960 cases,
 `verify_pc98_brief3.py screen`, the whole screen run with scripted buttons: the join, the drop,

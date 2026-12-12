@@ -133,7 +133,50 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
+var _hover: Variant = null      # BRIEFn 474:A5E: the cell under the pointer, framed (XOR 7)
+var _closing: Variant = null    # its closing frames after a pick: [x, y, step]
+
+
+func _pick_cell(p: Vector2) -> Vector2i:
+	## 474:A5E: the pointer kept on the map (181C:296: x 8-0x16F, y 0x20-0x187), its cell
+	return Vector2i((clampi(int(p.x), 8, 0x16F) - 8) / 24, (clampi(int(p.y), 0x20, 0x187) - 0x20) / 24)
+
+
+func _close_frames(c: Vector2i) -> void:
+	## 474:A5E's pick: sixteen steps k, a tick's wait before each odd one, an outline (XOR 7)
+	## shrunk by k drawn (k < 12) and the one shrunk by k - 4 drawn again (gone)
+	for k in range(0, 16, 2):
+		_closing = [c.x, c.y, k]
+		queue_redraw()
+		if not is_inside_tree():
+			return
+		await get_tree().create_timer(1.0 / 56.4).timeout
+	_closing = null
+	queue_redraw()
+
+
 func _gui_input(ev: InputEvent) -> void:
+	if not pc98.is_empty() and asking_cell and orders == "open":
+		# 474:A5E holds the pointer on the map: the cell under it framed, the right button
+		# cancels, the left picks (not the block's own cell)
+		if ev is InputEventMouseMotion:
+			var c := _pick_cell(ev.position)
+			if _hover != c:
+				_hover = c
+				queue_redraw()
+			return
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			accept_event()
+			var c := _pick_cell(ev.position)
+			_hover = null
+			if ev.button_index == MOUSE_BUTTON_RIGHT:
+				cell_pressed.emit(Vector2i(-1, -1))
+			elif c != Vector2i(battle.w.ds16(0x50AD95), battle.w.ds16(0x50AD97)):
+				_close_frames(c)
+				cell_pressed.emit(c)
+			else:
+				_hover = c
+			return
 	if not (ev is InputEventMouseButton and ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]):
 		return
 	accept_event()
@@ -266,6 +309,18 @@ func _draw() -> void:
 		var fx: int = cell_frame[0] * 24 + 9
 		var fy: int = cell_frame[1] * 24 + 0x21
 		_xor([[fx, fy, fx + 0x16, fy + 0x16, 2], [fx + 2, fy + 2, fx + 0x14, fy + 0x14, 2]], 15)
+	if _hover != null and asking_cell:
+		var hx: int = _hover.x * 24 + 9
+		var hy: int = _hover.y * 24 + 0x21
+		_xor([[hx, hy, hx + 0x16, hy + 0x16, 2]], 7)
+	if _closing != null:
+		var cx: int = _closing[0] * 24 + 9
+		var cy: int = _closing[1] * 24 + 0x21
+		var k: int = _closing[2]
+		var rs := []
+		for d in range(maxi(k - 4 + 1, 0), mini(k, 11) + 1):
+			rs.append([cx + d, cy + d, cx + 0x16 - d, cy + 0x16 - d, 1])
+		_xor(rs, 7)
 	if _flash != null and _flash_on:
 		var fx: int = _flash[0] * 0x18 + 9
 		var fy: int = _flash[1] * 0x18 + 0x21
@@ -356,6 +411,13 @@ func _text_rows(f: Font) -> Array:
 var flashed := false            # the camera cell's flash done for this picker
 var _flash: Variant = null      # [x, y] of the cell while it flashes
 var _flash_on := false
+
+
+func flash_cell(x: int, y: int) -> void:
+	## BRIEFn 474:CD7 / 1522: a cell XORed in colour 15 four times, 3 ticks apart
+	var f := flashed
+	await flash_camera(x, y)
+	flashed = f
 
 
 func flash_camera(x: int, y: int) -> void:

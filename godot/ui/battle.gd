@@ -408,7 +408,8 @@ func _adv_plan_begin() -> void:
 	## BRIEFn's main loop (BRIEF3 1940:3FA): the entry 36D:1 (done by the boot the first time;
 	## again after the sortie screen's back), DS:0x4873 = 1, the plan screen 474:8
 	w.ds[0x94] = 1                          # (DS:0x4873, the block's +0x94)
-	plan_st = {"mode": "page", "k": 0, "g": 0, "ask": null, "i": 0, "j": 0}
+	plan_st = {"mode": "page", "k": 0, "g": 0, "ask": null, "i": 0, "j": 0,
+		"adv": {"marker": null, "last": -1, "tgt": ""}}
 	_fade_now(0)
 	_plan_view_open()
 	_plan_draw()
@@ -455,10 +456,12 @@ func _adv_plan_region(i: int) -> void:
 			plan_st.k = i
 			plan_st.j = 0
 		4:
-			note_box(ui("UI_ADV_NOT_YET"))       # (the editor's drawing is not wired yet)
-			plan_st.mode = "page"
-			plan_st.k = 0
-			plan_st.j = 0
+			# 474:163: plan_gb.gcp at (0x178, 0xF0), group 0's panel (474:CD7), the title
+			# DS:0x62C6 at (0x188, 0x18); its six regions DS:0x8408 (Plus Dash's) until a leave
+			plan_st.mode = "orders"
+			plan_st.g = 0
+			plan_st.ask = null
+			_adv_show(0)
 		5:
 			plan_st.mode = "list"
 			if plan_view:
@@ -522,6 +525,58 @@ func _adv_page_text(id: int, cut: int) -> String:
 	if cut >= 0:
 		raw = "@".join(raw.split("@").slice(0, cut + 1))
 	return GameData.format_text(raw, []).replace("@", "").strip_edges()
+
+
+func _adv_show(g: int) -> void:
+	## 474:CD7's state (Brief3.plan_show) when the editor shows group g: by the type's kind,
+	## 0 the target cell (+0x1A, +0x1B) flashed four times (XOR 15, 3 ticks apart) then kept
+	## framed and "%2d-%2d" printed, unless g was the group drawn last (DS:0x844C; the frame
+	## DS:0x8444); 1-3 the direction's (DS:0x6298) or site's (DS:0x62DE) name, the frame taken
+	## away; 4 "%10s" of nothing; above 4 the frame taken away and the target's window not
+	## printed (what it showed stays)
+	var v: Dictionary = plan_st.adv
+	var k := Plan.kind(w, g)
+	if k == 0:
+		if v.last != g:
+			var x := Flight.s8(Flight.gb(w, g, 0x1A))
+			var y := Flight.s8(Flight.gb(w, g, 0x1B))
+			v.marker = null
+			v.tgt = "%2d-%2d" % [x, y]
+			v.last = g
+			if plan_view and not _headless():
+				plan_view.cell_frame = null
+				await plan_view.flash_cell(x, y)
+			v.marker = [x, y]
+			if plan_view and plan_st.mode == "orders":
+				plan_view.cell_frame = v.marker
+				plan_view.queue_redraw()
+			return
+	elif k >= 1 and k <= 3:
+		v.marker = null
+		var names := SaveFiles.choice_texts(Plan.DIRECTIONS if k == 1 else Plan.SITE_NAMES)
+		var i := Flight.s8(Flight.gb(w, g, 0x1F))
+		v.tgt = names[i] if i >= 0 and i < names.size() else ""
+	elif k == 4:
+		v.tgt = ""
+	else:
+		v.marker = null
+	v.last = g
+
+
+func _adv_clock(t: int) -> String:
+	## FDC:13CE(t, DS:0x135): the clock of a time
+	var head: PackedByteArray = w.static_mem[0x506638]
+	return Brief3.clock(t, head[0x135 - 0x11C] | head[0x136 - 0x11C] << 8)
+
+
+func _adv_plan_leave() -> void:
+	## 474:163's leave (part 3's orders hooks are all -1): the frame taken away, the group drawn
+	## last forgotten, plan_gc.gcp put back; 474:8 shows page A
+	plan_st.adv.marker = null
+	plan_st.adv.last = -1
+	plan_st.mode = "page"
+	plan_st.k = 0
+	plan_st.j = 0
 
 
 func _adv_heading(ja: String) -> String:
@@ -1653,15 +1708,25 @@ func _plan_orders_view() -> void:
 	mk.call(0x188, 0x106, 28, 0x05, plan_type_name(g))
 	var rq: GameWindow = _plan_win(0x188, 0x154, 28, 3, 16, false)
 	var reqs := Plan.requirements(w, g)
+	if w.pc98:
+		# (474:CD7: texts type x 9 + i x 3 + 0x31 of the shown ones, the group window's test)
+		reqs = []
+		for i in 3:
+			if Brief3._req_ok(w, g, t, i):
+				reqs.append(t * 9 + i * 3 + 0x31)
 	var rt := ""
 	for i in reqs.size():
 		rt += mes(reqs[i]) + ("\n" if i < 2 and i < reqs.size() - 1 else "")
 	rq.print_text(rt)
 	mk.call(0x188, 0x116, 19, 0x05, mes(0xC1 + t))
-	mk.call(0x230, 0x116, 5, 0x75, plan_time(time), false)
+	mk.call(0x230, 0x116, 5, 0x75, _adv_clock(time) if w.pc98 else plan_time(time), false)
 	mk.call(0x188, 0x136, 17, 0x05, mes(0xD1 + t))
 	var tg := plan_target(g)
-	if Plan.kind(w, g) == 0:
+	if w.pc98:
+		tg = plan_st.adv.tgt
+		plan_view.cell_frame = plan_st.adv.marker
+		plan_view.page_title = plan_exe(Plan.ORDERS_TITLE)     # (DS:0x62C6 at (0x188, 0x18))
+	elif Plan.kind(w, g) == 0:
 		tg = "%2d-%2d" % [Flight.s8(Flight.gb(w, g, 0x1A)), Flight.s8(Flight.gb(w, g, 0x1B))]
 		plan_view.cell_frame = [Flight.s8(Flight.gb(w, g, 0x1A)), Flight.s8(Flight.gb(w, g, 0x1B))]
 	mk.call(0x218, 0x136, 10, 0x75, tg, false)
@@ -1699,7 +1764,11 @@ func _plan_map_window(hold: Control) -> GameWindow:
 	mw._layout()
 	mw.waits = false
 	mw.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mw.blit("%s/%s/images/mmap/%02d.bmp" % [GameData.ROOT, campaign, Debrief.chunk(w) - 1], 8, 8)
+	# (BRIEFn 474:163 / 167B: MMAPq picture DS:0x121 - 1 at (0xB0, 0x50))
+	var mi := w.mem8(0x50663D) - 1 if w.pc98 else Debrief.chunk(w) - 1
+	if w.pc98:
+		mw.pal16 = plan_view.pc98             # (BRIEFn's palette DS:0x854C)
+	mw.blit("%s/%s/images/mmap/%02d.bmp" % [GameData.ROOT, campaign, mi], 8, 8)
 	hold.add_child(mw)
 	plan_view.add_child(hold)
 	if not plan_view.flashed:
@@ -1743,6 +1812,8 @@ func _plan_direction_blink(v: int) -> void:
 	var g: int = plan_st.g
 	_plan_blink(hold, mw, DIRECTION_BARS[v], func():
 		Flight.setgb(w, g, 0x1F, v)
+		if w.pc98:
+			_adv_show(g)
 		plan_st.ask = null)
 
 
@@ -1758,6 +1829,8 @@ func _plan_site_window(a: Array) -> void:
 	var base: int = a[3]
 	var blinking: bool = a.size() > 4 and a[4] == "blink"
 	var cur: int = a[2] if a[2] >= 0 and not blinking else Flight.s8(Flight.gb(w, g, 0x1F))
+	if w.pc98 and a.size() > 5 and a[4] == "mark":
+		cur = a[5]               # (474:167B: after a "no" the mark stays on the site picked)
 	var hold := Control.new()
 	hold.size = Vector2(PlanView.W, PlanView.H)
 	hold.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1803,7 +1876,11 @@ func _plan_site_window(a: Array) -> void:
 		wins[1].chosen.connect(func(v: int):
 			if v == 0:
 				Flight.setgb(w, g, 0x1F, a[2])
+				if w.pc98:
+					_adv_show(g)
 				plan_st.ask = null
+			elif w.pc98:
+				plan_st.ask = ["site", a[1], -1, base, "mark", a[2]]
 			else:
 				plan_st.ask = ["site", a[1], -1, base]
 			_plan_draw())
@@ -1963,15 +2040,24 @@ func _plan_ask_apply(kind: String, row_v: int) -> void:
 	var g: int = plan_st.g
 	match kind:
 		"group":
+			if w.pc98 and row_v != g:
+				_adv_show(row_v)
 			plan_st.g = row_v
 		"name":
 			if row_v != Flight.gb(w, g, 0):
 				Flight.setgb(w, g, 0, row_v)
+				if w.pc98:
+					_adv_show(g)
 		"type":
 			if row_v != Flight.gb(w, g, 0x21) & 15:
 				Plan.set_type(w, g, row_v)
+				if w.pc98:
+					plan_st.adv.last = -1      # (474:163: a new type forgets the group drawn last)
+					_adv_show(g)
 		"time":
 			Plan.set_time(w, g, row_v)
+			if w.pc98:
+				_adv_show(g)
 		"direction":
 			if row_v != Flight.s8(Flight.gb(w, g, 0x1F)):
 				if plan_view and not auto_react and not _headless():
@@ -1988,9 +2074,19 @@ func _plan_order_region(i: int) -> void:
 	var g: int = plan_st.g
 	match i:
 		0:
-			_plan_leave()
+			if w.pc98:
+				_adv_plan_leave()
+			else:
+				_plan_leave()
 		1:
 			plan_st.ask = ["group", Plan.rows_groups(w)]
+			if w.pc98:
+				# 474:163: groups 0-22 with +2 bit 0, the odd ones below 12 left out
+				var rows := []
+				for h in 23:
+					if Flight.gb(w, h, 2) & 1 and (h >= 12 or h % 2 == 0):
+						rows.append(h)
+				plan_st.ask = ["group", rows]
 		2:
 			plan_st.ask = ["name", range(Plan.NAMES)]
 		3:
@@ -2009,6 +2105,17 @@ func _plan_order_region(i: int) -> void:
 func _plan_cell(c: Vector2i) -> void:
 	## 0x4459E0: a cell of the 15 x 15 grid, not the camera point's
 	if plan_st.ask == null or plan_st.ask[0] != "cell":
+		return
+	if w.pc98:
+		# 474:A5E: the right button cancels (c -1), the left picks a cell but the block's own
+		# (the view checked it); a pick forgets the group drawn last
+		if c.x >= 0:
+			Flight.setgb(w, plan_st.g, 0x1A, c.x)
+			Flight.setgb(w, plan_st.g, 0x1B, c.y)
+			plan_st.adv.last = -1
+			_adv_show(plan_st.g)
+		plan_st.ask = null
+		_plan_draw()
 		return
 	if c.x < 15 and c.y < 15 and (c.x != w.ds16(0x50AD95) or c.y != w.ds16(0x50AD97)):
 		Flight.setgb(w, plan_st.g, 0x1A, c.x)
