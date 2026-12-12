@@ -4384,6 +4384,36 @@ of the plan screen on PC‑98:
   prints none). A +0x1F outside 0–7 copies other data, a long one past the buffer. **No
   shipped MES 0xE1 + type uses its arguments** (PC‑98 or Plus Dash): the place and the rest
   are never seen; the checks use a test format.
+- **The plan screen** (BRIEF3 474:8, before the sortie screen; Plus Dash 0x443F60): BRIEFn's
+  main loop (1940:3FA) runs the entry 36D:1, sets DS:0x4873 = 1, runs 474:8, then 615:8; the
+  sortie screen's back (result 2) goes round the loop again (the entry re-reads the record:
+  the block's +0x95 .. +0xF4 and DS:0x135 come back from it), its abort leaves (0x81). 474:8
+  draws PLAN_G, the palette DS:0x854C, the mission's name (DS:0x5E79 by DS:0x121) at (0x38,
+  0xA), SMAPq picture DS:0x121 − 1 at (8, 0x20), page A; then regions DS:0x83A4 (Plus Dash's
+  places, plus a version corner): 0–3 the pages A–D, 4 the plan editor (474:163) then page A,
+  5 the plans' list, 6 done, 7 the area maps (474:1955: AMAPq (mission − 1) × 4 + i at (0x30,
+  0x48), next / back wrapping over four, close), 8 the version line (DS:0x8350, "…BRIEFING for
+  **Canpaign1** Version 1.0 96/03/25…" in every part's BRIEF3), 9 "XMS : USE" / "XMS :
+  unUSE" by DS:0x5E35 (the start's XMS check; the port has none: 0, unUSE).
+  - *The pages* (`rules.plan_page_steps_pc98`, from the emulated PLAN_PAGES_PC98): the MES
+    texts print into the body window, **each '@' in a text a click wait** (1245:3); the small
+    map's window (1, 0xA8, 0x48, …) saves what is under it and 1245:629 puts it back (the map
+    and its lines are gone at 'map_close'). Blinks, 8 ticks a phase until a click or key: the
+    hexes (36D:290) 7 × 7 boxes black and DS:0x8A (always 15) by turns; the area (36D:3AC) a
+    box with op 4 (XOR, fill by the item's last argument); mission 2's cell (401:3D9) an XOR
+    outline; an odd count drawn once more. The lines (FDC:15FE, `rules.pc98_dotted_line`,
+    emulated 1500 cases 0 bad `dots`): max(|dx|, |dy|) / step 2 × 2 dots in colour 7, the end
+    left out, each at FDC:1438's Bresenham point i × step, a wait FDC:906(1, 1) between dots.
+  - *The plans' list* (474:133B, `rules.plan_list_pc98`, emulated 1500 cases 0 bad `plist`):
+    the groups 0, 2, …, 10, 12–19 **sorted by +0x1D with BRIEF3's exchange sort 166E:9 (each
+    i against every later j, swapped on > 0: not stable; equal times come out in its order)**,
+    then each with +2 bit 0: MES 0xF1 + (+0x21 & 0xF) through 1161:8 of the clock, the name,
+    the sign, the place and +0x20 × 5. The place by the type's +0x1A: 0 "%d-%d" (not "%2d"),
+    1 the direction pointer (spaces kept), 2–3 the site; **above 3 the pointer is not set:
+    the last listed group's place, or an unset frame word before any** (the port: nothing).
+  - *The clock* (FDC:13CE, `rules.pc98_clock`, emulated 3000 cases 0 bad `clock`): (t + d) ×
+    5 minutes in 16 bits signed, hour trunc / 60 then mod 24 from 24 on, digits + '0' into a
+    static "00:00" (a negative time writes other bytes, a 0 ending the text).
 - **The crew screen** (BRIEF3 14CD:C; Plus Dash 0x46B040): display only, windows
   FDC:977(1, x, y, columns, rows, 16, 1) drawn in turn, a click (181C:1B1) closes them
   (`rules.crew_screen_pc98`, emulated 850 cases 0 bad, `verify_pc98_brief3.py crew`):

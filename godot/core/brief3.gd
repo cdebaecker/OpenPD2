@@ -937,6 +937,193 @@ static func _button(w: Pd2World, hooks: Hooks, st: Dictionary, b: int, log: Arra
 	return null
 
 
+# --- the plan screen (474:8): pages, the plans' list, the clock ------------------------
+
+## FDC:1438 (rules.pc98_line_point): the point n Bresenham steps from (x1, y1) to (x2, y2).
+static func line_point(x1: int, y1: int, x2: int, y2: int, n: int) -> Array:
+	var dx := Flight.s16((x2 - x1) & 0xFFFF)
+	var dy := Flight.s16((y2 - y1) & 0xFFFF)
+	var sx := -1 if dx < 0 else 1
+	var sy := -1 if dy < 0 else 1
+	var ax := absi(dx)
+	var ay := absi(dy)
+	var x := x1
+	var y := y1
+	if ax > ay:
+		var e := -ax
+		for i in n:
+			x += sx
+			e += 2 * ay
+			if e >= 0:
+				y += sy
+				e -= 2 * ax
+	else:
+		var e := -ay
+		for i in n:
+			y += sy
+			e += 2 * ax
+			if e >= 0:
+				x += sx
+				e -= 2 * ay
+	return [x & 0xFFFF, y & 0xFFFF]
+
+
+## FDC:15FE (rules.pc98_dotted_line): max(|dx|, |dy|) / step dots, the end left out; their
+## top-left corners (each a size x size box).
+static func dotted_line(x1: int, y1: int, x2: int, y2: int, step: int, size: int) -> Array:
+	var dx := absi(Flight.s16((x1 - x2) & 0xFFFF))
+	var dy := absi(Flight.s16((y1 - y2) & 0xFFFF))
+	var m := dx if dx > dy else dy
+	var n := int(m / step) if step else 0
+	var out := []
+	for i in n:
+		out.append(line_point(x1, y1, x2, y2, (i * step) & 0xFFFF))
+	return out
+
+
+## FDC:13CE (rules.pc98_clock): "HH:MM" of (t + d) x 5 minutes, 16-bit signed; the hour mod
+## 24 from 24 on; digits as bytes (a negative time gives other bytes; a 0 ends the text).
+static func clock(t: int, d: int) -> String:
+	var c := Flight.s16(((t + d) * 5) & 0xFFFF)
+	var h := int(c / 60.0) if c >= 0 else -int(-c / 60.0)
+	var m := c - h * 60
+	if h >= 24:
+		h %= 24
+	var out := ""
+	for b in [_digit_hi(h), _digit_lo(h), 0x3A, _digit_hi(m), _digit_lo(m)]:
+		if b == 0:
+			break
+		out += char(b)
+	return out
+
+
+static func _tdiv(a: int, b: int) -> int:
+	return int(a / b) if a >= 0 else -int(-a / b)
+
+
+static func _digit_hi(v: int) -> int:
+	return (_tdiv(v, 10) + 0x30) & 0xFF
+
+
+static func _digit_lo(v: int) -> int:
+	return (v - _tdiv(v, 10) * 10 + 0x30) & 0xFF
+
+
+## 166E:9 (rules.pc98_exchange_sort): each i against every later j, swapped when
+## cmp(a[i], a[j]) > 0.
+static func exchange_sort(items: Array, cmp: Callable) -> Array:
+	var a := items.duplicate()
+	for i in a.size() - 1:
+		for j in range(i + 1, a.size()):
+			if int(cmp.call(a[i], a[j])) > 0:
+				var t: Variant = a[i]
+				a[i] = a[j]
+				a[j] = t
+	return a
+
+
+const LIST_GROUPS := [0, 2, 4, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19]
+
+
+## 474:133B, the plans' list (rules.plan_list_pc98): [group, text] for the listed groups
+## (+2 bit 0) sorted by +0x1D (signed), each MES 0xF1 + (+0x21 & 0xF) of the clock (base:
+## DS:0x135), the name and sign (names / signs by +0 / +1), the place (the type's +0x1A: 0
+## "%d-%d", 1 the direction, 2-3 the site; above 3 the last listed group's, or `stale`)
+## and +0x20 x 5.
+static func plan_list(w: Pd2World, mes: Dictionary, names: Array, signs: Array, dirs: Array,
+		sites: Array, base: int, stale := "") -> Array:
+	var cmp := func(a: int, b: int) -> int:
+		var ta := Flight.s16(Flight.gb(w, a, 0x1D) | Flight.gb(w, a, 0x1E) << 8)
+		var tb := Flight.s16(Flight.gb(w, b, 0x1D) | Flight.gb(w, b, 0x1E) << 8)
+		return 1 if ta > tb else (0 if ta == tb else -1)
+	var out := []
+	var place := stale
+	for g in exchange_sort(LIST_GROUPS, cmp):
+		if not Flight.gb(w, g, 2) & 1:
+			continue
+		var typ := Flight.gb(w, g, 0x21) & 0xF
+		var kind := _rec(w, 6 + 0x1C * typ + 0x1A)
+		if kind == 0:
+			place = c_sprintf("%d-%d", [Flight.s8(Flight.gb(w, g, 0x1A)), Flight.s8(Flight.gb(w, g, 0x1B))])
+		elif kind <= 3:
+			var i := Flight.s8(Flight.gb(w, g, 0x1F))
+			place = (_nm(dirs, i) if kind == 1 else _nm(sites, i)) if i >= 0 else ""
+		var t := Flight.s16(Flight.gb(w, g, 0x1D) | Flight.gb(w, g, 0x1E) << 8)
+		out.append([g, fmt_1161(str(mes.get(0xF1 + typ, "")), [clock(t, base), _nm(names, Flight.gb(w, g, 0)),
+			_nm(signs, Flight.gb(w, g, 1)), place, Flight.s8(Flight.gb(w, g, 0x20)) * 5], w)])
+	return out
+
+
+## Part 3's plan pages (rules.PLAN_PAGES_PC98, emulated in verify_pc98_brief3 pages): by
+## mission, pages A-D, the drawing in order.
+const _P3M1_LINES := [[0x38, 0x46, 0x02, 0x5C], [0x14, 0x56, 0x24, 0x02], [0x3A, 0x38, 0x30, 0x02],
+	[0x4C, 0x38, 0x76, 0x02], [0x4C, 0x42, 0x8C, 0x08], [0x4C, 0x48, 0x8C, 0x1E],
+	[0x4C, 0x50, 0x8C, 0x86], [0x42, 0x52, 0x34, 0x8C], [0x38, 0x50, 0x02, 0x74]]
+const _P3M2_POINTS := [[0x28, 0x11], [0x3A, 0x12], [0x3A, 0x1C]]
+const PAGES := {
+	1: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x128], ["text", 0x129]],
+		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123], ["map"], ["area", 0x1C, 0x1C, 0x27, 0x2A, 0xC, 2],
+			["text", 0x124], ["lines", _P3M1_LINES], ["text", 0x125], ["map_close"], ["text", 0x126]],
+		[["title", "敵兵力"], ["text", 0x127]],
+	],
+	2: [
+		[["title", "状況"], ["text", 0x120], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x12A], ["text", 0x12B], ["map"], ["area", 0x1A, 2, 0x25, 0xD, 7, 2],
+			["area", 0x24, 0x16, 0x33, 0x25, 7, 2], ["text", 0x12C], ["text", 0x12D], ["text", 0x12E],
+			["text", 0x12F], ["points", _P3M2_POINTS], ["text", 0x130], ["points", _P3M2_POINTS], ["map_close"]],
+		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123], ["map"], ["points", _P3M2_POINTS],
+			["text", 0x124], ["map_close"], ["text", 0x125], ["cell", 5, 9, 7, 1], ["text", 0x126],
+			["cell", 6, 9, 7, 1], ["text", 0x127], ["cell", 6, 0xA, 7, 1], ["text", 0x128]],
+		[["title", "敵兵力"], ["text", 0x129]],
+	],
+	3: [
+		[["title", "状況"], ["text", 0x121], ["text", 0x122]],
+		[["title", "目的"], ["text", 0x125], ["map"], ["points", [[0x43, 0x3C], [0xA, 0x41]]],
+			["text", 0x126], ["text", 0x127],
+			["points", [[9, 0x24], [0x19, 0x23], [0x29, 0x1F], [7, 0x2F], [0x1E, 0x30], [0x32, 0x29],
+				[0x24, 0x3E], [0x3D, 0x32]]], ["map_close"], ["text", 0x128]],
+		[["title", "敵兵力"], ["text", 0x124]],
+		[["title", "敵兵力"], ["text", 0x123]],
+	],
+}
+
+
+## A plan page at each wait (rules.plan_page_steps_pc98): [{"title", "texts" ([MES id, cut]:
+## cut -1 the whole text, else up to its cut-th '@'), "views" (["map"]: the small map's window
+## and picture; ["dots", [[x, y], ..]]: a line's 2 x 2 dots, colour 7), "blink" (the wait:
+## ["wait"] a '@' in a text, ["points", pairs], ["area", x1, y1, x2, y2, colour, fill],
+## ["cell", col, row, colour, mode]; null the end)}]. "map_close" puts back what the map's
+## window saved (the map and its dots are gone). ats: {MES id: its '@' count}.
+static func page_steps(mission: int, page: int, ats := {}) -> Array:
+	var steps := []
+	var title := ""
+	var texts := []
+	var views := []
+	for it in PAGES.get(mission, [[], [], [], []])[page]:
+		match str(it[0]):
+			"title":
+				title = it[1]
+			"text":
+				for j in int(ats.get(int(it[1]), 0)):
+					steps.append({"title": title, "texts": texts + [[it[1], j]], "views": views, "blink": ["wait"]})
+				texts = texts + [[it[1], -1]]
+			"map":
+				views = views + [["map"]]
+			"map_close":
+				views = []
+			"lines":
+				var dots := []
+				for l in it[1]:
+					dots += dotted_line(l[0] + 0xB0, l[1] + 0x50, l[2] + 0xB0, l[3] + 0x50, 2, 2)
+				views = views + [["dots", dots]]
+			_:
+				steps.append({"title": title, "texts": texts, "views": views, "blink": it})
+	steps.append({"title": title, "texts": texts, "views": views, "blink": null})
+	return steps
+
+
 # --- the plan editor (474:163) ---------------------------------------------------------
 
 ## The plan editor's windows (rules.plan_orders_pc98's hooks): answers only, the editor
@@ -2302,6 +2489,28 @@ static func entry(ds: PackedByteArray, record: PackedByteArray) -> int:
 		cp.call(0x48B0 + 4 * i, r + 0x202 + 4 * i, 4)
 	cp.call(0x135, r + 0x222, 2)
 	return 1
+
+
+## BRIEFn's main loop going round (BRIEF3 1940:3FA, after the sortie screen's back): the
+## entry 36D:1 again on the world's data segment fields (Brief3.entry: the record re-read, the
+## block's +0x95 .. +0xF4 and DS:0x135 from it). Returns entry's result.
+static func reenter(w: Pd2World, record: PackedByteArray) -> int:
+	var ds := PackedByteArray()
+	ds.resize(0x10000)
+	for f in DS_FIELDS:
+		var b: PackedByteArray = w.get(f[0])
+		for i in mini(b.size(), f[2]):
+			ds[f[1] + i] = b[i]
+	var head: PackedByteArray = w.static_mem[0x506638]
+	for i in head.size():
+		ds[0x11C + i] = head[i]
+	ds[0x11E] = w.mode_663a
+	var r := entry(ds, record)
+	if r == 1:
+		for f in DS_FIELDS:
+			w.set(f[0], ds.slice(f[1], f[1] + f[2]))
+		w.static_mem[0x506638] = ds.slice(0x11C, 0x138)
+	return r
 
 
 ## BRIEFn's data segment as the world's fields (rules.ADV_DS_FIELDS): the save image lies as

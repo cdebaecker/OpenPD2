@@ -179,7 +179,11 @@ BRIEF_TEXTS = {0x510444: 0x81FA, 0x51044C: 0x81FF, 0x510454: 0x8204, 0x51045C: 0
                0x5171DC: 0x95CC, 0x5171E0: 0x95CF, 0x5171E4: 0x95D2, 0x5171E8: 0x95D5,
                0x5171EC: 0x95C6, 0x5171F0: 0x95C9, 0x50CBB3: 0x5E10, 0x50CBB6: 0x5E13,
                0x5156C0: 0x8B76, 0x5158A8: 0x8FAE, 0x5158AC: 0x8FB1,
-               0x5157A8: 0x8F0C}   # the armament's slot rows
+               0x5157A8: 0x8F0C,   # the armament's slot rows
+               # the plan screen's headings (474:8's pages, the editor) and the plans' list title
+               0x50E029: 0x62A8, 0x50E032: 0x62AE, 0x50E03B: 0x62B4, 0x50E046: 0x62BC, 0x50E053: 0x62C6,
+               0x50E060: 0x62D0,
+               0x514A98: 0x849D, 0x514AA4: 0x84A7}   # XMS : USE / unUSE (button 9)
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,
                0x5104D4, 0x5104E0, 0x5104EC, 0x5104F8, 0x510504, 0x510510, 0x51051C)
 
@@ -219,6 +223,53 @@ def brief_data(files):
     return [0x5DF0, b64(ds[0x5DF0:0x5F40])]
 
 
+def brief_plan(files):
+    """BRIEF3's plan screen (474:8) strings: the mission names (DS:0x5E79 by DS:0x121, 0-3),
+    the version line (DS:0x8350, button 8), the plans' list title (DS:0x62D0) and the
+    pages' headings (DS:0x62A8 / 0x62AE / 0x62B4 / 0x62BC (unused) / 0x62C6)."""
+    ds = data_segment(files['BRIEF3.EXE'])
+    return {'missions': [_str(ds, struct.unpack_from('<H', ds, 0x5E79 + 2 * i)[0]) for i in range(4)],
+            'version': ds[0x8350:0x8350 + 120].split(b'\0')[0].decode('cp932'),
+            'list_title': _str(ds, 0x62D0),
+            'headings': [_str(ds, a) for a in (0x62A8, 0x62AE, 0x62B4, 0x62BC, 0x62C6)],
+            # the palette set on entry (F5D:D from DS:0x854C: 16 x B, R, G, 4 bits), as RGB 0-255
+            'palette': [[ds[0x854C + 3 * i + 1] * 17, ds[0x854C + 3 * i + 2] * 17, ds[0x854C + 3 * i] * 17]
+                        for i in range(16)]}
+
+
+def _bmp_pal(w, h, px, pal):
+    """an 8-bit BMP (bottom-up) of w x h indices, top row first, with a 256-entry palette"""
+    stride = (w + 3) & ~3
+    rows = b''.join(bytes(px[y * w:(y + 1) * w]) + bytes(stride - w) for y in range(h - 1, -1, -1))
+    pb = b''.join(bytes((b, g, r, 0)) for r, g, b in pal)
+    off = 14 + 40 + len(pb)
+    head = b'BM' + struct.pack('<IHHI', off + len(rows), 0, 0, off)
+    info = struct.pack('<IiiHHIIiiII', 40, w, h, 1, 8, 0, len(rows), 0, 0, 256, 0)
+    return head + info + pb + rows
+
+
+def export_plan_pictures(part, by_name, out):
+    """The plan screen's pictures (12CC:1 from the .PCK named by the .ASK): SMAPn (the
+    mission's map at (8, 0x20), by mission), MMAPn (the pages' small map at (0xB0, 0x50)),
+    AMAPn (the area maps at (0x30, 0x48), 4 a mission): sprites over PLAN_G.GCP's palette
+    (BRIEF3 DS:0x854C, the same 16 colours), written as 8-bit BMPs with the 16 colours at
+    indices 10-25 (as Pd2.exe's DIB, for the XOR blinks)."""
+    pal16 = gcp.palette_rgb(gcp.parse_header(by_name['PLAN_G.GCP']))
+    pal = [(0, 0, 0)] * 10 + list(pal16) + [(0, 0, 0)] * (256 - 26)
+    for kind in ('SMAP', 'MMAP', 'AMAP'):
+        name = '%s%d.PCK' % (kind, part)
+        if name not in by_name:
+            continue
+        d = os.path.join(out, 'adv%d' % part, 'images', kind.lower())
+        os.makedirs(d, exist_ok=True)
+        for i, c in enumerate(pd2dt.split_pck(by_name[name])):
+            if not gcp.is_sprite(c):
+                continue
+            info, px = gcp.decode_sprite(c, pd2dt.lzss)
+            with open(os.path.join(d, '%02d.bmp' % i), 'wb') as f:
+                f.write(_bmp_pal(info['w'], info['h'], bytes(v + 10 for v in px), pal))
+
+
 def export_shell(files, out):
     """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
     kinds (DS:0x158) and the start question ("%sキャンペーン：%sを始めます")."""
@@ -231,7 +282,7 @@ def export_shell(files, out):
         json.dump(doc, f, ensure_ascii=False)
 
 
-def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, branks=None):
+def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, branks=None, bplan=None):
     ds = data_segment(exe)
     s = SHIFT[part]
     mach = [ds[MACH - s + 31 * i: MACH - s + 31 * (i + 1)] for i in range(32)]
@@ -265,6 +316,7 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         'brief_names': bnames or [],
         'brief_data': bdata or [],
         'brief_ranks': branks or [],
+        'brief_plan': bplan or {},
     }
     with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -388,9 +440,11 @@ def main():
     os.makedirs(os.path.join(a.out, 'tables'), exist_ok=True)
     os.makedirs(os.path.join(a.out, 'adv'), exist_ok=True)
     texts, bnames, bdata, branks = brief_texts(files), brief_names(files), brief_data(files), brief_ranks(files)
+    bplan = brief_plan(files)
     for part in PARTS:
-        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks)
+        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks, bplan)
         export_missions(part, by_name, a.out, pal)
+        export_plan_pictures(part, by_name, a.out)
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)
     export_shell(files, a.out)

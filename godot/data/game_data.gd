@@ -129,6 +129,29 @@ func adv_brief_ranks(campaign: String) -> Array:
 	return out
 
 
+## BRIEF3's plan-screen strings (tables/adv<n>.json "brief_plan"): the mission's name
+## (DS:0x5E79 by the mission, translated as names "adv.mission.<part>.<m>") and the version
+## line (DS:0x8350, as it is).
+func adv_mission_name(campaign: String, mission: int) -> String:
+	var names: Array = _raw_tables(campaign).get("brief_plan", {}).get("missions", [])
+	var ja: String = str(names[mission]) if mission >= 0 and mission < names.size() else ""
+	if ja == "" or language == "ja":
+		return ja
+	return _adv_name("mission.%s.%d" % [campaign.trim_prefix("adv"), mission], ja)
+
+
+func adv_version_line(campaign: String) -> String:
+	return str(_raw_tables(campaign).get("brief_plan", {}).get("version", ""))
+
+
+## The plan screen's 16 colours (DS:0x854C, PLAN_G.GCP's): [] with an older import.
+func adv_plan_palette(campaign: String) -> Array:
+	var out := []
+	for c in _raw_tables(campaign).get("brief_plan", {}).get("palette", []):
+		out.append(Color8(int(c[0]), int(c[1]), int(c[2])))
+	return out
+
+
 func _adv_name(k: String, ja: String) -> String:
 	var tr := _translated("names", "adv." + k)
 	if tr != "":
@@ -182,6 +205,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"brief_names": doc.get("brief_names", []),
 			"brief_data": doc.get("brief_data", []),
 			"brief_ranks": doc.get("brief_ranks", []),
+			"brief_plan": doc.get("brief_plan", {}),
 		}
 		_tables[campaign] = t
 	return _tables[campaign]

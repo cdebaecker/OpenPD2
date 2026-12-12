@@ -31,8 +31,15 @@ const REGIONS := [Rect2i(0x180, 0x158, 0x46, 0x12), Rect2i(0x1C8, 0x158, 0x47, 0
 	Rect2i(0x1BC, 0x10C, 0x47, 0x13), Rect2i(0x1C8, 0x144, 0x47, 0x12),
 	Rect2i(0x230, 0x164, 0x3F, 0x13), Rect2i(0x228, 0x118, 0x4F, 0x13),
 	Rect2i(0x278, 0x18F, 8, 1)]       # DS:0x514968: left, top, right, bottom (inclusive)
+## BRIEFn 474:8's (DS:0x83A4): the same, then the version line's (8) and XMS's (9) corners
+const REGIONS_PC98 := [Rect2i(0x180, 0x158, 0x46, 0x12), Rect2i(0x1C8, 0x158, 0x47, 0x12),
+	Rect2i(0x180, 0x16C, 0x46, 0x12), Rect2i(0x1C8, 0x16C, 0x47, 0x12),
+	Rect2i(0x1BC, 0x10C, 0x47, 0x13), Rect2i(0x1C8, 0x144, 0x47, 0x12),
+	Rect2i(0x230, 0x164, 0x3F, 0x13), Rect2i(0x228, 0x118, 0x4F, 0x13),
+	Rect2i(0x278, 0, 7, 0), Rect2i(0x278, 0x18F, 7, 0)]
 
 var battle
+var pc98: Array = []            # a PC-98 world's plan screen: its 16 colours (DS:0x854C)
 var chunk := 1
 var title := ""                 # the mission's name
 var page_title := ""
@@ -73,6 +80,10 @@ func _xor(ops: Array, c: int) -> void:
 	var root: String = GameData.ROOT
 	var camp: String = battle.campaign if battle else "dash"
 	var layers := [[root + "/images/plan_g/00.bmp", 0, 0], ["%s/%s/images/smap/%02d.bmp" % [root, camp, chunk - 1], 8, 0x20]]
+	if not pc98.is_empty():
+		for v in views:                    # (the pages' small map under its blinks)
+			if v[0] == "pic":
+				layers.append(["%s/%s/images/%s/%02d.bmp" % [root, camp, str(v[1]), int(v[2])], int(v[3]), int(v[4])])
 	var pal16 := []
 	for i in 16:
 		pal16.append(pal(i))
@@ -100,6 +111,8 @@ func tex(path: String) -> Texture2D:
 func pal(i: int) -> Color:
 	## the window's 16 colours (0x487120 from DS:0x50D6A1: B, G, R and a pad each; the
 	## drawing codes 0-15 are its palette entries 10-25)
+	if not pc98.is_empty():
+		return pc98[i] if i >= 0 and i < pc98.size() else Color.WHITE
 	if _pal.is_empty() and battle and battle.w:
 		for k in 16:
 			var a := 0x50D6A1 + 4 * k
@@ -156,8 +169,9 @@ func _gui_input(ev: InputEvent) -> void:
 				maps_nav.emit(i)
 				return
 		return
-	for i in REGIONS.size():
-		var r: Rect2i = REGIONS[i]
+	var regs: Array = REGIONS if pc98.is_empty() else REGIONS_PC98
+	for i in regs.size():
+		var r: Rect2i = regs[i]
 		if p.x >= r.position.x and p.x <= r.end.x and p.y >= r.position.y and p.y <= r.end.y:
 			pressed.emit(i)
 			return
@@ -218,6 +232,10 @@ func _draw() -> void:
 					t = tex("%s/images/%s/%02d.bmp" % [root, dir, int(v[2])])
 				if t:
 					draw_texture(t, Vector2(v[3], v[4]))
+			"dots":
+				# FDC:15FE's dots: 2 x 2 boxes, colour 7
+				for d in v[1]:
+					draw_rect(Rect2(int(d[0]), int(d[1]), 2, 2), pal(7))
 	if page_title != "" or not lines.is_empty():
 		# (the title's and the text's windows are plan_g.pac's own frames)
 		_line(page_title, 0x188 + 8, 0x18)
@@ -252,7 +270,9 @@ func _draw() -> void:
 		var fx: int = _flash[0] * 0x18 + 9
 		var fy: int = _flash[1] * 0x18 + 0x21
 		_xor([[fx, fy, fx + 0x16, fy + 0x16, 2]], 15)
-	if blink != null and _on:
+	if blink != null and not pc98.is_empty():
+		_draw_blink_pc98(blink)
+	elif blink != null and _on:
 		_draw_blink(blink)
 	elif blink != null and blink[0] == "cell" and _t_started:
 		# 0x4DD9D0's off phase draws the outline in colour 0 (not the background back)
@@ -297,6 +317,14 @@ func _wrap(f: Font, t: String, fs: int, wd: float) -> Array:
 				cur = word
 			else:
 				cur = cand
+			# (a word wider than the window, as a Japanese line with no break: BRIEFn's
+			# window goes on to the next row at its edge, a character at a time)
+			while f.get_string_size(cur, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > wd and cur.length() > 1:
+				var k := cur.length() - 1
+				while k > 1 and f.get_string_size(cur.substr(0, k), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > wd:
+					k -= 1
+				rows.append(cur.substr(0, k))
+				cur = cur.substr(k)
 		rows.append(cur)
 	return rows
 
@@ -344,6 +372,27 @@ func flash_camera(x: int, y: int) -> void:
 	_flash = null
 	_flash_on = false
 	queue_redraw()
+
+
+func _draw_blink_pc98(b: Array) -> void:
+	## BRIEFn's blinks, 8 ticks a phase until a click: 36D:290 the hexes' 7 x 7 boxes at
+	## (0xAE + 2x, 0x4E + 2y) in colour 0 then DS:0x8A (15) by turns (the window saved under
+	## them put back after); 36D:3AC a box at (0xB0 + 2x, 0x50 + 2y) and 401:3D9 a cell's
+	## outline (8 + 24 col, 0x20 + 24 row, 0x17 more) drawn with op 4, an XOR, every other
+	## phase (an odd count drawn once more at the end)
+	match str(b[0]):
+		"points":
+			var c := pal(15 if _on else 0)
+			for q in b[1]:
+				draw_rect(Rect2(0xAE + 2 * int(q[0]), 0x4E + 2 * int(q[1]), 7, 7), c)
+		"area":
+			if _on:
+				_xor([[0xB0 + 2 * int(b[1]), 0x50 + 2 * int(b[2]), 0xB0 + 2 * int(b[3]), 0x50 + 2 * int(b[4]), int(b[6])]], int(b[5]))
+		"cell":
+			if _on:
+				var x := 8 + 24 * int(b[1])
+				var y := 0x20 + 24 * int(b[2])
+				_xor([[x, y, x + 0x17, y + 0x17, int(b[4])]], int(b[3]))
 
 
 func _draw_blink(b: Array) -> void:

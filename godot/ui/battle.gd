@@ -391,17 +391,37 @@ func _ready_loaded(carried: Dictionary) -> void:
 func _ready_adv(carried: Dictionary) -> void:
 	## Advanced POWER DoLLS 2 (PC-98): BRIEFn's world (GameData.adv_brief3_world: the new
 	## game, the mission load, the entry) on BRIEFn's plan screen, drawn in the sortie screen's
-	## frames (the decision of 2026-12-11) with BRIEFn's buttons (Brief3._button). Its plan
-	## pages, the armament and crew screens, the lists and the system menu are not wired yet;
-	## TACTICSn's battle is not ported: the start ends at the title.
+	## frames (the decision of 2026-12-11) with BRIEFn's buttons (Brief3._button), after
+	## BRIEFn's plan screen (474:8, in Plus Dash's plan window: _adv_plan_begin). The plan
+	## editor, the save and load and the template menu are not wired yet; TACTICSn's battle
+	## is not ported: the start ends at the title.
 	w = carried.adv_world
 	w.play_safe = true
 	rng = Pd2Random.new(int(Time.get_ticks_usec()) & 0xFFFF, true)
 	script_no = 0
 	_battle_hooks()
 	_build_hud()                    # (the windows' root; no map: BRIEFn's world has no terrain)
+	_adv_plan_begin()
+
+
+func _adv_plan_begin() -> void:
+	## BRIEFn's main loop (BRIEF3 1940:3FA): the entry 36D:1 (done by the boot the first time;
+	## again after the sortie screen's back), DS:0x4873 = 1, the plan screen 474:8
+	w.ds[0x94] = 1                          # (DS:0x4873, the block's +0x94)
+	plan_st = {"mode": "page", "k": 0, "g": 0, "ask": null, "i": 0, "j": 0}
+	_fade_now(0)
+	_plan_view_open()
+	_plan_draw()
+	screen_fade(100)
+
+
+func _adv_sortie_begin() -> void:
+	## 474:8 done: the sortie screen 615:8
 	adv_state = Brief3.state()
 	Brief3.sortie_open(w)
+	sortie_act = null
+	sortie_answers = []
+	sortie_request = null
 	sortie_hooks = BattleSortieHooks.new()
 	sortie_hooks.battle = self
 	sortie_page = adv_state.layout
@@ -414,6 +434,122 @@ func _ready_adv(carried: Dictionary) -> void:
 
 
 var adv_state := {}            # BRIEFn's screen state (Brief3.state: sel, layout, scroll, mscroll)
+
+
+func _sortie_close() -> void:
+	if sortie_panel:
+		sortie_panel.queue_free()
+		sortie_panel = null
+	sortie_view = null
+
+
+func _adv_plan_region(i: int) -> void:
+	## BRIEFn 474:8's buttons (regions DS:0x83A4, jump table cs:0x14F): 0-3 the pages A-D
+	## (the mission's hooks DS:0x8C / 0x9C / 0xAC / 0xBC), 4 the plan editor (474:163) then
+	## page A again, 5 the plans' list (474:133B), 6 done, 7 the area maps (474:1955), 8 the
+	## version line (FDC:60C of DS:0x8350), 9 XMS : USE / unUSE (DS:0x5E35: set by the start's
+	## XMS check; the port has none: 0 as the data has it, "unUSE")
+	match i:
+		0, 1, 2, 3:
+			plan_st.mode = "page"
+			plan_st.k = i
+			plan_st.j = 0
+		4:
+			note_box(ui("UI_ADV_NOT_YET"))       # (the editor's drawing is not wired yet)
+			plan_st.mode = "page"
+			plan_st.k = 0
+			plan_st.j = 0
+		5:
+			plan_st.mode = "list"
+			if plan_view:
+				_plan_view_update()
+				_plan_list_show()
+				return
+		6:
+			_plan_done()
+			return
+		7:
+			plan_st.mode = "maps"
+			plan_st.i = 0
+			if plan_view:
+				plan_view.maps_i = 0
+		8, 9:
+			var t := GameData.adv_version_line(campaign) if i == 8 else plan_exe(0x514AA4)
+			plan_xms_shown = t
+			var n := mini(GameWindow.text_cols(t), 76)
+			var gw := GameWindow.text_window(((80 - (n + 2)) / 2) * 8, 0xAA, n, 1, 1)
+			gw.waits = not _headless()
+			var hold := Control.new()
+			hold.size = Vector2(PlanView.W, PlanView.H)
+			hold.mouse_filter = Control.MOUSE_FILTER_STOP
+			hold.add_child(gw)
+			hold.gui_input.connect(func(ev: InputEvent):
+				if ev is InputEventMouseButton and ev.pressed:
+					gw.outside(ev.button_index))
+			plan_view.add_child(hold)
+			await gw.print_text(t + "\n")
+			if is_instance_valid(hold):
+				hold.queue_free()
+	_plan_draw()
+
+
+func _adv_page_view() -> void:
+	## a page of BRIEFn's (Brief3.page_steps at plan_st.j clicks): its heading (Pd2.exe's text
+	## of the same words), the mission's MES texts, the small map (window (0xA8, 0x48) and
+	## mmapq picture DS:0x121 - 1 at (0xB0, 0x50)) with its dots, the blink waiting
+	var m := w.mem8(0x50663D)
+	var ats := {}
+	for it in Brief3.PAGES.get(m, [[], [], [], []])[plan_st.k]:
+		if it[0] == "text":
+			ats[int(it[1])] = GameData.base_raw(campaign, int(it[1]), mission_index).count("@")
+	var steps := Brief3.page_steps(m, plan_st.k, ats)
+	var st: Dictionary = steps[mini(plan_st.j, steps.size() - 1)]
+	plan_view.page_title = _adv_heading(str(st.title))
+	plan_view.lines = st.texts.map(func(t): return _adv_page_text(int(t[0]), int(t[1])))
+	var views := []
+	for v in st.views:
+		if v[0] == "map":
+			views += [["win", 0xA8, 0x48, 0x12, 9, 16], ["pic", "mmap", m - 1, 0xB0, 0x50]]
+		else:
+			views.append(v)
+	plan_view.views = views
+	plan_view.blink = st.blink
+
+
+func _adv_page_text(id: int, cut: int) -> String:
+	## a page's MES text, whole (cut -1) or up to its cut-th '@' (where 1245:3 waits)
+	var raw := GameData.base_raw(campaign, id, mission_index)
+	if cut >= 0:
+		raw = "@".join(raw.split("@").slice(0, cut + 1))
+	return GameData.format_text(raw, []).replace("@", "").strip_edges()
+
+
+func _adv_heading(ja: String) -> String:
+	## a page's heading: Pd2.exe's of the same words (the import keys BRIEF3's by them)
+	for va in Plan.PAGE_TITLES:
+		if GameData.tables(campaign).get("exe_text", {}).get("%X" % va, "").replace(char(12), "") == ja:
+			return plan_exe(va)
+	return ja
+
+
+func _adv_plan_list() -> Array:
+	## 474:133B (Brief3.plan_list): the texts, MES 0xF1 + type of the mission's; the clock from
+	## DS:0x135; a first place left unset (a type past kind 3 listed first) shows nothing
+	var gm := {}
+	for t in 16:
+		gm[0xF1 + t] = GameData.base_raw(campaign, 0xF1 + t, mission_index)
+	var names := []
+	var signs := []
+	for i in 64:
+		names.append(GameData.unit_name(campaign, i))
+		signs.append(GameData.call_sign(campaign, i))
+	var head: PackedByteArray = w.static_mem[0x506638]
+	var base := head[0x135 - 0x11C] | head[0x136 - 0x11C] << 8
+	var out := []
+	for r in Brief3.plan_list(w, gm, names, signs, SaveFiles.choice_texts(Plan.DIRECTIONS),
+			SaveFiles.choice_texts(Plan.SITE_NAMES), base):
+		out.append(str(r[1]))
+	return out
 
 
 class AdvDriveHooks extends Brief3.Hooks:
@@ -524,8 +660,13 @@ func _adv_advance() -> void:
 	_adv_log(log)
 	if hk.not_yet:
 		note_box(ui("UI_ADV_NOT_YET"))
-	if ret != null and int(ret) in [1, 2]:      # aborted / back: BRIEFn returns to the shell
+	if ret != null and int(ret) == 1:           # aborted: BRIEFn returns 0x81 to the shell
 		_to_title()
+		return
+	if ret != null and int(ret) == 2:           # back: 1940:3FA's loop, the entry and the plan screen
+		Brief3.reenter(w, GameData.mission(campaign, mission_index).get("record", PackedByteArray()))
+		_sortie_close()
+		_adv_plan_begin()
 		return
 	if not hk.screens.is_empty() and hk.screens[0][0] == "armament":
 		_adv_arm_begin(int(hk.screens[0][1]))
@@ -1055,6 +1196,12 @@ func _plan_view_open() -> void:
 	plan_view.battle = self
 	plan_view.chunk = Debrief.chunk(w)
 	plan_view.title = SaveFiles.mission_name(script_no)
+	if w.pc98:
+		# BRIEFn 474:8: the name DS:0x5E79 by DS:0x121 in a window at (0x38, 0xA), SMAPq
+		# picture DS:0x121 - 1 at (8, 0x20); its own palette (DS:0x854C) and regions
+		plan_view.chunk = w.mem8(0x50663D)
+		plan_view.title = GameData.adv_mission_name(campaign, plan_view.chunk)
+		plan_view.pc98 = GameData.adv_plan_palette(campaign)
 	plan_view.pressed.connect(_plan_region)
 	plan_view.order_pressed.connect(_plan_order_region)
 	plan_view.cell_pressed.connect(_plan_cell)
@@ -1094,6 +1241,9 @@ func _plan_region(i: int) -> void:
 	## list, done, the area maps, XMS (a note: DS:0x50CBE4 0x514A98 "XMS : USE", else
 	## 0x514AA4 "XMS : unUSE")
 	if plan_st.mode == "orders":
+		return
+	if w.pc98:
+		_adv_plan_region(i)
 		return
 	match i:
 		0, 1, 2, 3:
@@ -1171,6 +1321,15 @@ func _plan_list_show() -> void:
 	var lw: GameWindow = mk.call(0x188, 0x38, 0x1C, 0xB, 16)
 	lw.waits = not _headless()
 	plan_view.list_win = lw
+	if w.pc98:
+		for text in _adv_plan_list():
+			if GameWindow.translated(text):
+				text = GameWindow.fit(text, 0x1C)
+			await lw.print_text(text)
+			if not is_instance_valid(lw):
+				return
+		plan_view.list_win = null
+		return
 	for g in Plan.list_rows(w):
 		var t := Flight.gb(w, g, 0x21) & 15
 		var time := Flight.s16(Flight.gb(w, g, 0x1D) | Flight.gb(w, g, 0x1E) << 8)
@@ -1208,7 +1367,9 @@ func _plan_view_update() -> void:
 		plan_view.orders = "open"
 	elif plan_view.orders == "open":
 		plan_view.orders = "closed"           # plan_gc.pac put back (0x444730's end)
-	if plan_st.mode == "page":
+	if plan_st.mode == "page" and w.pc98:
+		_adv_page_view()
+	elif plan_st.mode == "page":
 		var st := Plan.view_step(w, plan_st.k, plan_st.j)
 		plan_view.page_title = plan_exe(Plan.PAGE_TITLES[plan_st.k])
 		plan_view.lines = st.lines.map(func(it): return plan_line(it))
@@ -1335,6 +1496,9 @@ func _plan_done() -> void:
 	if plan_view:
 		plan_view.queue_free()
 		plan_view = null
+	if w.pc98:
+		_adv_sortie_begin()               # (474:8 returns; 1940:40E: 615:8)
+		return
 	_sortie()
 
 
