@@ -4371,6 +4371,19 @@ of the plan screen on PC‑98:
       (132A:56B / 5AC: 2 when unit +1 & 3 = 2, else machine +7 / +8 plus the slots' loading
       rounds' +4 / +5 for slots whose state bits 4–5 are not 2), +7, +8; then for a class‑0
       machine " ポケット %3dカ所" (DS:0x8F0C) of +0x17.
+- **The group window** (button 0x4E, 615:1DAF; Plus Dash region 0x4E): FDC:977(1, 0x98,
+  0x90, 0x28, 5, 16, 1), then 1245:629 waits for a click (`rules.group_window_pc98`, emulated
+  in `verify_pc98_brief3.py groupwin`: 615:8 driven to the pick and 0x4E, the formatter,
+  sprintf and strcpy real; 500 cases × 3 missions' texts, 0 bad). MES 0xE1 + type of the
+  type name (DS:0x5DB4[record +0], Plus Dash's 18 names), the group's name and sign, a place
+  string and +0x20 × 5; per requirement held (BRIEF3's own test) "\n" and MES type × 9 +
+  i × 3 + 0x32; then "@". The place by the type's +0x1A: 0 "%2d-%2d" of +0x1A / +0x1B; 1
+  sprintf with the direction DS:0x6298[+0x1F] **as its format, spaces kept** (" 北 "); 2–3
+  strcpy of the site DS:0x62DE[+0x1F]; **4 (real in every part) and above: the 32‑byte
+  buffer in 615:8's frame as it is** (it overlaps the screen's locals: stale bytes; the port
+  prints none). A +0x1F outside 0–7 copies other data, a long one past the buffer. **No
+  shipped MES 0xE1 + type uses its arguments** (PC‑98 or Plus Dash): the place and the rest
+  are never seen; the checks use a test format.
 - **The crew screen** (BRIEF3 14CD:C; Plus Dash 0x46B040): display only, windows
   FDC:977(1, x, y, columns, rows, 16, 1) drawn in turn, a click (181C:1B1) closes them
   (`rules.crew_screen_pc98`, emulated 850 cases 0 bad, `verify_pc98_brief3.py crew`):

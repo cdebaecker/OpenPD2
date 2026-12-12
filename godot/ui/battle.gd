@@ -468,8 +468,8 @@ func _adv_region(r: int, at: Vector2) -> void:
 	## BRIEFn 615:8's answer to button r (Brief3._button): its lists and questions in the
 	## sortie screen's windows (the same texts, places and kinds as Pd2.exe's), replayed
 	## from the start with the answers so far (as _sortie_advance)
-	if r == 0x4E:
-		note_box(ui("UI_ADV_NOT_YET"))
+	if r == 0x4E:                       # 615:1DAF: the group's window (no state)
+		_sortie_brief()
 		return
 	if r == 0x47:                       # the start: the check, then "start?" (MES 0x1C)
 		var log := []
@@ -2969,11 +2969,24 @@ func _sortie_brief() -> void:
 	hold.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed:
 			tw.outside(ev.button_index))
-	var txt := SortieView.fmt(GameData.base_raw(campaign, 0xE1 + t, mission_index), [plan_type_name(g),
-		GameData.unit_name(campaign, Flight.gb(w, g, 0)), GameData.call_sign(campaign, Flight.gb(w, g, 1)),
-		plan_target(g), Flight.s8(Flight.gb(w, g, 0x20)) * 5])
-	for r in Plan.requirements(w, g):
-		txt += "\n" + SortieView.fmt(GameData.base_raw(campaign, int(r) + 1, mission_index), [])
+	var txt := ""
+	if w.pc98:
+		# BRIEFn 615:1DAF (Brief3.group_window): the same window and texts, with BRIEF3's
+		# place string (the direction keeps its spaces) and requirement test; a kind-4 type
+		# prints bytes left in its frame (stale: none here)
+		var gm := {0xE1 + t: GameData.base_raw(campaign, 0xE1 + t, mission_index)}
+		for i in 3:
+			gm[t * 9 + i * 3 + 0x32] = GameData.base_raw(campaign, t * 9 + i * 3 + 0x32, mission_index)
+		txt = "".join(Brief3.group_window(w, g, gm, SaveFiles.choice_texts(Plan.TYPE_NAMES),
+			GameData.unit_name(campaign, Flight.gb(w, g, 0)), GameData.call_sign(campaign, Flight.gb(w, g, 1)),
+			SaveFiles.choice_texts(Plan.DIRECTIONS), SaveFiles.choice_texts(Plan.SITE_NAMES)))
+		txt = txt.trim_suffix("@")
+	else:
+		txt = SortieView.fmt(GameData.base_raw(campaign, 0xE1 + t, mission_index), [plan_type_name(g),
+			GameData.unit_name(campaign, Flight.gb(w, g, 0)), GameData.call_sign(campaign, Flight.gb(w, g, 1)),
+			plan_target(g), Flight.s8(Flight.gb(w, g, 0x20)) * 5])
+		for r in Plan.requirements(w, g):
+			txt += "\n" + SortieView.fmt(GameData.base_raw(campaign, int(r) + 1, mission_index), [])
 	if GameWindow.translated(txt):
 		txt = GameWindow.fit(txt.replace("\r", "\n"), 0x28)
 	await tw.print_text(txt + "@")

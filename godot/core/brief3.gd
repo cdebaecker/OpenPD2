@@ -612,6 +612,32 @@ static func sortie_info(w: Pd2World, sel: int, log: Array) -> void:
 			log.append(["fmt"])
 
 
+## Button 0x4E's window texts (615:1DAF; rules.group_window_pc98): MES 0xE1 + type of the
+## type's name, the group's name and sign, the place (kind 0 "%2d-%2d", 1 the direction
+## with its spaces, 2-3 the site, else `stale`: the original prints bytes left in its
+## frame), +0x20 x 5; then "\n" and MES 9 type + 3 i + 0x32 per requirement held; "@".
+## mes: {id: text}; typenames / dirs / sites: the tables (by the record's +0 / +0x1F).
+static func group_window(w: Pd2World, sel: int, mes: Dictionary, typenames: Array, name: String,
+		sign: String, dirs: Array, sites: Array, stale := "") -> Array:
+	var typ := Flight.gb(w, sel, 0x21) & 0xF
+	var kind := _rec(w, 6 + 0x1C * typ + 0x1A)
+	var buf := stale
+	var t := Flight.s8(Flight.gb(w, sel, 0x1F))
+	if kind == 0:
+		buf = c_sprintf("%2d-%2d", [Flight.s8(Flight.gb(w, sel, 0x1A)), Flight.s8(Flight.gb(w, sel, 0x1B))])
+	elif kind == 1:
+		buf = c_sprintf(_nm(dirs, t), []) if t >= 0 else ""
+	elif kind == 2 or kind == 3:
+		buf = _nm(sites, t) if t >= 0 else ""
+	var out := [fmt_1161(str(mes.get(0xE1 + typ, "")), [_nm(typenames, _rec(w, 6 + 0x1C * typ)), name, sign, buf,
+		Flight.s8(Flight.gb(w, sel, 0x20)) * 5], w)]
+	for i in 3:
+		if _req_ok(w, sel, typ, i):
+			out += ["\n", fmt_1161(str(mes.get(typ * 9 + i * 3 + 0x32, "")), [], w)]
+	out.append("@")
+	return out
+
+
 ## 615:A23 / AB6, the roster pick's scroll: [scroll, row on the page].
 static func _find_scroll(idx: int, n: int, k: int, s0: int) -> Array:
 	if idx + k + 4 <= n:
