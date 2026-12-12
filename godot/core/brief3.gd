@@ -1683,6 +1683,224 @@ static func item_rows(w: Pd2World, rounds: Array, names: Array, row_fmt: String)
 	return out
 
 
+# --- the armament screen's windows (9D4:AF9 / DCD / 101D / 122B; rules.arm_*_window_pc98) --
+
+static func _hex_1161(a: int, b: int) -> int:
+	var hi := ((a - 0x37 if a >= 0x41 else a - 0x30) << 4) & 0xFF
+	return (b + hi - 0x37 if b >= 0x41 else b + hi - 0x30) & 0xFF
+
+
+## BRIEFn's formatter 1161:8 (rules.fmt_1161) on the port's text: a full-width character
+## is a Shift-JIS pair (2 columns), "\u0001" + a character a colour code (01 HH), "\u0004" +
+## a character that many full-width spaces. "%s" is left-justified and cut at its width,
+## "%d" / "%x" right-justified, "%c" counts no column; a %c of 0 ends the text. Formats the
+## program would hang on (an unknown letter, a '-' flag) or stop at (0x800 columns) set
+## w.fault when a world is given, else return what was written.
+static func fmt_1161(fmt: String, args: Array, w: Pd2World = null) -> String:
+	var out := ""
+	var n := 0
+	var i := 0
+	var ai := 0
+	var at := func(j: int) -> int: return fmt.unicode_at(j) if j < fmt.length() else 0
+	while true:
+		if n >= 0x800:
+			if w:
+				w.fault = "fmt_1161: past 0x800 columns: the program exits"
+			break
+		var c: int = at.call(i)
+		if c == 0:
+			break
+		if sjis_len(char(c)) == 2:
+			out += char(c)
+			i += 1
+			n += 2
+		elif c == 4:
+			out += "　".repeat(at.call(i + 1))
+			n += 2 * at.call(i + 1)
+			i += 2
+		elif c == 1:
+			out += fmt.substr(i, 2)
+			i += 2
+			n += 1
+		elif c == 0x25:
+			var nxt: int = at.call(i + 1)
+			if nxt == 0x25:
+				out += "%"
+				i += 2
+				n += 1
+				continue
+			var width := 0
+			if nxt >= 0x30 and nxt <= 0x39:
+				var j := i + 1
+				while at.call(j) >= 0x30 and at.call(j) <= 0x39:
+					width = width * 10 + at.call(j) - 0x30
+					j += 1
+				width = mini(width, 80)
+				i = j - 1
+				nxt = at.call(i + 1)
+			if nxt == 0x73:
+				var t := str(args[ai]) if ai < args.size() and args[ai] != null else ""
+				ai += 1
+				var used := 0
+				var k := 0
+				while k < t.length():
+					var ch := t.unicode_at(k)
+					if ch == 0x25 and k + 3 < t.length() and t.unicode_at(k + 1) == 0x61:
+						out += "\u0001" + char(_hex_1161(t.unicode_at(k + 2), t.unicode_at(k + 3)))
+						n += 2
+						k += 4
+						continue
+					k += 1
+					if sjis_len(char(ch)) == 2:
+						if width == 0 or width > used:
+							out += char(ch)
+							n += 2
+						used += 2
+					else:
+						if width == 0 or width > used:
+							out += char(ch)
+							n += 1
+						if ch == 1:
+							if k < t.length():
+								out += t[k]
+							k += 1
+						else:
+							used += 1
+				while width > used:
+					width -= 1
+					out += " "
+					n += 1
+				i += 2
+			elif nxt == 0x64 or nxt == 0x6C or nxt == 0x78:
+				var v := int(args[ai])
+				ai += 1
+				var t := ""
+				if nxt == 0x6C:
+					v &= 0xFFFFFFFF
+					t = str(v - (1 << 32) if v & 0x80000000 else v)
+				else:
+					v = Flight.s16(v & 0xFFFF)
+					t = str(v) if nxt == 0x64 or v < 0 else "%X" % v
+				while width > t.length():
+					width -= 1
+					out += " "
+					n += 1
+				out += t
+				n += t.length()
+				i += 2
+			elif nxt == 0x63:
+				var v := int(args[ai]) & 0xFF
+				ai += 1
+				if v == 0:
+					break
+				out += char(v)
+				i += 2
+			elif nxt == 0x61:
+				out += "\u0001" + char(_hex_1161(at.call(i + 2), at.call(i + 3)))
+				i += 4
+				n += 2
+			elif nxt == 0x62:
+				out += "\u0001" + char(int(args[ai]) & 0xFF)
+				ai += 1
+				i += 2
+				n += 2
+			else:
+				if w:
+					w.fault = "fmt_1161: \"%%%s\": the program loops for ever" % char(nxt)
+				break
+		elif c == 0x5C:
+			var nxt: int = at.call(i + 1)
+			if nxt == 0x6E:
+				out += "\r"
+			elif nxt == 0x72:
+				out += "\n"
+			i += 2
+			n += 1
+		else:
+			out += char(c)
+			i += 1
+			n += 1
+	return out
+
+
+## A PC-98 round record's byte (rules._pc98_round_byte): round -1 reads launcher 95's end.
+static func _round_byte(w: Pd2World, a: int, f: int) -> int:
+	if a >= 0:
+		return _ab(w, a, f)
+	var off := 96 * 17 + 11 * a + f
+	return _lb(w, off / 17, off % 17)
+
+
+## 132A:164, the slot figure (rules.slot_accuracy_pc98); a round of capacity 0 divides by
+## zero (P1: play-safe takes 1); -1 with w.fault otherwise.
+static func slot_accuracy(w: Pd2World, k: int, s: int) -> int:
+	var base := UNITS + 55 * k
+	var lid := Flight.s8(w.mem8(base + 0xF + 2 * s))
+	if lid == -1:
+		return 0
+	var p := w.mem8(base + 0x10 + 2 * s) & 0xF
+	var cb := w.mem8(base + 0x1C + 2 * p)
+	var c := (cb & 0x3F) - (0x40 if cb & 0x20 else 0)
+	var a := Flight.s8(w.mem8(base + 0x1B + 2 * p))
+	var cap := Flight.s8(_round_byte(w, a, 0)) & 0xFFFF
+	if cap == 0:
+		if not w.safe_hit("P1", "armament: a slot whose round has capacity 0"):
+			w.fault = "slot_accuracy_pc98: round capacity 0 (132A:164 divides)"
+			return -1
+		cap = 1
+	var q := ((c * 200) & 0xFFFF) / cap
+	var r6 := _round_byte(w, a, 6) & 0x1F
+	var v := (((Flight.s16(q) * r6) & 0xFFFF) / 100) & 0xFF
+	var b := r6 if v > r6 else v
+	var l7 := _lb(w, lid, 7) & 0x1F
+	return ((l7 ^ 0x10) - 0x10 + b) & 0xFF
+
+
+## 9D4:AF9 / DCD / 101D: (MES id, {slot: [x, y]}, rows) per layout (rules.ARM_SLOT_WINDOWS_PC98).
+const ARM_SLOT_WINDOWS := {
+	0: [0x1A9, {0: [0xA8, 0x24], 1: [0x220, 0x24], 2: [0xB0, 0x12C], 3: [0x218, 0x12C]}, 5],
+	2: [0x1AA, {0: [0xA8, 0xA8], 1: [0x220, 0xA8], 2: [0xA8, 0x164], 3: [0x220, 0x164],
+			4: [0x130, 0x11C], 5: [0x198, 0x11C]}, 4],
+	1: [0x1AB, {0: [0xB0, 0xF0], 1: [0xB0, 0x120], 2: [0xB0, 0x150]}, 4],
+}
+
+
+## A slot's window texts (rules.arm_slot_window_pc98): [the data] and in layout 0 the
+## round's code; an empty slot [""] after its clear (the window's 0x0C).
+static func slot_window(w: Pd2World, k: int, s: int, layout: int, names: Array, fmt: String) -> Array:
+	var base := UNITS + 55 * k
+	var lid := Flight.s8(w.mem8(base + 0xF + 2 * s))
+	if lid == -1:
+		return [char(0x0C)]
+	var a := Flight.s8(w.mem8(base + 0x1B + 2 * (w.mem8(base + 0x10 + 2 * s) & 0xF)))
+	var L := func(f: int) -> int: return _lb(w, lid, f)
+	var R := func(f: int) -> int: return _round_byte(w, a, f)
+	var acc := func(v: int) -> String: return c_sprintf("%2s", ["**"]) if v == 0xFF else c_sprintf("%2d", [v])
+	var rng: int = (L.call(4) + R.call(3)) & 0xFF
+	var word: int = L.call(7) | L.call(8) << 8
+	var fig := slot_accuracy(w, k, s)
+	if w.fault != "":
+		return []
+	var drms := [0x44, 0x52, 0x4D, 0x53, 0, 0x2D, 0x20, 0x2B]
+	var out := [fmt_1161(fmt, [_nm(names, 96 + lid), fig, Flight.s16((word << 6) & 0xFFFF) >> 11,
+		Flight.s8(drms[(L.call(8) >> 2) & 7]), (L.call(8) >> 5) & 7, rng, (L.call(3) + R.call(1)) & 0xFF,
+		acc.call(L.call(2)), rng, (L.call(6) + R.call(2)) & 0xFF, acc.call(L.call(5))], w)]
+	if layout == 0 and L.call(0xB) != 0xFF:
+		out.append(_nm(names, 448 + a))
+	return out
+
+
+## 9D4:122B, pocket p's window (rules.arm_pocket_window_pc98) at ((p % 2) x 0x168 + 0xB0,
+## (p / 2) x 0x18 + 0xDE).
+static func pocket_window(w: Pd2World, k: int, p: int, names: Array) -> Array:
+	var base := UNITS + 55 * k
+	var m := Flight.s8(w.mem8(base + 0xC))
+	if w.mem8(MACHS + 31 * m + 0x17) <= p:
+		return [fmt_1161("%a4FCan't use.%aFF", [])]
+	var a := Flight.s8(w.mem8(base + 0x1B + 2 * p))
+	return [char(0x0C)] if a == -1 else [_nm(names, 448 + a)]
+
+
 static func _leave_group(w: Pd2World, g: int, k: int, base: int) -> void:
 	Action.group_drop_player_pc98(w, g, k)
 	w.mem_write(base, w.mem8(base) & 0xFB)

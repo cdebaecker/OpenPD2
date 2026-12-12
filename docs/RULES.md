@@ -4333,6 +4333,25 @@ of the plan screen on PC‑98:
       +1, +2, +4, +5, −(+6 & 0x1F), bits 5–9 of the word +6, the stock.
     - Rows are buffers of 0x3A / 0x54 / 0x35 bytes written in order: a longer row runs into
       the next one, which then overwrites it (the port shows each row whole).
+  - *BRIEFn's formatter* 1161:8 (`rules.fmt_1161`, emulated alone on 3000 random formats,
+    0 bad, `verify_pc98_brief3.py fmt`) is not C's sprintf: `%[w]s` is **left‑justified and
+    cut at w columns** (a Shift‑JIS pair is written while the columns so far are below w, so
+    it may pass w by one; a "%aHH" in the string becomes the colour code), `%[w]d` / `l` /
+    `x` (upper case, base 10 when negative) right‑justified, `%c` counts no column (0 ends
+    the text), `%aHH` / `%b` colour codes, `\n` / `\r` CR / LF, byte 4 + n full‑width
+    spaces, at most 80 for a width; a `-` flag or an unknown letter loops for ever, 0x800
+    columns stop the program.
+  - *The slot and pocket windows* (`rules.arm_slot_window_pc98` / `arm_pocket_window_pc98`,
+    emulated 1000 + 1000, `windows`): at Pd2.exe's places (layout 0 9D4:AF9 slots 0–3, 5
+    rows; layout 2 DCD slots 0–5 and layout 1 101D slots 0–2, 4 rows; pockets 122B). MES
+    0x1A9 / 0x1AA / 0x1AB through 1161:8 of: the launcher's code (`%11s`), **the slot figure
+    132A:164 under "AP‑"**, the signed bits 5–9 of the word +7, `"DRMS\0- +"`[(+8 >> 2) & 7],
+    (+8 >> 5) & 7, range (launcher +4 + round +3), ground attack (+3 + round +1), the ground
+    accuracy (C sprintf "%2s" of "**" / "%2d", then **cut to 2 by layout 0's `%2s`**: 100%
+    shows "10"), range, air attack (+6 + round +2), air accuracy; the round is the loading
+    pocket's. Layout 0 only then prints the round's code (names[448 + round]) when the
+    launcher's +0xB is not 0xFF. A pocket window: "%a4FCan't use.%aFF" (DS:0x8EF4) at or
+    past the machine's pocket count +0x17, else the round's code or a clear.
   - *Layout.* On opening: no machine → 0 for a ground crew (+3 = 0), else 2; a machine → 2
     for +3 = 1, else 0 for class nibble 0, else 1. After a machine pick: its class (0–3).
     Layout 0 draws slots 0–3, 1 slots 0–2, 2 slots 0–5, 3 none.

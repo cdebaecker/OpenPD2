@@ -173,12 +173,28 @@ func _slot_ground(s: int) -> void:
 		return
 	var pic := w.launcher(lid, 0xD) + (0x11 if m == 6 and s < 2 else 0)
 	blit("%s/images/arms/%02d.bmp" % [GameData.ROOT, pic], e[0], e[1], s == 1)
+	if w.pc98:
+		tw.print_text("".join(_pc98_slot(s, 0)))
+		return
 	var t := _mes(0x1A9, _slot_args(s))
 	if Flight.s8(w.launcher(lid, 0xB)) != -1:
 		var al: Array = GameData.tables(battle.campaign).get("ammo_long", [])
 		var a := Flight.s8(w.ub(k, 0x1B + 2 * (w.ub(k, 0x10 + 2 * s) & 0xF)))
 		t += str(al[a]) if a >= 0 and a < al.size() else ""
 	tw.print_text(t)
+
+
+func _pc98_slot(s: int, lay: int) -> Array:
+	## BRIEFn's slot window texts (9D4:AF9 / DCD / 101D: Brief3.slot_window, its formatter
+	## 1161:8, MES 0x1A9 / 0x1AA / 0x1AB as the PC-98 writes them); a fault shows as text
+	var w: Pd2World = battle.w
+	var mid: int = Brief3.ARM_SLOT_WINDOWS[lay][0]
+	var t := Brief3.slot_window(w, k, s, lay, GameData.adv_brief_names(battle.campaign),
+		GameData.base_raw(battle.campaign, mid, battle.mission_index))
+	if w.fault != "":
+		t = [w.fault]
+		w.fault = ""
+	return t
 
 
 func _slot(s: int, px: int, py: int, tx: int, ty: int, blank: int, mes_id: int) -> void:
@@ -191,6 +207,9 @@ func _slot(s: int, px: int, py: int, tx: int, ty: int, blank: int, mes_id: int) 
 		tw.print_text("\u000c")
 		return
 	blit("%s/images/arms/%02d.bmp" % [GameData.ROOT, w.launcher(lid, 0xD)], px, py)
+	if w.pc98:
+		tw.print_text("".join(_pc98_slot(s, layout)))
+		return
 	tw.print_text(_mes(mes_id, _slot_args(s)))
 
 
@@ -198,6 +217,9 @@ func _pocket(p: int) -> void:
 	## 0x456C50
 	var w: Pd2World = battle.w
 	var tw := _win(0xB0 + 0x168 * (p & 1), 0xDE + 0x18 * (p / 2), 0xB, 1, 8, 2, "5156A8", 0x8F)
+	if w.pc98:                      # BRIEFn 9D4:122B (Brief3.pocket_window)
+		tw.print_text("".join(Brief3.pocket_window(w, k, p, GameData.adv_brief_names(battle.campaign))))
+		return
 	var m := Flight.s8(w.ub(k, 0xC))
 	if p < w.machine(m, 0x17):
 		var a := Flight.s8(w.ub(k, 0x1B + 2 * p))
