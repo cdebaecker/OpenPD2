@@ -140,6 +140,38 @@ func adv_mission_name(campaign: String, mission: int) -> String:
 	return _adv_name("mission.%s.%d" % [campaign.trim_prefix("adv"), mission], ja)
 
 
+## The mission names' bytes as BRIEF3 has them (DS:0x5E79; its save copies them to DS:0x122)
+func adv_mission_raw(campaign: String) -> Array:
+	var out := []
+	for e in _raw_tables(campaign).get("brief_plan", {}).get("missions_raw", []):
+		out.append(Marshalls.base64_to_raw(e))
+	return out
+
+
+## Shift-JIS bytes a PC-98 program built (tables "sjis", adv_import.sjis_table) as text: a
+## byte below 0x80 as it is, 0xA1-0xDF the half-width kana, a lead byte with its trail; ・
+## where cp932 has none. NUL ends it.
+func sjis_text(campaign: String, b: PackedByteArray) -> String:
+	var t: Dictionary = _raw_tables(campaign).get("sjis", {})
+	var kana: String = t.get("kana", "")
+	var pairs: Dictionary = t.get("pairs", {})
+	var out := ""
+	var i := 0
+	while i < b.size() and b[i] != 0:
+		var c := b[i]
+		if c < 0x80:
+			out += char(c)
+		elif c >= 0xA1 and c <= 0xDF:
+			out += kana[c - 0xA1] if kana.length() == 63 else "・"
+		elif pairs.has("%02X" % c) and i + 1 < b.size() and b[i + 1] >= 0x40 and b[i + 1] <= 0xFC:
+			out += str(pairs["%02X" % c])[b[i + 1] - 0x40]
+			i += 1
+		else:
+			out += "・"
+		i += 1
+	return out
+
+
 func adv_version_line(campaign: String) -> String:
 	return str(_raw_tables(campaign).get("brief_plan", {}).get("version", ""))
 
@@ -206,6 +238,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"brief_data": doc.get("brief_data", []),
 			"brief_ranks": doc.get("brief_ranks", []),
 			"brief_plan": doc.get("brief_plan", {}),
+			"sjis": doc.get("sjis", {}),
 		}
 		_tables[campaign] = t
 	return _tables[campaign]

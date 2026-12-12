@@ -109,3 +109,79 @@ static func modified_time(name: String) -> Dictionary:
 	var t := FileAccess.get_modified_time(p)
 	var bias: int = int(Time.get_time_zone_from_system().get("bias", 0)) * 60
 	return Time.get_datetime_dict_from_unix_time(t + bias)
+
+
+# --- Advanced POWER DoLLS 2's saves (BRIEFn 154B:9 / 9A; Brief3.save / load) -----------
+## PD2RECqs.BIN and kemuriqs.dat as the PC-98 programs write them, in user://adv, with
+## their DOS time and date words (the file's key) and the directory's order kept in
+## stamps.json (a port device: a file's own time cannot be set from Godot). A file not in
+## it takes its modified time (local, seconds halved as DOS stamps them).
+static var ADV_DIR := "user://adv"
+
+
+static func _adv_stamps() -> Array:
+	var p := ADV_DIR.path_join("stamps.json")
+	if not FileAccess.file_exists(p):
+		return []
+	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(p))
+	return v if v is Array else []
+
+
+## The disk as Brief3's save and load read it: {NAME: {data, time, date}} in directory order
+static func adv_disk() -> Dictionary:
+	var disk := {}
+	var stamps := {}
+	for e in _adv_stamps():
+		stamps[str(e[0])] = e
+	var names := []
+	for e in _adv_stamps():
+		names.append(str(e[0]))
+	var d := DirAccess.open(ADV_DIR)
+	var others := []
+	if d != null:
+		for f in d.get_files():
+			if f != "stamps.json" and not names.has(f.to_upper()):
+				others.append(f)
+	others.sort()
+	for f in others:
+		names.append(f.to_upper())
+	var bias: int = int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	for nm in names:
+		var p := ADV_DIR.path_join(nm)
+		if not FileAccess.file_exists(p):
+			continue
+		var time := 0
+		var date := 0
+		if stamps.has(nm):
+			time = int(stamps[nm][1])
+			date = int(stamps[nm][2])
+		else:
+			var t := Time.get_datetime_dict_from_unix_time(FileAccess.get_modified_time(p) + bias)
+			time = (int(t.second) / 2) | int(t.minute) << 5 | int(t.hour) << 11
+			date = int(t.day) | int(t.month) << 5 | ((int(t.year) - 1980) & 0x7F) << 9
+		disk[nm] = {"data": FileAccess.get_file_as_bytes(p), "time": time, "date": date}
+	return disk
+
+
+## Write what a run changed (files new or different; none is deleted by BRIEFn's save)
+static func adv_commit(before: Dictionary, after: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(ADV_DIR)
+	for nm in after:
+		var f: Dictionary = after[nm]
+		if before.has(nm) and before[nm].data == f.data and before[nm].time == f.time and before[nm].date == f.date:
+			continue
+		var fa := FileAccess.open(ADV_DIR.path_join(nm), FileAccess.WRITE)
+		if fa != null:
+			fa.store_buffer(f.data)
+	var st := []
+	for nm in after:
+		st.append([nm, after[nm].time, after[nm].date])
+	var fs := FileAccess.open(ADV_DIR.path_join("stamps.json"), FileAccess.WRITE)
+	if fs != null:
+		fs.store_string(JSON.stringify(st))
+
+
+## DOS's clock now: [hour, minute, second, year, month, day] (local)
+static func dos_now() -> Array:
+	var t := Time.get_datetime_dict_from_system()
+	return [int(t.hour), int(t.minute), int(t.second), int(t.year), int(t.month), int(t.day)]

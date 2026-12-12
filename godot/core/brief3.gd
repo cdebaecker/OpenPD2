@@ -2495,16 +2495,7 @@ static func entry(ds: PackedByteArray, record: PackedByteArray) -> int:
 ## entry 36D:1 again on the world's data segment fields (Brief3.entry: the record re-read, the
 ## block's +0x95 .. +0xF4 and DS:0x135 from it). Returns entry's result.
 static func reenter(w: Pd2World, record: PackedByteArray) -> int:
-	var ds := PackedByteArray()
-	ds.resize(0x10000)
-	for f in DS_FIELDS:
-		var b: PackedByteArray = w.get(f[0])
-		for i in mini(b.size(), f[2]):
-			ds[f[1] + i] = b[i]
-	var head: PackedByteArray = w.static_mem[0x506638]
-	for i in head.size():
-		ds[0x11C + i] = head[i]
-	ds[0x11E] = w.mode_663a
+	var ds := ds_image(w)
 	var r := entry(ds, record)
 	if r == 1:
 		for f in DS_FIELDS:
@@ -2521,7 +2512,7 @@ static func reenter(w: Pd2World, record: PackedByteArray) -> int:
 ## PC-98 records (BRIEFn's own; rounds 11 B padded to 12). pc98 set.
 const DS_FIELDS := [["crew", 0x218, 0x400], ["units", 0x777, 255 * 55], ["groups", 0x3E40, 64 * 35],
 		["bombs", 0x4700, 0x3C], ["sensors", 0x473C, 0xA3], ["ds", 0x47DF, 0xF5],
-		["stock", 0x138, 0xE0], ["scenario", 0x6072, 0x224]]
+		["stock", 0x138, 0xE0], ["scenario", 0x6072, 0x224], ["exp0", 0x618, 5], ["combat", 0x61D, 0x15A]]
 
 
 static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launchers_pc98: PackedByteArray,
@@ -2538,3 +2529,423 @@ static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launch
 	w.mode_663a = ds[0x11E]
 	w.static_mem[0x506638] = ds.slice(0x11C, 0x138)
 	return w
+
+
+# --- BRIEFn's save and load (154B:9 / 9A; rules.adv_save_pc98 / adv_load_pc98) ---------
+## The saves are PD2RECqs.BIN (q = '1' + (DS:0x486D - 1) / 7, s = '@' + slot): "PD2DTRB\0"
+## and the image DS:0x11C .. 0x48D3 XOR-ed with a key from the file's DOS time ((seconds
+## field + minutes + hours) & 0xFF); the writer stamps the file with the time it took the key
+## from. A disk is {name (upper case, a byte a character): {"data": PackedByteArray, "time":
+## DOS time word, "date": DOS date word}} in directory order. Texts are Shift-JIS bytes.
+## A case the original leaves to stack bytes sets save_fault and gives null.
+
+static var save_fault := ""
+static var SAVE_MAGIC := PackedByteArray([0x50, 0x44, 0x32, 0x44, 0x54, 0x52, 0x42, 0])
+static var SAVE_TEXTS := {
+	"new": PackedByteArray([0x4E, 0x65, 0x77, 0x20, 0x46, 0x69, 0x6C, 0x65, 0x20, 0x90, 0x56, 0x8B, 0x4B, 0x83, 0x5A, 0x81, 0x5B, 0x83, 0x75, 0x83, 0x66, 0x81, 0x5B, 0x83, 0x5E]),  # New File 新規セーブデータ
+	"old": PackedByteArray([0x8C, 0xC3, 0x82, 0xA2, 0x83, 0x66, 0x81, 0x5B, 0x83, 0x5E, 0x82, 0xC5, 0x82, 0xB7]),  # 古いデータです
+	"other": PackedByteArray([0x95, 0xCA, 0x82, 0xCC, 0x83, 0x4C, 0x83, 0x83, 0x83, 0x93, 0x83, 0x79, 0x81, 0x5B, 0x83, 0x93]),  # 別のキャンペーン
+	"tmp": PackedByteArray([0x94, 0xF1, 0x83, 0x5A, 0x81, 0x5B, 0x83, 0x75, 0x83, 0x66, 0x81, 0x5B, 0x83, 0x5E]),  # 非セーブデータ
+	"campaign": PackedByteArray([0x43, 0x61, 0x6D, 0x70, 0x61, 0x69, 0x67, 0x6E]),  # Campaign
+	"oneshot": PackedByteArray([0x4F, 0x6E, 0x65, 0x20, 0x53, 0x68, 0x6F, 0x74]),  # One Shot
+	"formation": PackedByteArray([0x95, 0xD2, 0x90, 0xAC]),  # 編成
+	"row": PackedByteArray([0x25, 0x32, 0x64, 0x3A, 0x25, 0x38, 0x73, 0x20, 0x25, 0x2D, 0x31, 0x38, 0x73, 0x20, 0x25, 0x2D, 0x35, 0x73, 0x20, 0x25, 0x30, 0x32, 0x64, 0x2F, 0x25, 0x30, 0x32, 0x64, 0x2F, 0x25, 0x30, 0x32, 0x64, 0x20, 0x25, 0x30, 0x32, 0x64, 0x3A, 0x25, 0x30, 0x32, 0x64]),  # %2d:%8s %-18s %-5s %02d/%02d/%02d %02d:%02d
+	"ask": PackedByteArray([0x25, 0x38, 0x73, 0x20, 0x25, 0x2D, 0x31, 0x38, 0x73, 0x20, 0x25, 0x2D, 0x35, 0x73, 0x82, 0xF0, 0x25, 0x73, 0x82, 0xB5, 0x82, 0xDC, 0x82, 0xB7]),  # %8s %-18s %-5sを%sします
+	"verbs": [PackedByteArray([0x8F, 0xE3, 0x8F, 0x91, 0x82, 0xAB]), PackedByteArray([0x83, 0x8D, 0x81, 0x5B, 0x83, 0x68])],
+	"n_old": PackedByteArray([0x8C, 0xC3, 0x82, 0xA2, 0x83, 0x66, 0x81, 0x5B, 0x83, 0x5E, 0x82, 0xC5, 0x82, 0xB7]),  # 古いデータです
+	"n_other": PackedByteArray([0x88, 0xD9, 0x82, 0xC8, 0x82, 0xE9, 0x83, 0x4C, 0x83, 0x83, 0x83, 0x93, 0x83, 0x79, 0x81, 0x5B, 0x83, 0x93, 0x82, 0xCC, 0x83, 0x66, 0x81, 0x5B, 0x83, 0x5E, 0x82, 0xC5, 0x82, 0xB7]),  # 異なるキャンペーンのデータです
+	"n_tmp": PackedByteArray([0x83, 0x5A, 0x81, 0x5B, 0x83, 0x75, 0x82, 0xB3, 0x82, 0xEA, 0x82, 0xBD, 0x83, 0x66, 0x81, 0x5B, 0x83, 0x5E, 0x82, 0xC5, 0x82, 0xCD, 0x82, 0xA0, 0x82, 0xE8, 0x82, 0xDC, 0x82, 0xB9, 0x82, 0xF1]),  # セーブされたデータではありません
+	"saved": PackedByteArray([0x83, 0x5A, 0x81, 0x5B, 0x83, 0x75, 0x8A, 0xAE, 0x97, 0xB9]),  # セーブ完了
+}
+
+
+## The save picker's, question's and notes' windows: answers only.
+class SaveHooks:
+	## FDC:A86 on the rows (kind "save" / "load"): the row, -2 closed
+	func list(_kind: String, _rows: Array) -> int:
+		return -2
+
+	## FDC:4A7, yes first: 1 yes
+	func ask(_text: PackedByteArray) -> int:
+		return 0
+
+	## FDC:5E5: a text (bytes) or ["mes", id]
+	func note(_t: Variant) -> void:
+		pass
+
+	## FDC:60C: a text (bytes), or ["reload"] (1145:7: the mission's texts read again)
+	func line(_t: Variant) -> void:
+		pass
+
+
+static func save_key(time: int) -> int:
+	return ((time & 0x1F) + ((time >> 5) & 0x3F) + ((time >> 11) & 0x1F)) & 0xFF
+
+
+static func _save_q(ds: PackedByteArray) -> int:
+	return int((Flight.s16(_g16(ds, 0x486D)) - 1) / 7)
+
+
+static func _bstr(b: PackedByteArray) -> String:
+	var s := ""
+	for c in b:
+		s += char(c) if c else char(0x100)
+	return s
+
+
+static func _sbytes(s: String) -> PackedByteArray:
+	var out := PackedByteArray()
+	for i in s.length():
+		out.append(s.unicode_at(i) & 0xFF)
+	return out
+
+
+## PD2RECqs.BIN for slot s
+static func save_name(ds: PackedByteArray, slot: int) -> String:
+	return "PD2REC" + char((_save_q(ds) + 0x31) & 0xFF) + char((0x40 + slot) & 0xFF) + ".BIN"
+
+
+static func _saves(ds: PackedByteArray, disk: Dictionary) -> Array:
+	var q := char((_save_q(ds) + 0x31) & 0xFF)
+	var out := []
+	for name in disk:
+		var n: String = name
+		if n.length() == 12 and n.begins_with("PD2REC") and n[6] == q and n.substr(8) == ".BIN":
+			out.append(n)
+	return out
+
+
+## fread(buf, 1, n): the bytes the file has, the rest of the buffer as it was
+static func _fill(stale: Variant, got: PackedByteArray, n: int) -> Variant:
+	if got.size() >= n:
+		return got
+	if stale == null:
+		save_fault = "a short save first in the list: its bytes from the stack"
+		return null
+	return got + (stale as PackedByteArray).slice(got.size())
+
+
+static func _cstr_b(b: PackedByteArray) -> Variant:
+	var z := b.find(0)
+	if z < 0:
+		save_fault = "a save head name without its NUL"
+		return null
+	return b.slice(0, z)
+
+
+static func _clock_b(t: int, d: int) -> PackedByteArray:
+	return _sbytes(clock(t, d))
+
+
+static func _head_texts(h: PackedByteArray) -> Array:
+	var mode: PackedByteArray = SAVE_TEXTS.campaign if h[0] == 1 else SAVE_TEXTS.oneshot
+	var c: PackedByteArray = SAVE_TEXTS.formation if h[2] == 0 else _clock_b(h[3] | h[4] << 8, h[0x19] | h[0x1A] << 8)
+	return [mode, c]
+
+
+## Borland's sprintf on bytes: %s (bytes), %d (signed 16 bits, a '0' flag pads with zeros
+## after the sign), widths and '-' in bytes
+static func c_sprintf_b(fmt: PackedByteArray, args: Array) -> PackedByteArray:
+	var out := PackedByteArray()
+	var ai := 0
+	var i := 0
+	while i < fmt.size():
+		if fmt[i] != 0x25:
+			out.append(fmt[i])
+			i += 1
+			continue
+		var j := i + 1
+		var left := j < fmt.size() and fmt[j] == 0x2D
+		if left:
+			j += 1
+		var zero := not left and j < fmt.size() and fmt[j] == 0x30
+		var width := 0
+		while j < fmt.size() and fmt[j] >= 0x30 and fmt[j] <= 0x39:
+			width = width * 10 + fmt[j] - 0x30
+			j += 1
+		var conv := fmt[j] if j < fmt.size() else 0
+		if conv == 0x25:
+			out.append(0x25)
+		elif conv == 0x73 or conv == 0x64:
+			var v: Variant = args[ai]
+			ai += 1
+			var t := PackedByteArray()
+			if conv == 0x73:
+				t = v
+			else:
+				t = str(Flight.s16(int(v) & 0xFFFF)).to_ascii_buffer()
+				if zero:
+					var neg := t.size() > 0 and t[0] == 0x2D
+					var digits := t.slice(1) if neg else t
+					var z := PackedByteArray()
+					z.resize(maxi(0, width - t.size()))
+					z.fill(0x30)
+					t = (PackedByteArray([0x2D]) if neg else PackedByteArray()) + z + digits
+			var pad := PackedByteArray()
+			pad.resize(maxi(0, width - t.size()))
+			pad.fill(0x20)
+			out.append_array(t + pad if left else pad + t)
+		else:
+			out.append_array(fmt.slice(i, j + 1))
+		i = j + 1
+	return out
+
+
+## 154B:766: the saves of this part whose 8 first bytes are PD2DTRB\0 (a file shorter
+## than 8 keeps the last file's bytes in the buffer)
+static func save_count(ds: PackedByteArray, disk: Dictionary) -> int:
+	var n := 0
+	var hdr: Variant = null
+	for name in _saves(ds, disk):
+		var d: PackedByteArray = disk[name].data
+		hdr = _fill(hdr, d.slice(0, 8), 8)
+		if hdr == null:
+			return -1
+		if hdr == SAVE_MAGIC:
+			n += 1
+	return n
+
+
+## 154B:812(n, new): [rows (bytes), slots (null for New File, first when new)]; sorted by
+## slot, highest first (166E:9 with 154B:C05); null on a fault
+static func save_rows(ds: PackedByteArray, disk: Dictionary, n: int, new: bool) -> Variant:
+	var part := _save_q(ds) + 1
+	var table := []
+	var hdr: Variant = null
+	var head: Variant = null
+	for name in _saves(ds, disk):
+		var f: Dictionary = disk[name]
+		var d: PackedByteArray = f.data
+		hdr = _fill(hdr, d.slice(0, 8), 8)
+		if hdr == null:
+			return null
+		if hdr != SAVE_MAGIC:
+			continue
+		head = _fill(head, d.slice(8, 8 + 0x1C) if d.size() > 8 else PackedByteArray(), 0x1C)
+		if head == null:
+			return null
+		var k := save_key(f.time)
+		var hb: PackedByteArray = head
+		for i in 0x1C:
+			hb[i] ^= k
+		head = hb
+		var slot := Flight.s8(name.unicode_at(7) & 0xFF) - 0x40
+		var ht := _head_texts(hb)
+		var text: Variant
+		if hb[0x1B] < ds[0x137]:
+			text = SAVE_TEXTS.old
+		elif (hb[1] & 0x7F) != part:
+			text = SAVE_TEXTS.other
+		elif hb[1] & 0x80:
+			text = SAVE_TEXTS.tmp
+		else:
+			text = _cstr_b(hb.slice(6, 0x1C))
+			if text == null:
+				return null
+		var t: int = f.time
+		var dt: int = f.date
+		var row := c_sprintf_b(SAVE_TEXTS.row, [slot, ht[0], text, ht[1], ((dt >> 9) & 0x7F) + 0x50,
+				(dt >> 5) & 0xF, dt & 0x1F, (t >> 11) & 0x1F, (t >> 5) & 0x3F])
+		table.append([slot, row])
+	if table.size() != n:
+		save_fault = "the save list changed between its count and its rows"
+		return null
+	table = exchange_sort(table, func(a, b): return 1 if (int(a[0]) & 0xFFFF) < (int(b[0]) & 0xFFFF) else -1)
+	var rows := [SAVE_TEXTS.new] if new else []
+	var slots := [null] if new else []
+	for e in table:
+		rows.append(e[1])
+		slots.append(e[0])
+	return [rows, slots]
+
+
+static func _save_head(f: Dictionary) -> Variant:
+	var d: PackedByteArray = f.data
+	if d.size() < 8 + 0x1C:
+		save_fault = "a save shorter than its head: fread leaves stack bytes"
+		return null
+	if d.slice(0, 8) != SAVE_MAGIC:
+		return PackedByteArray()
+	var h := d.slice(8, 8 + 0x1C)
+	var k := save_key(f.time)
+	for i in 0x1C:
+		h[i] ^= k
+	return h
+
+
+## 154B:C24(name, mode): no file or no PD2DTRB header: 1 without asking; the notes; else the
+## question's answer; null on a fault
+static func save_confirm(ds: PackedByteArray, disk: Dictionary, name: String, mode: int, hooks: SaveHooks) -> Variant:
+	if not disk.has(name):
+		return 1
+	var hv: Variant = _save_head(disk[name])
+	if hv == null:
+		return null
+	var h: PackedByteArray = hv
+	if h.is_empty():
+		return 1
+	var part := _save_q(ds) + 1
+	if h[0x1B] < ds[0x137] and mode == 1:
+		hooks.note(SAVE_TEXTS.n_old)
+		return 0
+	if (h[1] & 0x7F) > 0 and (h[1] & 0x7F) != part:
+		hooks.note(SAVE_TEXTS.n_other)
+		return 0
+	if h[1] & 0x80:
+		hooks.note(SAVE_TEXTS.n_tmp)
+		return 0
+	var ht := _head_texts(h)
+	var nm: Variant = _cstr_b(h.slice(6, 0x1C))
+	if nm == null:
+		return null
+	return hooks.ask(c_sprintf_b(SAVE_TEXTS.ask, [ht[0], nm, ht[1], SAVE_TEXTS.verbs[mode]]))
+
+
+## 154B:37A(name): the image (save_image: bit 15 for a .TMP name) XOR-ed with the key of now
+## = [hour, minute, second, year, month, day], after the header; the file stamped with it
+static func save_write(ds: PackedByteArray, disk: Dictionary, name: String, now: Array) -> void:
+	var dot := name.rfind(".")
+	var ext := name.substr(dot).to_upper() if dot >= 0 else ""
+	var img := save_image(ds, ext == ".TMP")
+	var time: int = (int(now[2]) & 0x1F) | (int(now[1]) & 0x3F) << 5 | (int(now[0]) & 0x1F) << 11
+	var date: int = (int(now[5]) & 0x1F) | (int(now[4]) & 0xF) << 5 | ((int(now[3]) - 1980) & 0x7F) << 9
+	var k := save_key(time)
+	for i in img.size():
+		img[i] ^= k
+	disk[name] = {"data": SAVE_MAGIC + img, "time": time, "date": date}
+
+
+## 154B:566(name): 1 no file, 2 a header short of 8, 3 not PD2DTRB, 4 not 8 + 0x47B8 long;
+## else the image read over DS:0x11C and decoded, its CRC register to DS:0x48D2: 5 when not
+## 0, else 0
+static func save_read(ds: PackedByteArray, disk: Dictionary, name: String) -> int:
+	if not disk.has(name):
+		return 1
+	var f: Dictionary = disk[name]
+	var d: PackedByteArray = f.data
+	if d.size() < 8:
+		return 2
+	if d.slice(0, 8) != SAVE_MAGIC:
+		return 3
+	if d.size() != 8 + SAVE_SIZE:
+		return 4
+	var k := save_key(f.time)
+	for i in SAVE_SIZE:
+		ds[SAVE_BASE + i] = d[8 + i] ^ k
+	var r := save_crc(ds.slice(SAVE_BASE, SAVE_BASE + SAVE_SIZE))
+	ds[0x48D2] = r >> 8
+	ds[0x48D3] = r & 0xFF
+	return 5 if r else 0
+
+
+## BRIEFn's save (154B:9): rows with New File when the free clusters (free = [clusters,
+## bytes a sector, sectors a cluster]) hold the image and kemuri (0x47B8 and 0xD20 B) and
+## fewer than 20 saves; none and no room: MES 0xA, 0. New File takes slot count + 1; slot
+## 21 is the picker's cancel code (0). The question (not 1: its answer); then the mission's
+## name (names[DS:0x121], bytes) to DS:0x122, the save written, セーブ完了: slot + 1.
+## null on a fault (save_fault).
+static func save(ds: PackedByteArray, disk: Dictionary, hooks: SaveHooks, names: Array,
+		free := [0xFFFF, 1024, 1], now := [0, 0, 0, 1996, 1, 1]) -> Variant:
+	save_fault = ""
+	var n := save_count(ds, disk)
+	if n < 0:
+		return null
+	var c: int = int(free[1]) * int(free[2])
+	var room: bool = (((0x47B8 + c - 1) / c + (0xD20 + c - 1) / c) & 0xFFFF) <= int(free[0]) and n < 0x14
+	if n == 0 and not room:
+		hooks.note(["mes", 0xA])
+		return 0
+	var rs: Variant = save_rows(ds, disk, n, room)
+	if rs == null:
+		return null
+	var a := hooks.list("save", rs[0])
+	if a == -2:
+		return 0
+	if a < 0 or a >= rs[0].size():
+		save_fault = "a save row past the list"
+		return null
+	var s: int = n + 1 if rs[1][a] == null else int(rs[1][a])
+	if s & 0xFFFF == 0x15:
+		return 0
+	var name := save_name(ds, s)
+	var r: Variant = save_confirm(ds, disk, name, 0, hooks)
+	if r == null:
+		return null
+	if int(r) != 1:
+		return r
+	var nm: PackedByteArray = names[ds[0x121]] if ds[0x121] < names.size() else PackedByteArray()
+	nm = nm + PackedByteArray([0])
+	for i in nm.size():
+		ds[0x122 + i] = nm[i]
+	save_write(ds, disk, name, now)
+	hooks.line(SAVE_TEXTS.saved)
+	return (s + 1) & 0xFFFF
+
+
+## BRIEFn's load (154B:9A): no saves MES 0xD, 0; the rows until -2 (0) or a "yes"; the read:
+## 1-3 MES 6, 4 MES 0xC (0, nothing loaded), 5 MES 9 and "exit" (the program ends with the
+## image overwritten); 0: ["reload"], DS:0x4873 = slot + 1, slot + 1. null on a fault.
+static func load(ds: PackedByteArray, disk: Dictionary, hooks: SaveHooks) -> Variant:
+	save_fault = ""
+	while true:
+		var n := save_count(ds, disk)
+		if n < 0:
+			return null
+		if n == 0:
+			hooks.note(["mes", 0xD])
+			return 0
+		var rs: Variant = save_rows(ds, disk, n, false)
+		if rs == null:
+			return null
+		var a := hooks.list("load", rs[0])
+		if a == -2:
+			return 0
+		if a < 0 or a >= rs[0].size():
+			save_fault = "a load row past the list"
+			return null
+		var s: int = rs[1][a]
+		if s & 0xFFFF == 0x15:
+			return 0
+		var name := save_name(ds, s)
+		var c: Variant = save_confirm(ds, disk, name, 1, hooks)
+		if c == null:
+			return null
+		if int(c) != 1:
+			continue
+		var r := save_read(ds, disk, name)
+		if r >= 1 and r <= 3:
+			hooks.note(["mes", 6])
+			return 0
+		if r == 4:
+			hooks.note(["mes", 0xC])
+			return 0
+		if r == 5:
+			hooks.note(["mes", 9])
+			return "exit"
+		hooks.line(["reload"])
+		ds[0x4873] = (s + 1) & 0xFF
+		return (s + 1) & 0xFFFF
+	return 0
+
+
+## BRIEFn's data segment from the world (DS_FIELDS, the head, DS:0x11E = mode_663a)
+static func ds_image(w: Pd2World) -> PackedByteArray:
+	var ds := PackedByteArray()
+	ds.resize(0x10000)
+	for f in DS_FIELDS:
+		var b: PackedByteArray = w.get(f[0])
+		for i in mini(b.size(), f[2]):
+			ds[f[1] + i] = b[i]
+	var head: PackedByteArray = w.static_mem[0x506638]
+	for i in head.size():
+		ds[0x11C + i] = head[i]
+	ds[0x11E] = w.mode_663a
+	return ds
+
+
+## The world's fields from a data segment (as world_from_ds, on this world)
+static func ds_apply(w: Pd2World, ds: PackedByteArray) -> void:
+	for f in DS_FIELDS:
+		w.set(f[0], ds.slice(f[1], f[1] + f[2]))
+	w.mode_663a = ds[0x11E]
+	w.static_mem[0x506638] = ds.slice(0x11C, 0x138)

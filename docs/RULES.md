@@ -4527,6 +4527,49 @@ PC‑98 (Plus Dash 0xA8), so the block (Plus Dash DS:0x50AD00, 0xF5 bytes) start
 PC‑98 keeps them; BRIEF3's equal TACTICS3's). `rules.ADV_DS_FIELDS`, checked against the
 plan-screen suites' layout (`verify_pc98_brief3.py entry`, its world part).
 
+**BRIEFn's save and load** (the sortie screen's system menu, BRIEF3 154B:9 / 9A;
+`rules.adv_save_pc98` / `adv_load_pc98`, emulated whole with the DOS calls on a stand-in
+disk and the runtime's sprintf, sort, CRC and clock real: `verify_pc98_brief3.py saves`,
+1500 cases 0 bad; GDScript `Brief3.save` / `load`, fixtures `adv_newgame` "saves").
+- *The files:* PD2RECqs.BIN, q = '1' + (DS:0x486D − 1) / 7, s = '@' + slot. The writer
+  154B:37A stamps the file with gettime / getdate, **the seconds put in the DOS field
+  unhalved** (& 0x1F), and the key is that field + minutes + hours. Each save also writes
+  kemuriqs.dat: DS:0x11C's 0xD20 bytes, plain.
+- *The list* 154B:812 (FDC:A86 at (0x78, 0x70), 0x35 columns) holds the files findfirst
+  "PD2RECq?.BIN" finds whose first 8 bytes are PD2DTRB\0. Each row is
+  "%2d:%8s %-18s %-5s %02d/%02d/%02d %02d:%02d": the slot (name's 8th byte − 0x40),
+  Campaign / One Shot (head +0 = 1), then the name at head +6. In this order, the name gives
+  way to 古いデータです (head +0x1B below DS:0x137 = 2), 別のキャンペーン (head +1 & 0x7F not
+  this part) or 非セーブデータ (head +1 bit 7). Then the clock (編成 when head +2 = 0) and the
+  file's date. **The year is printed as year − 1900 (+0x50 on DOS's year − 1980): "126" in
+  2026** (kept). Rows are sorted by slot, highest first (166E:9 with 154B:C05).
+- *Stale reads:* a file shorter than its read leaves the last file's bytes in the 8-byte
+  and 0x1C-byte buffers. A short file after a good one counts and lists again; the head is
+  XOR-ed again with its own key. A short file first in the list reads stack bytes (no
+  fixed value: the model refuses it).
+- *The save:* "New File 新規セーブデータ" comes first when the free clusters hold the image
+  and kemuri, (0x47B8 + c − 1) / c + (0xD20 + c − 1) / c, and fewer than 20 saves exist.
+  With no saves and no room: MES 0xA. **New File takes slot count + 1, which can be a slot
+  in use** (with saves A and C, New File is slot 3 = C, and its question asks to overwrite
+  C). **Slot 21 ('U') can never be picked: the pickers return it as their cancel code
+  0x15** (save and load).
+- *The question* 154B:C24: a missing file or one without the header asks nothing (yes).
+  Otherwise, in order: on a load, 古いデータです; any mode: 異なるキャンペーンのデータです
+  (head +1 & 0x7F, not 0, not this part); セーブされたデータではありません (bit 7). Otherwise
+  "%8s %-18s %-5sを%sします" with 上書き / ロード, and the answer decides.
+- *A save* copies the mission's name (DS:0x5E79 by DS:0x121) to DS:0x122, writes the file
+  and shows セーブ完了; the writer's failure is not checked.
+- *A load* 154B:566 reads the file: 1–3 (no file, short header, not PD2DTRB) MES 6; 4 (not
+  8 + 0x47B8 long) MES 0xC; both read nothing. **5: a CRC failure has already read the
+  image over DS:0x11C: MES 9 and exit(0x81)**, back to the shell. 0: the mission's texts are
+  read again (1145:7), DS:0x4873 = slot + 1. The sortie screen then returns 3 if DS:0x11E
+  changed (a battle's save: the main loop saves and runs TACTICSn, not ported: the port
+  goes to the title), else 2 (the entry and the plan screen).
+- *The port* keeps the files in user://adv with the exact bytes. The DOS time and date
+  words and the directory's order are kept in stamps.json, because a file's time cannot be
+  set from Godot. A file not listed there takes its modified time. The free space is taken
+  as plenty and setdisk is ignored (no drives).
+
 ## 7. Next steps
 
 1. Still to name:

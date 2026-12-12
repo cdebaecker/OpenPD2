@@ -223,12 +223,30 @@ def brief_data(files):
     return [0x5DF0, b64(ds[0x5DF0:0x5F40])]
 
 
+def sjis_table():
+    """Shift-JIS (cp932) to text, for the bytes the PC-98 programs build at run time (the
+    save list's rows, the names a save holds): 'kana' the one-byte 0xA1-0xDF, 'pairs' a lead
+    byte's (hex) 0x40-0xFC trails, '\u30fb' where cp932 has none."""
+    def one(b):
+        try:
+            t = b.decode('cp932')
+            return t if len(t) == 1 else '\u30fb'
+        except UnicodeDecodeError:
+            return '\u30fb'
+    leads = list(range(0x81, 0xA0)) + list(range(0xE0, 0xFD))
+    return {'kana': ''.join(one(bytes([c])) for c in range(0xA1, 0xE0)),
+            'pairs': {'%02X' % a: ''.join(one(bytes([a, b])) for b in range(0x40, 0xFD)) for a in leads}}
+
+
 def brief_plan(files):
     """BRIEF3's plan screen (474:8) strings: the mission names (DS:0x5E79 by DS:0x121, 0-3),
     the version line (DS:0x8350, button 8), the plans' list title (DS:0x62D0) and the
     pages' headings (DS:0x62A8 / 0x62AE / 0x62B4 / 0x62BC (unused) / 0x62C6)."""
     ds = data_segment(files['BRIEF3.EXE'])
+    raw = [ds[q:ds.index(b'\0', q)] for q in struct.unpack_from('<4H', ds, 0x5E79)]
     return {'missions': [_str(ds, struct.unpack_from('<H', ds, 0x5E79 + 2 * i)[0]) for i in range(4)],
+            # the names' bytes (BRIEF3's save copies them into the image, DS:0x122)
+            'missions_raw': [b64(r) for r in raw],
             'version': ds[0x8350:0x8350 + 120].split(b'\0')[0].decode('cp932'),
             'list_title': _str(ds, 0x62D0),
             'headings': [_str(ds, a) for a in (0x62A8, 0x62AE, 0x62B4, 0x62BC, 0x62C6)],
@@ -317,6 +335,7 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         'brief_data': bdata or [],
         'brief_ranks': branks or [],
         'brief_plan': bplan or {},
+        'sjis': sjis_table(),
     }
     with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)

@@ -610,13 +610,21 @@ func _adv_plan_list() -> Array:
 class AdvDriveHooks extends Brief3.Hooks:
 	## BRIEFn's lists and questions answered from a queue (as SortieDriveHooks); past its end
 	## the request is recorded and cancelled (lists -2, questions 0). The crew and armament
-	## screens are kept to open once the button is done; the save and load are not ported yet.
+	## screens are kept to open once the button is done. The save and load (Brief3.save /
+	## load) run on disk, a copy of user://adv the caller writes back after the real run;
+	## their notes and lines are kept to show then.
 	var answers: Array
 	var request: Variant = null
 	var shown: Array = ["", []]
 	var screens: Array = []
 	var y := 0xB4
 	var not_yet := false
+	var world: Pd2World
+	var disk := {}
+	var names := []                     # BRIEF3's mission names (DS:0x5E79), bytes
+	var now := [0, 0, 0, 1996, 1, 1]
+	var said := []                      # ["note" / "line", text bytes or ["mes", id] / ["reload"]]
+	var exit := false
 
 	func _init(a: Array) -> void:
 		answers = a.duplicate()
@@ -647,12 +655,58 @@ class AdvDriveHooks extends Brief3.Hooks:
 		return y
 
 	func save_pick() -> int:
-		not_yet = true
-		return 0
+		var ds := Brief3.ds_image(world)
+		var r: Variant = Brief3.save(ds, disk, AdvSaveHooks.new(self), names, [0xFFFF, 1024, 1], now)
+		if r == null:
+			world.fault = "save: " + Brief3.save_fault
+			return 0
+		Brief3.ds_apply(world, ds)
+		return int(r)
 
-	func load(_w: Pd2World) -> int:
-		not_yet = true
-		return 0
+	## FDC:421: kemuriqs.dat, DS:0x11C's 0xD20 bytes as they are (the sortie writes them)
+	func open(name: PackedByteArray) -> int:
+		var nm := ""
+		for c in name:
+			nm += char(c)
+		var ds := Brief3.ds_image(world)
+		disk[nm.to_upper()] = {"data": ds.slice(0x11C, 0x11C + 0xD20),
+				"time": (int(now[2]) / 2) | int(now[1]) << 5 | int(now[0]) << 11,
+				"date": int(now[5]) | int(now[4]) << 5 | ((int(now[3]) - 1980) & 0x7F) << 9}
+		return 1
+
+	func load(w: Pd2World) -> int:
+		var ds := Brief3.ds_image(w)
+		var r: Variant = Brief3.load(ds, disk, AdvSaveHooks.new(self))
+		if r == null:
+			w.fault = "load: " + Brief3.save_fault
+			return 0
+		if r is String:                 # MES 9 and exit(0x81): the image read over, to the shell
+			Brief3.ds_apply(w, ds)
+			exit = true
+			return 0
+		if int(r):
+			Brief3.ds_apply(w, ds)
+		return int(r)
+
+
+class AdvSaveHooks extends Brief3.SaveHooks:
+	## the save's and load's lists and questions through AdvDriveHooks' queue
+	var d: AdvDriveHooks
+
+	func _init(dh: AdvDriveHooks) -> void:
+		d = dh
+
+	func list(kind: String, rows: Array) -> int:
+		return d._next(["adv_list", "save_rows", [kind, rows], rows.size()], -2)
+
+	func ask(text: PackedByteArray) -> int:
+		return d._next(["save_ask", text], 0)
+
+	func note(t: Variant) -> void:
+		d.said.append(["note", t])
+
+	func line(t: Variant) -> void:
+		d.said.append(["line", t])
 
 
 func _adv_region(r: int, at: Vector2) -> void:
@@ -681,9 +735,56 @@ func _adv_region(r: int, at: Vector2) -> void:
 				note_box(mes(0x20 + code, args))
 		return
 	sortie_act = ["adv", r, int(at.y)]
+	adv_now = SaveFiles.dos_now()
 	sortie_answers = []
 	sortie_text = ""
 	_adv_advance()
+
+
+func _adv_hooks(world: Pd2World) -> AdvDriveHooks:
+	var hk := AdvDriveHooks.new(sortie_answers)
+	hk.y = sortie_act[2]
+	hk.world = world
+	hk.disk = SaveFiles.adv_disk()
+	hk.names = GameData.adv_mission_raw(campaign)
+	hk.now = adv_now
+	return hk
+
+
+var adv_now := [0, 0, 0, 1996, 1, 1]       # DOS's clock for this button's save (its key)
+
+
+func _adv_save_text(b: PackedByteArray) -> String:
+	## BRIEF3's save texts (Shift-JIS bytes, GameData.sjis_text); in English and French the
+	## program's Japanese words and mission names put in the translations, padded to the
+	## same width so the columns stay (Brief3.sjis_len)
+	var t := GameData.sjis_text(campaign, b)
+	if GameData.language == "ja":
+		return t
+	var pairs := []
+	for k in ["NEW", "OLD", "OTHER", "TMP", "FORMATION", "N_OLD", "N_OTHER", "N_TMP", "DONE", "OVERWRITE", "LOAD"]:
+		pairs.append([ADV_SAVE_JA[k], ui("UI_ADV_SAVE_" + k), k in ["NEW", "OLD", "OTHER", "TMP", "FORMATION"]])
+	var raw := GameData.adv_mission_raw(campaign)
+	for m in range(1, raw.size()):
+		pairs.append([GameData.sjis_text(campaign, raw[m]), GameData.adv_mission_name(campaign, m), true])
+	for pr in pairs:
+		var ja: String = pr[0]
+		if ja == "" or t.find(ja) < 0:
+			continue
+		var tr: String = pr[1]
+		if pr[2]:
+			var wd := Brief3.sjis_len(ja)
+			if Brief3.sjis_len(tr) < wd:
+				tr += " ".repeat(wd - Brief3.sjis_len(tr))
+		t = t.replace(ja, tr)
+	return t
+
+
+## BRIEF3's save texts as text (rules.ADV_SAVE_TEXTS), for _adv_save_text's translations
+const ADV_SAVE_JA := {"NEW": "新規セーブデータ", "OLD": "古いデータです", "OTHER": "別のキャンペーン",
+		"TMP": "非セーブデータ", "FORMATION": "編成", "N_OLD": "古いデータです",
+		"N_OTHER": "異なるキャンペーンのデータです", "N_TMP": "セーブされたデータではありません",
+		"DONE": "セーブ完了", "OVERWRITE": "を上書きします", "LOAD": "をロードします"}
 
 
 func _adv_state() -> Dictionary:
@@ -693,18 +794,18 @@ func _adv_state() -> Dictionary:
 func _adv_advance() -> void:
 	var b: int = sortie_act[1]
 	var mission := w.mem8(0x50663D)
-	var dh := AdvDriveHooks.new(sortie_answers)
-	dh.y = sortie_act[2]
-	Brief3._button(w.duplicate_world(), dh, _adv_state(), b, [], mission, 0)
+	var dw := w.duplicate_world()
+	var dh := _adv_hooks(dw)
+	Brief3._button(dw, dh, _adv_state(), b, [], mission, 0)
 	sortie_request = dh.request
 	if sortie_request != null:
 		_sortie_draw()
 		return
-	var hk := AdvDriveHooks.new(sortie_answers)
-	hk.y = sortie_act[2]
+	var hk := _adv_hooks(w)
 	var st := _adv_state()
 	var log := []
 	var ret: Variant = Brief3._button(w, hk, st, b, log, mission, 0)
+	SaveFiles.adv_commit(SaveFiles.adv_disk(), hk.disk)
 	sortie_act = null
 	sortie_sel = st.sel
 	sortie_page = st.layout
@@ -715,10 +816,23 @@ func _adv_advance() -> void:
 	_adv_log(log)
 	if hk.not_yet:
 		note_box(ui("UI_ADV_NOT_YET"))
-	if ret != null and int(ret) == 1:           # aborted: BRIEFn returns 0x81 to the shell
-		_to_title()
+	for e in hk.said:
+		if e[1] is Array and e[1][0] == "reload":       # 1145:7: the loaded mission's texts
+			mission_index = w.mem8(0x50663D) - 1
+		elif e[1] is Array:
+			note_box(mes(int(e[1][1])))
+		elif e[0] == "note":
+			note_box(_adv_save_text(e[1]))
+		else:
+			show_line(_adv_save_text(e[1]), true)
+	if hk.exit or ret != null and int(ret) == 1:   # aborted, or a load's bad CRC: 0x81 to the shell
+		after_lines(_to_title)
 		return
-	if ret != null and int(ret) == 2:           # back: 1940:3FA's loop, the entry and the plan screen
+	if ret != null and int(ret) == 3:           # a battle's save loaded: 1940:3FA saves and runs TACTICSn
+		show_line(ui("UI_ADV_NO_BATTLE"), true)
+		after_lines(_to_title)
+		return
+	if ret != null and int(ret) == 2:           # back or a load: 1940:3FA's loop, the entry and the plan screen
 		Brief3.reenter(w, GameData.mission(campaign, mission_index).get("record", PackedByteArray()))
 		_sortie_close()
 		_adv_plan_begin()
@@ -817,6 +931,12 @@ func _adv_request_win(dx: int) -> void:
 				labels.append(wsp("%-14s", [wsp("%s %s", [nm2[0], nm2[1] if nm2.size() > 1 else ""])]))
 			var mw := _sortie_list_win(0xF8, 0x68, 0xE, labels, [], "", 0, true, "sortie_list_crews")
 			mw.chosen.connect(func(v: int): _sortie_answer(v))
+		"save_rows":                    # 154B:812's rows: FDC:A86 at (0x78, 0x70), 0x35 columns
+			var rows := []
+			for r in data[1]:
+				rows.append(_adv_save_text(r))
+			var gw := _sortie_list_win(0x78, 0x70, 0x35, rows, [], "", 0, true, "adv_save_rows")
+			gw.chosen.connect(func(v: int): _sortie_answer(v))
 		"roster":
 			sortie_request = ["roster", data]
 			_sortie_request_win()
@@ -2945,6 +3065,9 @@ func _sortie_request_win() -> void:
 	var dx := -0xD8 * sortie_page
 	if sortie_request[0] == "adv_list":
 		_adv_request_win(dx)
+		return
+	if sortie_request[0] == "save_ask":         # 154B:C24's FDC:4A7(text, 1)
+		_sortie_box(_adv_save_text(sortie_request[1]), 1, func(yes: bool): _sortie_answer(1 if yes else 0))
 		return
 	match sortie_request[0]:
 		"ask":

@@ -1838,6 +1838,7 @@ func _init() -> void:
 	# (the game's saves in the driver's own folder, emptied: the player's are not touched)
 	var save_files = load("res://ui/save_files.gd")
 	save_files.DIR = OUT + "/saves"
+	save_files.ADV_DIR = OUT + "/adv"
 	DirAccess.make_dir_recursive_absolute(OUT + "/saves")
 	for f in DirAccess.get_files_at(OUT + "/saves"):
 		DirAccess.remove_absolute(OUT + "/saves/" + f)
