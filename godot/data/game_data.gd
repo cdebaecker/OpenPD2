@@ -164,6 +164,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"launchers_pc98": _join(doc.get("launchers_pc98", [])),
 			"ammo_pc98": _join(doc.get("ammo_pc98", [])),
 			"brief_names": doc.get("brief_names", []),
+			"brief_data": doc.get("brief_data", []),
 		}
 		_tables[campaign] = t
 	return _tables[campaign]

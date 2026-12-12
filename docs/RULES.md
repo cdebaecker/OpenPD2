@@ -3609,7 +3609,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 
 | ID | Where | What the game does | Reach | Engine in play |
 |---|---|---|---|---|
-| P1 | the armament screen's slot figure (BRIEF3 132A:164) | divides by the loading pocket's round capacity; an emptied pocket (round −1) reads the end of launcher 95, capacity 0 in the shipped data: a divide error | R | taken as 1 |
+| P1 | the armament screen's slot figure (BRIEF3 132A:164) and max AP (132A:C, a loaded pocket's round) | divides by the loading pocket's round capacity; an emptied pocket (round −1) reads the end of launcher 95, capacity 0 in the shipped data: a divide error | R | taken as 1 |
 | P2 | the AI distance field (TACTICS ovseg 11 0x29C7) | its 513‑node pool runs out: `exit(1)` | R | Plus Dash's failure, passed up by the move |
 | P3 | a radar fighter's nearest contact (ovseg 18 0x1AD6) | searches over the contacts' living count, reading past its list into the heap | N | the seen groups only |
 | P4 | the flight grid's mark (ovseg 18 0x59E6) | y = 15 writes past the 225‑byte grid | R | the write is skipped |
@@ -4352,6 +4352,24 @@ of the plan screen on PC‑98:
     pocket's. Layout 0 only then prints the round's code (names[448 + round]) when the
     launcher's +0xB is not 0xFF. A pocket window: "%a4FCan't use.%aFF" (DS:0x8EF4) at or
     past the machine's pocket count +0x17, else the round's code or a clear.
+  - *The info window* (DS:0x8D6E, 0 on opening; buttons 0 / 1 as Plus Dash's regions 0 / 1,
+    the machine's only with a machine; drawing only), at (8, 0xF6), 0x12 columns, 8 rows
+    (`rules.arm_pilot_window_pc98` / `arm_machine_window_pc98`, emulated 1000 + 667, `info`):
+    - Pilot (9D4:12EF, MES 0x1AC through 1161:8): given + " " + family name, per stat
+      +0xA..+0xD its sign (`- +` at DS:0x5E0C), size (%1x) and the points to the next level
+      (16AD:237 / 305 / 3D3 / 4A1: 1 with no record, 0 at 10, else the table DS:0x5EB1 at the
+      stat (signed) less record +1..+4, a byte); crew +8 bits 0–3 as 有 / 無; the max AP
+      (132A:C), crew +9, and 16AD:173 (DS:0x5E76 at +9 less record +0). The records are
+      DS:0x618, 13 B (Plus Dash's 0x506B34).
+    - Max AP (132A:C, unit k): no machine → its crew's +9; else crew +9 × machine +0x18 / 10
+      (a byte) less the slots' launcher +7 (5 bits signed) and the pockets' loads (count ×
+      200 / capacity unsigned, × round +6 & 0x1F, / 100, at most +6 & 0x1F), all in bytes.
+      A capacity 0 divides by zero (P1, taken as 1).
+    - Machine (9D4:14D8, MES 0x1AD): name, +4, +5, melee (132A:4A9: +6, less 3 × the slots'
+      launcher +7 and pockets' round +6 loads when +0x1A = 6), +6, recon range / depth
+      (132A:56B / 5AC: 2 when unit +1 & 3 = 2, else machine +7 / +8 plus the slots' loading
+      rounds' +4 / +5 for slots whose state bits 4–5 are not 2), +7, +8; then for a class‑0
+      machine " ポケット %3dカ所" (DS:0x8F0C) of +0x17.
   - *Layout.* On opening: no machine → 0 for a ground crew (+3 = 0), else 2; a machine → 2
     for +3 = 1, else 0 for class nibble 0, else 1. After a machine pick: its class (0–3).
     Layout 0 draws slots 0–3, 1 slots 0–2, 2 slots 0–5, 3 none.

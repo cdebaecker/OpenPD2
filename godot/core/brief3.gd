@@ -1901,6 +1901,144 @@ static func pocket_window(w: Pd2World, k: int, p: int, names: Array) -> Array:
 	return [char(0x0C)] if a == -1 else [_nm(names, 448 + a)]
 
 
+# --- the pilot and machine windows (9D4:12EF / 14D8; rules.arm_*_window_pc98) ------------
+
+## bd: BRIEF3's data [start, bytes] (tables/adv<n>.json "brief_data", DS:0x5DF0-0x5F3F).
+static func _bd(bd: Array, addr: int) -> int:
+	var b: PackedByteArray = bd[1]
+	var o := addr - int(bd[0])
+	return b[o] if o >= 0 and o < b.size() else 0
+
+
+static func _crew8(w: Pd2World, c: int, f: int) -> int:
+	return w.mem8(CREWS + 16 * c + f)
+
+
+## 16AD:237 / 305 / 3D3 / 4A1 (rules.pc98_rank_next)
+static func rank_next(w: Pd2World, c: int, i: int, bd: Array) -> int:
+	var rec := Flight.s8(_crew8(w, c, 0xF))
+	if rec < 0:
+		return 1
+	var v := Flight.s8(_crew8(w, c, 0xA + i))
+	if v == 10:
+		return 0
+	return (_bd(bd, 0x5EB1 + v) - w.mem8(0x506B34 + 13 * rec + 1 + i)) & 0xFF
+
+
+## 16AD:173 (rules.pc98_ap_next)
+static func ap_next(w: Pd2World, c: int, bd: Array) -> int:
+	var rec := Flight.s8(_crew8(w, c, 0xF))
+	if rec < 0:
+		return 1
+	return (_bd(bd, 0x5E76 + Flight.s8(_crew8(w, c, 9))) - w.mem8(0x506B34 + 13 * rec)) & 0xFF
+
+
+static func _s5(v: int) -> int:
+	v &= 0x1F
+	return v - 32 if v & 0x10 else v
+
+
+## 132A:C, unit k's max AP (rules.pc98_max_ap); -1 with w.fault on a capacity 0 (P1 off)
+static func max_ap(w: Pd2World, k: int) -> int:
+	var base := UNITS + 55 * k
+	var c := Flight.s8(w.mem8(base + 0xB))
+	var m := Flight.s8(w.mem8(base + 0xC))
+	if m == -1:
+		return _crew8(w, c, 9)
+	var p := Flight.s8(_crew8(w, c, 9)) * w.mem8(MACHS + 31 * m + 0x18)
+	var b0 := (p / 10 if p >= 0 else -(-p / 10)) & 0xFF
+	var sl := 0
+	for s in 6:
+		var lid := Flight.s8(w.mem8(base + 0xF + 2 * s))
+		if lid != -1:
+			sl = (sl + _s5(_lb(w, lid, 7))) & 0xFF
+	var po := 0
+	for q in 12:
+		var a := Flight.s8(w.mem8(base + 0x1B + 2 * q))
+		if a == -1:
+			continue
+		var cb := w.mem8(base + 0x1C + 2 * q) & 0x3F
+		var cnt := cb - 0x40 if cb & 0x20 else cb
+		var cap := Flight.s8(_ab(w, a, 0)) & 0xFFFF
+		if cap == 0:
+			if not w.safe_hit("P1", "armament: a pocket whose round has capacity 0 (max AP)"):
+				w.fault = "pc98_max_ap: round capacity 0 (132A:C divides)"
+				return -1
+			cap = 1
+		var qq := ((cnt * 200) & 0xFFFF) / cap
+		var r6 := _ab(w, a, 6) & 0x1F
+		var b := (((Flight.s16(qq) * r6) & 0xFFFF) / 100) & 0xFF
+		if b >= 0x80 or b > r6:
+			b = r6
+		po = (po + b) & 0xFF
+	return (b0 - (sl + po)) & 0xFF
+
+
+## 132A:4A9 (rules.pc98_melee)
+static func melee(w: Pd2World, k: int) -> int:
+	var base := UNITS + 55 * k
+	var m := Flight.s8(w.mem8(base + 0xC))
+	if m == -1:
+		return 0
+	if w.mem8(MACHS + 31 * m + 0x1A) != 6:
+		return w.mem8(MACHS + 31 * m + 6)
+	var t := 0
+	for s in 6:
+		var lid := Flight.s8(w.mem8(base + 0xF + 2 * s))
+		if lid != -1:
+			t += _s5(_lb(w, lid, 7))
+	for q in 12:
+		var a := Flight.s8(w.mem8(base + 0x1B + 2 * q))
+		if a != -1:
+			t += _ab(w, a, 6) & 0x1F
+	return (w.mem8(MACHS + 31 * m + 6) - t * 3) & 0xFF
+
+
+## 132A:56B (which 0) / 5AC (1) (rules.pc98_recon)
+static func recon(w: Pd2World, k: int, which: int) -> int:
+	var base := UNITS + 55 * k
+	if w.mem8(base + 1) & 3 == 2:
+		return 2
+	var m := Flight.s8(w.mem8(base + 0xC))
+	var t := w.mem8(MACHS + 31 * m + 7 + which)
+	for s in 6:
+		var st := w.mem8(base + 0x10 + 2 * s)
+		if Flight.s8(w.mem8(base + 0xF + 2 * s)) == -1 or (st >> 4) & 3 == 2:
+			continue
+		t += _round_byte(w, Flight.s8(w.mem8(base + 0x1B + 2 * (st & 0xF))), 4 + which)
+	return t & 0xFF
+
+
+## 9D4:12EF, the pilot window's text (rules.arm_pilot_window_pc98); crew_names[i] = [given,
+## family], yes_no = [有, 無]
+static func pilot_window(w: Pd2World, k: int, crew_names: Array, yes_no: Array, fmt: String, bd: Array) -> Array:
+	var n := Flight.s8(_crew8(w, k, 0))
+	var nm: Array = crew_names[n] if n >= 0 and n < crew_names.size() else ["", ""]
+	var args := [str(nm[0]) + " " + str(nm[1])]
+	for i in 4:
+		var v := Flight.s8(_crew8(w, k, 0xA + i))
+		args += [_bd(bd, 0x5E0C if v < 0 else (0x5E0D if v == 0 else 0x5E0E)), v if v > 0 else -v,
+			rank_next(w, k, i, bd)]
+	for b in 4:
+		args.append(yes_no[0] if (_crew8(w, k, 8) >> b) & 1 else yes_no[1])
+	var ap := max_ap(w, k)
+	if w.fault != "":
+		return []
+	args += [ap, Flight.s8(_crew8(w, k, 9)), ap_next(w, k, bd)]
+	return [fmt_1161(fmt, args, w)]
+
+
+## 9D4:14D8, the machine window's texts (rules.arm_machine_window_pc98)
+static func machine_window(w: Pd2World, k: int, names: Array, fmt: String, pockets: String) -> Array:
+	var m := Flight.s8(w.mem8(UNITS + 55 * k + 0xC))
+	var M := func(f: int) -> int: return w.mem8(MACHS + 31 * m + f)
+	var out := [fmt_1161(fmt, [_nm(names, 288 + m), M.call(4), M.call(5), melee(w, k), M.call(6), recon(w, k, 0),
+		M.call(7), recon(w, k, 1), M.call(8)], w)]
+	if Flight._machine_class(w, m) == 0:
+		out.append(fmt_1161(pockets, [M.call(0x17)], w))
+	return out
+
+
 static func _leave_group(w: Pd2World, g: int, k: int, base: int) -> void:
 	Action.group_drop_player_pc98(w, g, k)
 	w.mem_write(base, w.mem8(base) & 0xFB)

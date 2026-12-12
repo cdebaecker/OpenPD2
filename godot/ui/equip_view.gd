@@ -232,6 +232,16 @@ func _pocket(p: int) -> void:
 func _pilot() -> void:
 	## 0x456D50: MES 0x1AC
 	var w: Pd2World = battle.w
+	if w.pc98:                      # BRIEFn 9D4:12EF (Brief3.pilot_window), the same place
+		var c := battle.campaign as String
+		var bd: Array = GameData._raw_tables(c).get("brief_data", [])
+		var t := Brief3.pilot_window(w, k, battle.names.crew,
+			[GameData.exe_text(c, 0x50CBB3), GameData.exe_text(c, 0x50CBB6)],
+			GameData.base_raw(c, 0x1AC, battle.mission_index),
+			[int(bd[0]), Marshalls.base64_to_raw(bd[1])] if bd.size() == 2 else [0, PackedByteArray()])
+		_info_win().print_text("".join(t) if w.fault == "" else w.fault)
+		w.fault = ""
+		return
 	var nm: Array = battle.names.crew[w.cb(k, 0)] if w.cb(k, 0) < battle.names.crew.size() else ["", ""]
 	var sign := func(f: int) -> String:
 		var v := Flight.s8(w.cb(k, f))
@@ -253,6 +263,11 @@ func _pilot() -> void:
 func _machine() -> void:
 	## 0x456FD0: MES 0x1AD, then a ground machine's pockets
 	var w: Pd2World = battle.w
+	if w.pc98:                      # BRIEFn 9D4:14D8 (Brief3.machine_window)
+		var c := battle.campaign as String
+		_info_win().print_text("".join(Brief3.machine_window(w, k, GameData.adv_brief_names(c),
+			GameData.base_raw(c, 0x1AD, battle.mission_index), GameData.exe_raw(c, 0x5157A8))))
+		return
 	var m := Flight.s8(w.ub(k, 0xC))
 	var mn: Array = GameData.tables(battle.campaign).get("machine_names", [])
 	var rr := Sight.recon_range(w, k)

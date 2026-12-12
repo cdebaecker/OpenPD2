@@ -3454,6 +3454,7 @@ class AdvArmHooks extends Brief3.ArmHooks:
 
 
 func _adv_arm_begin(k: int) -> void:
+	equip_info = 0                     # (9D4:109: the pilot's window first)
 	adv_arm = {"k": k, "w0": w.duplicate_world(), "buttons": [], "answers": [], "log": 0, "button": null}
 	equip_request = null
 	equip_text = ""
@@ -4265,8 +4266,13 @@ func _equip_region(r: int) -> void:
 	if equip_request != null:
 		return
 	if not adv_arm.is_empty():
-		# BRIEFn's buttons are EquipView's regions (but 0 / 1, the info windows Pd2.exe adds)
-		if r >= 2 and r <= 24 and r != 18:
+		# BRIEFn's buttons are EquipView's regions; 0 / 1 switch the info window (DS:0x8D6E:
+		# 9D4:27A / 298, the pilot's, or the machine's when there is one), drawing only
+		var am := Flight.s8(w.ub(adv_arm.k, 0xC))
+		if r == 0 and equip_info == 1 or r == 1 and equip_info == 0 and am != -1:
+			equip_info = r
+			_equip_draw()
+		elif r >= 2 and r <= 24 and r != 18:
 			_adv_arm_press(r)
 		return
 	var m := Flight.s8(w.ub(equip_sess.k, 0xC))

@@ -178,7 +178,8 @@ def named_lists(names):
 BRIEF_TEXTS = {0x510444: 0x81FA, 0x51044C: 0x81FF, 0x510454: 0x8204, 0x51045C: 0x8209,
                0x5171DC: 0x95CC, 0x5171E0: 0x95CF, 0x5171E4: 0x95D2, 0x5171E8: 0x95D5,
                0x5171EC: 0x95C6, 0x5171F0: 0x95C9, 0x50CBB3: 0x5E10, 0x50CBB6: 0x5E13,
-               0x5156C0: 0x8B76, 0x5158A8: 0x8FAE, 0x5158AC: 0x8FB1}   # the armament's slot rows
+               0x5156C0: 0x8B76, 0x5158A8: 0x8FAE, 0x5158AC: 0x8FB1,
+               0x5157A8: 0x8F0C}   # the armament's slot rows
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,
                0x5104D4, 0x5104E0, 0x5104EC, 0x5104F8, 0x510504, 0x510510, 0x51051C)
 
@@ -204,6 +205,13 @@ def brief_names(files):
     return [_str(ds, q) for q in ptrs]
 
 
+def brief_data(files):
+    """BRIEF3's DS:0x5DF0-0x5F3F ([0x5DF0, bytes]: every signed index): the signs "- +" (0x5E0C), the rank
+    tables (AP 0x5E76, stats 0x5EB1, read at signed indices) for its pilot window."""
+    ds = data_segment(files['BRIEF3.EXE'])
+    return [0x5DF0, b64(ds[0x5DF0:0x5F40])]
+
+
 def export_shell(files, out):
     """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
     kinds (DS:0x158) and the start question ("%sキャンペーン：%sを始めます")."""
@@ -216,7 +224,7 @@ def export_shell(files, out):
         json.dump(doc, f, ensure_ascii=False)
 
 
-def export_tables(part, exe, by_name, out, texts=None, bnames=None):
+def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None):
     ds = data_segment(exe)
     s = SHIFT[part]
     mach = [ds[MACH - s + 31 * i: MACH - s + 31 * (i + 1)] for i in range(32)]
@@ -248,6 +256,7 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None):
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
         'exe_text': texts or {},
         'brief_names': bnames or [],
+        'brief_data': bdata or [],
     }
     with open(os.path.join(out, 'tables', 'adv%d.json' % part), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -370,9 +379,9 @@ def main():
     pal = gcp.palette_rgb(gcp.parse_header(by_name['HEX_G.GCP']))
     os.makedirs(os.path.join(a.out, 'tables'), exist_ok=True)
     os.makedirs(os.path.join(a.out, 'adv'), exist_ok=True)
-    texts, bnames = brief_texts(files), brief_names(files)
+    texts, bnames, bdata = brief_texts(files), brief_names(files), brief_data(files)
     for part in PARTS:
-        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames)
+        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata)
         export_missions(part, by_name, a.out, pal)
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)
