@@ -757,8 +757,76 @@ func _adv_to_tactics(ret: int) -> void:
 	adv_tactics_ds = GameData.adv_tactics_ds(campaign)
 	if not adv_tactics_ds.is_empty():
 		Brief3.tactics_load(adv_tactics_ds, disk)
+		adv_battle_end = _adv_battle_start()
 	show_line(ui("UI_ADV_NO_BATTLE"), true)
 	after_lines(_to_title)
+
+
+var adv_tactics_w: Pd2World = null       # TACTICSn's world after the battle's start
+var adv_battle_end := -2                  # the start's end code (-1: on to the turn loop; -2: not run)
+
+
+func _adv_battle_start() -> int:
+	## TACTICSn 1476:0 for a new battle up to its turn loop: the debug word (the port has none of
+	## its files: 0), DS:0x48F3 = 0, the map load (the mission's S / M / H: TACTICS' tables pick
+	## the import's chunks, RULES 6.4), then Turn.battle_start_pc98 with the mission's hooks and
+	## the big passes' models. The windows are not drawn yet (the turn loop is not ported).
+	adv_tactics_w = GameData.adv_tactics_world(campaign, adv_tactics_ds)
+	if adv_tactics_w == null:
+		return -2
+	var tw := adv_tactics_w
+	var m := adv_tactics_ds[0x143]
+	var doc := GameData.mission(campaign, m - 1)
+	tw.ds[0xF2] = 0
+	Turn.map_load_pc98(tw, doc.S, doc.M, doc.H)
+	# TACTICS3's random state is DS:0x4891, the block's +0x90: the save's, carried on
+	var trng := Pd2Random.new(tw.ds[0x90] | tw.ds[0x91] << 8, true)
+	var debug := Turn.tactics_debug()
+	var hk := AdvStartHooks.new()
+	hk.w = tw
+	hk.rng = trng
+	hk.m = m if campaign == "adv3" else 0
+	hk.debug = debug
+	var flight := adv_tactics_ds[0x8FEE] | adv_tactics_ds[0x8FEF] << 8
+	var sel := adv_tactics_ds[0x8E7D] | adv_tactics_ds[0x8E7E] << 8
+	var ec := Turn.battle_start_pc98(tw, trng, hk, debug, flight, sel - 0x10000 if sel & 0x8000 else sel)
+	tw.ds[0x90] = trng.state & 0xFF
+	tw.ds[0x91] = trng.state >> 8
+	return ec
+
+
+class AdvStartHooks extends Turn.StartHooks:
+	## rules.BattleStartHooks: part 3's mission hooks (AdvScripts, its boxes not drawn yet) and
+	## the big passes' models without their displays
+	var w: Pd2World
+	var rng: Pd2Random
+	var m := 0
+	var debug := 0
+
+	func turn(stage: int) -> int:
+		if m == 0:
+			return 0
+		return AdvScripts.run(w, rng, m, "turn", AdvScripts.Hooks.new(), stage, Turn.TACTICS_START_STACK)
+
+	func redo() -> int:
+		return AdvScripts.run(w, rng, m, "redo", AdvScripts.Hooks.new()) if m else 0
+
+	func airdrop() -> void:
+		Drop.airdrop(w, rng)
+
+	func strikes(side: int) -> void:
+		Strike.executor(w, rng, side, null, bool(debug & 2))
+
+	func reinforcements() -> void:
+		Strike.reinforcements(w, rng)
+
+	func sensors() -> void:
+		Item.sensors_tick(w)
+		for i in w.sensors.size() - 0xA3:       # the 42nd entry is the block's +0 .. +4 (7E4:3301 writes it)
+			w.ds[i] = w.sensors[0xA3 + i]
+
+	func bombs() -> void:
+		Turn.timed_explosives(w, rng, null, debug)
 
 
 func _adv_hooks(world: Pd2World) -> AdvDriveHooks:

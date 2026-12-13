@@ -2533,6 +2533,27 @@ static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launch
 	return w
 
 
+## TACTICSn's world from its data segment: BRIEFn's fields 0x22 bytes further on (the image
+## at DS:0x13E, units 0x799, groups 0x3E62, bombs 0x4722, sensors 0x475E, the block 0x4801);
+## all 255 units (TACTICS' upkeep ovseg 2 0xACC runs them; the passes limited to 0-253 say so).
+const TACTICS_SHIFT := 0x22
+
+
+static func world_from_tactics(ds: PackedByteArray, machines: PackedByteArray, launchers_pc98: PackedByteArray,
+		ammo_pc98: PackedByteArray) -> Pd2World:
+	var b := ds.slice(TACTICS_SHIFT)
+	b.resize(0x10000)
+	var w := world_from_ds(b, machines, launchers_pc98, ammo_pc98)
+	w.n_units = 255
+	# the sensor list's 42nd entry runs past its 0xA3 bytes into the block (DS:0x4801 on, read
+	# as the scans read it: rules' worlds hold the same 5 bytes; a write there stays in the copy)
+	w.sensors.append_array(w.ds.slice(0, 5))
+	# TACTICS' own data (its tables and texts; past the rounds unit -1's recon reads it, the
+	# part-3 scripts their waypoints, entries, sites): TACTICS3 addresses
+	w.pc98_static = {0: ds.duplicate()}
+	return w
+
+
 # --- BRIEFn's save and load (154B:9 / 9A; rules.adv_save_pc98 / adv_load_pc98) ---------
 ## The saves are PD2RECqs.BIN (q = '1' + (DS:0x486D - 1) / 7, s = '@' + slot): "PD2DTRB\0"
 ## and the image DS:0x11C .. 0x48D3 XOR-ed with a key from the file's DOS time ((seconds

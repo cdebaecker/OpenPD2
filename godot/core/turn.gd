@@ -12,11 +12,12 @@ const TRAINING_ACES := {0: [0, 4, 6, 7], 1: [4, 6, 7]}
 
 
 ## 0x483250, run when a phase ends. Experience goes to w.events as ["grow", unit, ability, n].
+## PC-98 (w.pc98; TACTICS ovseg 2 0xACC, the campaign-0 version): the max AP as a byte.
 static func turn_upkeep(w: Pd2World, rng: Pd2Random, phase: int, options := 0, selected := 0) -> void:
 	var camp := 1 if w.campaign else 0
 	var n := w.n_units if camp else mini(64, w.n_units)
 	for u in n:
-		var m := Move.max_ap(w, u)
+		var m := Move.max_ap(w, u) & 0xFF if w.pc98 else Move.max_ap(w, u)
 		if not w.active(u):
 			continue
 		if m >> 4 >= w.sb(u, 0xE):
@@ -44,10 +45,10 @@ static func turn_upkeep(w: Pd2World, rng: Pd2Random, phase: int, options := 0, s
 
 
 ## 0x483090: the side whose phase begins gets its AP refilled to the maximum.
-static func refill_ap(w: Pd2World, phase: int) -> void:
-	for u in w.n_units:
+static func refill_ap(w: Pd2World, phase: int, pc98 := false) -> void:
+	for u in (mini(254, w.n_units) if pc98 else w.n_units):
 		if (3 if w.is_enemy(u) else 0) == phase:
-			w.setb(u, 0xE, Move.max_ap(w, u))
+			w.setb(u, 0xE, Move.max_ap(w, u) & 0xFF)
 
 
 # --- mission_loop's passes (0x436690; rules.py, emulated) --------------------------------
@@ -55,14 +56,14 @@ static func refill_ap(w: Pd2World, phase: int) -> void:
 ## 0x483490(0): with the campaign flag, F-layer bit 5 cleared on the map; then every active
 ## unit of the side whose phase it is searches with its movement mode (search_command
 ## 0x47F500 without its prompt = step_search); then the sensor list (DS:0x50AC58, Item.sensors_scan).
-static func recon_pass(w: Pd2World, phase: int) -> Array:
+static func recon_pass(w: Pd2World, phase: int, pc98 := false) -> Array:
 	if w.campaign:
 		for y in W.MAP:
 			for x in W.MAP:
 				if w.on_map(x, y):
 					w.F[x + W.MAP * y] &= 0xDF
 	var out := []
-	for u in w.n_units:
+	for u in (mini(254, w.n_units) if pc98 else w.n_units):
 		if (3 if w.is_enemy(u) else 0) == phase and w.active(u):
 			out.append_array(Action.step_search(w, u, (w.ub(u, 4) >> 4) & 3))
 	Item.sensors_scan(w)                 # the sensor list (0x50AC58), as the game ends 0x483490
@@ -144,8 +145,8 @@ static func clear_view(w: Pd2World, side: int) -> void:
 
 
 ## 0x437440: spotted flags cleared; with option bit 7, computer units are set spotted.
-static func clear_spotted_all(w: Pd2World, options := 0) -> void:
-	for u in w.n_units:
+static func clear_spotted_all(w: Pd2World, options := 0, pc98 := false) -> void:
+	for u in (mini(254, w.n_units) if pc98 else w.n_units):
 		if options & 0x80 and w.is_enemy(u):
 			w.setb(u, 0, w.ub(u, 0) | 0x10)
 		else:
@@ -153,8 +154,8 @@ static func clear_spotted_all(w: Pd2World, options := 0) -> void:
 
 
 ## 0x4361A0: reacted flags (+0 bit 6) cleared.
-static func clear_reacted_all(w: Pd2World) -> void:
-	for u in w.n_units:
+static func clear_reacted_all(w: Pd2World, pc98 := false) -> void:
+	for u in (mini(254, w.n_units) if pc98 else w.n_units):
 		w.setb(u, 0, w.ub(u, 0) & 0xBF)
 
 
@@ -269,3 +270,125 @@ static func timed_explosives(w: Pd2World, rng: Pd2Random, hooks: BombHooks = nul
 		b[4 * i] = 0xFF
 	w.bombs = b
 	return 0
+
+
+# --- TACTICSn's battle (TACTICS3 1476:0; rules.py battle_start_pc98, emulated) -----------
+## TACTICSn's main runs the battle 1476:0, Plus Dash's mission_loop in TACTICS's order. The
+## steps between the map load and the turn loop's first player's phase; the big passes (the
+## mission's hooks, the airdrop, the strikes, the reinforcements, the sensors, the timed
+## explosives) and the windows go through StartHooks.
+
+const TACTICS_DEBUG_MASK := 0xE111
+const TACTICS_START_STACK := 0xFD   # p3m1's turn: its stale [bp - 0x12] at the start's call (start_units' last unit)
+
+
+## 1476:0's debug word DS:0x9ABF: tac_sys.bin's first word & 0xE111 (-1: no file), | 8 with
+## the half-width kana file, | 0x800 with DS:0x8829's (rules.tactics_debug_pc98).
+static func tactics_debug(tac_sys := -1, kana := false, mark := false) -> int:
+	var v := tac_sys & TACTICS_DEBUG_MASK if tac_sys >= 0 else 0
+	if kana:
+		v |= 8
+	if mark:
+		v |= 0x800
+	return v
+
+
+## TACTICS ovseg 2 0x134: the terrain from S (0x3D0 B), the tiles from M, the heights from H,
+## the occupancy zeroed, the flags a new heap block with every bit but bit 5 cleared (heap:
+## its bytes; empty: zeros, the engine's choice; rules.tactics_map_load_pc98).
+static func map_load_pc98(w: Pd2World, S: PackedByteArray, M: PackedByteArray, H: PackedByteArray,
+		heap := PackedByteArray()) -> int:
+	var t := S.slice(0, 0x3D0)
+	if t.size() < 0x3D0:
+		t.append_array(w.terrain.slice(t.size(), 0x3D0))
+		t.resize(0x3D0)
+	w.terrain = t
+	w.T = M.slice(0, W.MAP * W.MAP)
+	w.H = H.slice(0, W.MAP * W.MAP)
+	w.O = PackedByteArray()
+	w.O.resize(W.MAP * W.MAP)
+	w.F = PackedByteArray()
+	w.F.resize(W.MAP * W.MAP)
+	for i in mini(heap.size(), W.MAP * W.MAP):
+		w.F[i] = heap[i] & 0x20
+	return 1
+
+
+## What the start leaves to other models and the windows (rules.BattleStartHooks)
+class StartHooks:
+	func turn(_stage: int) -> int:
+		return 0
+
+	func flight_close() -> void:
+		pass
+
+	func redo() -> int:
+		return 0
+
+	func mission_window() -> void:
+		pass
+
+	func turn_window() -> void:
+		pass
+
+	func airdrop() -> void:
+		pass
+
+	func strikes(_side: int) -> void:
+		pass
+
+	func reinforcements() -> void:
+		pass
+
+	func sensors() -> void:
+		pass
+
+	func bombs() -> void:
+		pass
+
+
+## TACTICS 1476:0 for a new battle, from after the map load to the turn loop: start_units,
+## the turn hook's stage 2, the flight window closed (DS:0x8FEE = 1); the end code DS:0x48F3
+## (block +0xF2) ends it (returned); else the occupancy rebuilt, the redo hook, the mission
+## window, the player's upkeep and AP, the turn start. -1 to go on to the turn loop.
+static func battle_start_pc98(w: Pd2World, rng: Pd2Random, hooks: StartHooks, debug := 0,
+		flight_open := 0, selected := 0) -> int:
+	Mission.start_units(w)
+	hooks.turn(2)
+	if flight_open == 1:
+		hooks.flight_close()
+	if w.ds[0xF2]:
+		return w.ds[0xF2]
+	Mission.rebuild_occupancy(w)
+	hooks.redo()
+	hooks.mission_window()
+	turn_upkeep(w, rng, PHASE_PLAYER, debug, selected)
+	refill_ap(w, PHASE_PLAYER, true)
+	turn_start_pc98(w, rng, hooks, debug)
+	return -1
+
+
+## TACTICS 1476:172 .. 0x22F, every turn's start (rules.turn_start_pc98): the EMP countdown
+## (PC-98 only), smoke, spotted flags, side 3's view and recon (the turn window), the AI's
+## record of spotted DoLLS; the player's view (debug bit 7: all) and recon, the airdrop, side
+## 0's strikes and the marks again, the reinforcements, sensors, timed explosives, reacted flags.
+static func turn_start_pc98(w: Pd2World, rng: Pd2Random, hooks: StartHooks, debug := 0) -> void:
+	Fire.emp_countdown(w, range(mini(254, w.n_units)))
+	smoke_clears(w, rng)
+	clear_spotted_all(w, debug, true)
+	clear_view(w, 3)
+	recon_pass(w, PHASE_ENEMY, true)
+	hooks.turn_window()
+	memory_record(w)
+	if debug & 0x80:
+		view_all(w, 0)
+	else:
+		clear_view(w, 0)
+	recon_pass(w, PHASE_PLAYER, true)
+	hooks.airdrop()
+	hooks.strikes(0)
+	AiTurn.refresh_strikes(w, 0)
+	hooks.reinforcements()
+	hooks.sensors()
+	hooks.bombs()
+	clear_reacted_all(w, true)

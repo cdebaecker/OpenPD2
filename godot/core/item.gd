@@ -224,10 +224,52 @@ static func _m1_recon(w: Pd2World) -> Vector2i:
 		# unit -1's bytes are combat records: its round and machine can be any number; the
 		# game reads the memory there, past the tables too (RULES.md 5.23)
 		var a := W.s8(_m1(w, 0x1B + 2 * (_m1(w, 0x10 + 2 * k) & 15)))
+		if w.pc98:                         # TACTICS res 4F0:3C0 / 42D: 11-byte rounds
+			rng_ = (rng_ + _pc98_table_byte(w, PC98_AMMO + 11 * a + 4)) & 0xFF
+			pen = (pen + _pc98_table_byte(w, PC98_AMMO + 11 * a + 5)) & 0xFF
+			continue
 		rng_ = (rng_ + w.mem8(M1_AMMO + 12 * a + 4)) & 0xFF
 		pen = (pen + w.mem8(M1_AMMO + 12 * a + 5)) & 0xFF
 	var m := W.s8(_m1(w, 0xC))
+	if w.pc98:                             # 4F0:55C / 59D
+		return Vector2i((rng_ + _pc98_table_byte(w, PC98_MACHINES + 31 * m + 7)) & 0xFF,
+				(pen + _pc98_table_byte(w, PC98_MACHINES + 31 * m + 8)) & 0xFF)
 	return Vector2i((rng_ + w.mem8(MACHS + 31 * m + 7)) & 0xFF, (pen + w.mem8(MACHS + 31 * m + 8)) & 0xFF)
+
+
+const PC98_UNITS := 0x819
+const PC98_GROUPS_END := 0x47A2
+const PC98_BLOCK := 0x4881
+const PC98_MACHINES := 0x4976
+const PC98_AMMO := 0x53B6
+const PC98_PART3_SHIFT := 0x80
+
+
+## The byte at TACTICS1 DS address a (TACTICS3: 0x80 lower) as a PC-98 world holds it
+## (rules._pc98_table_byte): units and groups, the 223 bytes after the groups (pc98_gap, or
+## the bombs and sensors they are), the block, the machines, launchers, 11-byte rounds; past
+## the rounds TACTICS' own data (w.pc98_static, TACTICS3 addresses).
+static func _pc98_table_byte(w: Pd2World, a: int) -> int:
+	if a >= PC98_MACHINES:
+		var o := a - PC98_MACHINES
+		if o < 32 * 31:
+			return w.machine(o / 31, o % 31)
+		o -= 32 * 31
+		if o < 96 * 17:
+			return w.launcher(o / 17, o % 17)
+		o -= 96 * 17
+		if o < 96 * 11:
+			return w.ammo(o / 11, o % 11)
+		var b := AdvScripts.static_bytes(w, a - PC98_PART3_SHIFT, 1)
+		return b[0] if b.size() == 1 else 0
+	if a >= PC98_BLOCK:
+		return w.ds[a - PC98_BLOCK]
+	if a >= PC98_GROUPS_END:
+		var o := a - PC98_GROUPS_END
+		if not w.pc98_gap.is_empty():
+			return w.pc98_gap[o]
+		return w.bombs[o] if o < 60 else w.sensors[o - 60]
+	return w.mem8(0x506C93 + a - PC98_UNITS)
 
 
 ## sees_unit(o, -1) (0x412190): unit -1's recon, from (vx, vy), sees unit o.
@@ -241,10 +283,16 @@ static func _m1_sees(w: Pd2World, o: int, vx: int, vy: int) -> bool:
 
 ## 0x4806A0: a sensor's search from (x, y) as unit -1 (mode 13: the round's recon).
 static func sensor_search(w: Pd2World, x: int, y: int, ammo: int, announce: bool, hooks: Hooks) -> Variant:
+	var rr := w.ammo(ammo, 4)
+	var rp := w.ammo(ammo, 5)
 	if ammo < 0 or ammo >= 96:
-		w.fault = "a sensor without a round (the game reads past the table)"
-		return []
-	var smap := Sight.search_map(w, x, y, w.ammo(ammo, 4), w.ammo(ammo, 5))
+		if not w.pc98:
+			w.fault = "a sensor without a round (the game reads past the table)"
+			return []
+		# TACTICS (res 7E4:322E): the round's bytes wherever the id points
+		rr = _pc98_table_byte(w, PC98_AMMO + 11 * ammo + 4)
+		rp = _pc98_table_byte(w, PC98_AMMO + 11 * ammo + 5)
+	var smap := Sight.search_map(w, x, y, rr, rp)
 	if smap == null:
 		return []
 	var side := 3 if W.s8(_m1(w, 0x36)) > 2 else 0
@@ -266,7 +314,13 @@ static func sensor_search(w: Pd2World, x: int, y: int, ammo: int, announce: bool
 	var vx := W.s8(_m1(w, 9))
 	var vy := W.s8(_m1(w, 10))
 	var m := W.s8(_m1(w, 0xC))
-	var climb: bool = Pd2World.CLASS_BY_CATEGORY[w.mem8(MACHS + 31 * m) & 15] > 1
+	var cat := _pc98_table_byte(w, PC98_MACHINES + 31 * m) if w.pc98 else w.mem8(MACHS + 31 * m)
+	var climb: bool = Pd2World.CLASS_BY_CATEGORY[cat & 15] > 1
+	if climb and w.pc98:
+		# TACTICS 10B2:E4 writes height + 6 only up to 0x80, and puts it back after: off the
+		# grid the byte is other heap memory, not read by the check (RULES §6.4)
+		var g := vx + MAP * vy
+		climb = g >= 0 and g < MAP * MAP and w.H[g] + 6 <= 0x80
 	var saved := 0
 	if climb:
 		if vx + MAP * vy < 0 or vx + MAP * vy >= MAP * MAP:
@@ -274,7 +328,7 @@ static func sensor_search(w: Pd2World, x: int, y: int, ammo: int, announce: bool
 			return out
 		saved = w.H[vx + MAP * vy]
 		w.H[vx + MAP * vy] = (saved + 6) & 0xFF
-	for o in w.n_units:
+	for o in (mini(254, w.n_units) if w.pc98 else w.n_units):   # PC-98: 0-253 (TACTICS 7E4:2B1C)
 		var f := w.ub(o, 0)
 		if w.unit_class(o) > 1 and w.active(o) and f & 4 and f & 8 and _m1_sees(w, o, vx, vy) \
 				and (3 if w.sb(o, 0x36) > 2 else 0) != side and not f & 0x10:

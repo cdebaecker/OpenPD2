@@ -305,11 +305,13 @@ static func spot_in_map(w: Pd2World, v: int, smap: Move.MoveMap, mode: int) -> A
 			out.append(o)
 	var vg := vp.x + 72 * vp.y
 	var climb := w.unit_class(v) >= 2 and mode == 8
+	if climb and w.pc98:
+		climb = w.layer(w.H, vp.x, vp.y) + 6 <= 0x80   # TACTICS 10B2:E4: past 0x80 nothing is written
 	var saved := 0
 	if climb:
 		saved = w.layer(w.H, vp.x, vp.y)
 		w.H[vg] = (saved + 6) & 0xFF
-	for o in w.n_units:
+	for o in (mini(254, w.n_units) if w.pc98 else w.n_units):   # PC-98: 0-253 (TACTICS 7E4:2B1C)
 		var f0 := w.ub(o, 0)
 		if (w.unit_class(o) > 1 and w.active(o) and f0 & 4 and f0 & 8
 				and sees_unit(w, v, o) and (3 if w.is_enemy(o) else 0) != side and not (f0 & 0x10)):

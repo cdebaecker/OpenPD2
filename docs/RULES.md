@@ -4594,8 +4594,58 @@ kept or damaged, `verify_pc98_brief3.py handover` 1500 + 300 cases 0 bad; GDScri
   writer at DS:0x13E) writes the file back. TACTICS3 also has the save list and question
   (F4E:753 / 7FD, for saves during a battle; not read yet).
 - *The port* writes SAVEDATA.TMP to user://adv and reads it over TACTICSn's data segment
-  from the import (`GameData.adv_tactics_ds`). The battle is not ported, so it then goes to
-  the title.
+  from the import (`GameData.adv_tactics_ds`), then runs the battle's start (§6.4). The
+  turn loop is not ported, so it then goes to the title.
+
+### 6.4 Advanced's battle start (PC‑98: `TACTICSn` 1476:0)
+
+TACTICS3's main calls the battle 1476:0 (its code segment's frame is 1420:560, whose
+helpers it calls near). It is Plus Dash's mission_loop (0x436690), step for step, with these
+differences (`rules.tactics_debug_pc98`, `tactics_map_load_pc98`, `battle_start_pc98`,
+`turn_start_pc98`; emulated from 1476:0 to the turn loop's first date window,
+`verify_pc98_p3.py start`, 300 cases: 242 agree, 0 differ, 58 skipped (a short `tac_sys.bin` read keeps a stack word, not drawn); GDScript `Turn.tactics_debug / map_load_pc98 /
+battle_start_pc98 / turn_start_pc98`, fixtures `adv_start` 200, 7 of 8 planted bugs caught,
+the eighth unreachable):
+- *The debug word* DS:0x9ABF: `tac_sys.bin`'s first word & 0xE111 (no file: 0), | 8 if the
+  half-width kana file "ｼﾙﾊﾞｰﾅｲﾂ" opens, | 0x800 if "お店" opens. Plus Dash's bits 1 (easy),
+  5 and 7 (the whole map seen) are masked out: **the PC-98 battle never has them**. The port
+  has none of the files (0).
+- *The map load* (ovseg 2 0x134): the chunk k = (DS:0x488F − 1) / 7 · 7 + DS:0x143 picks
+  MISSON?D.PCK's chunks through five 19-byte tables (C 0x8929, P 0x893C, M and H 0x894F,
+  S 0x8962). S's 0x3D0 bytes are copied over the terrain record, M is the tiles, H the
+  heights. The occupancy is a new zeroed block. **The flags layer is a new heap block with
+  every bit but bit 5 cleared**: bit 5 is whatever the heap held (OS-dependent, logged in
+  notes/undefined-pass.md; the engine takes 0). For part 3 the tables pick the import's
+  mission chunk DS:0x143 − 1 (checked for its three missions), which the port loads.
+- *The start* (DS:0x4895 = 0): start_units (units 0-253), the turn hook's stage 2, the
+  flight window closed if DS:0x8FEE is 1, the end code DS:0x48F3 (block +0xF2) ends it, else
+  the occupancy, the redo hook, the mission window, the player's upkeep (all 255 units, the
+  max AP as a byte) and AP (0-253), then the turn start.
+- *The turn start* (1476:172, every turn): **the EMP countdown first** (ovseg 2 0x2A53,
+  Plus Dash has none), smoke, spotted flags (0-253), side 3's view and recon; **the turn
+  window (MES 0x1FE) comes during side 3's recon** (Plus Dash: after the player's), then the
+  AI's memory of spotted DoLLS, the player's view and recon, the airdrop, side 0's strikes
+  and marks, the reinforcements, the sensors, the timed explosives, the reacted flags
+  (0-253).
+- *Units 0-253:* the aircraft part of the spotting (7E4:2B1C, both the recon's and the
+  sensors') stops at unit 253 where Plus Dash's runs all 255 (`rules._spot_units`).
+- *The sensor list* (DS:0x475E, 0xA3 bytes) is scanned for 42 entries: the 42nd is the
+  block's +1 .. +4, read and (by the turn start's tick 7E4:3301) written as a sensor.
+- *Unit −1* (the sensors' searcher: the combat-record bytes before the unit table) reads its
+  recon range through TACTICS' own tables (4F0:55C / 59D, slots 4F0:3C0 / 42D): machines at
+  DS:0x48F6 (31 B), launchers 0x4CD6 (17 B), **rounds 0x5336 of 11 bytes**, one after
+  another, and past the rounds TACTICS' own data (`rules._pc98_table_byte`). Its ids are any
+  byte, so the PC-98 reads differ from Plus Dash's. A sensor whose round id is past the
+  table reads its range the same way (7E4:322E).
+- *The airborne searcher's climb* (10B2:E4, the height + 6 during the aircraft check) is
+  written only if it is at most 0x80: higher hexes give no climb. An off-grid searcher's
+  write lands outside the layer and is put back after the check, which reads only the layer.
+- *The random state* is DS:0x4891, the block's +0x90: TACTICS rolls on from the save's
+  state.
+- *p3m1's turn script* reads a stale stack word; at the start's call it is 0xFD (start_units'
+  last unit, read in the emulator: `TACTICS_START_STACK`).
+- Not ported yet: the resume (DS:0x4895 set: ovseg 2 0x14F7 reads KEMURI), the autosave
+  after the player's turn (PD2REC?A), the turn loop, the windows (mission, turn, date).
 
 ## 7. Next steps
 

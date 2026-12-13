@@ -154,6 +154,15 @@ func adv_tactics_ds(campaign: String) -> PackedByteArray:
 	return ds
 
 
+## TACTICSn's world (Brief3.world_from_tactics) on data segment ds, with the part's PC-98
+## records; null without the import
+func adv_tactics_world(campaign: String, ds: PackedByteArray) -> Pd2World:
+	var t := _raw_tables(campaign)
+	if ds.is_empty() or t.get("machines", PackedByteArray()).is_empty():
+		return null
+	return Brief3.world_from_tactics(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+
+
 ## The mission names' bytes as BRIEF3 has them (DS:0x5E79; its save copies them to DS:0x122)
 func adv_mission_raw(campaign: String) -> Array:
 	var out := []
