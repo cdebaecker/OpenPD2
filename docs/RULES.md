@@ -4741,7 +4741,8 @@ fixtures `adv_start` (a quarter of the cases run the loop).
   cases: 288 agree, 0 differ, 12 skipped — a list pick past its rows, or a short save first
   in the list, whose bytes come from the stack; a third of the later cases call 0x14F7
   alone, the autosave's slot −1 among them: 98 agree, 0 differ); the resume in
-  `verify_pc98_p3 loop` (a third of the cases). Fixtures `adv_start` "menu" (the menu and
+  `verify_pc98_p3 loop` (a third of the cases; 300 cases: 252 agree, 0 differ, 48 skipped,
+  72 resumes). Fixtures `adv_start` "menu" (the menu and
   0x14F7 alone) and the loop's resume cases: 13 of 15 planted bugs caught (the music's
   fourth piece needs mission 7, the block's mirror a load that changes it).
 
