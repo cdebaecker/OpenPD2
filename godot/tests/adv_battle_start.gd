@@ -1,7 +1,8 @@
 extends SceneTree
 ## Advanced part 3, a new campaign: BRIEFn's hand-over (battle._adv_to_tactics(0)) into
 ## TACTICSn's battle start (battle._adv_battle_start: the map load, Turn.battle_start_pc98).
-## Prints the end code, the units on the map and the random state carried in the block.
+## Prints the end code, the units on the map and the random state carried in the block,
+## then the turn loop, and a battle save's state file read back by the resume's start.
 ## godot --headless --path engine/godot -s tests/adv_battle_start.gd
 
 class ProbeHooks extends Turn.LoopHooks:
@@ -92,5 +93,23 @@ func _init() -> void:
 		# with some, the scripted turns end with 0xC0
 		var none_side0: bool = not sides.has(0)
 		ok = ok and tw.fault == "" and (code == 0x82 and none_side0 or code == 0xC0 and ph.players == 3)
+		# the battle's save and resume: the state file for slot 0 written on user://adv
+		# (KEMURInn.dat, removed after), the F layer changed, DS:0x4895 = 1, the resume's start
+		var kn := Brief3.kemuri_name_pc98(tw, 0)
+		var kp := "user://adv".path_join(kn)
+		var had := FileAccess.file_exists(kp)
+		var wr: int = hk.state(0, 0)
+		var saved := tw.F.duplicate()
+		for i in tw.F.size():
+			tw.F[i] ^= 0x40
+		tw.ds[0x94] = 1
+		tw.ds[0xF2] = 0                  # 1476:8B, as _adv_battle_start
+		var rc := Turn.resume_start_pc98(tw, hk)
+		var same_f := tw.F == saved
+		print("adv_battle_start: %s written %d, resume %d, DS:0x4895 %d, F restored %s, fault '%s'" % [
+				kn, wr, rc, tw.ds[0x94], same_f, tw.fault])
+		ok = ok and wr == 1 and rc == -1 and tw.ds[0x94] == 0 and same_f and tw.fault == ""
+		if not had:
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(kp))
 	print("adv_battle_start ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)

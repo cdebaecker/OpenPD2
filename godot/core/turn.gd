@@ -399,7 +399,8 @@ static func turn_start_pc98(w: Pd2World, rng: Pd2Random, hooks: StartHooks, debu
 ## What the turn loop (1476:233) leaves to other models and the windows
 ## (rules.BattleLoopHooks): the date window, redraw, the two button words (11E3:1AF), the
 ## beeps, the player's turn (ovseg 1 0x913: its code; it may change st "flight" / "selected"),
-## the over hook, support fire (ovseg 22 0x1666), the autosave (F4E:36B and ovseg 2 0x14F7),
+## the over hook, support fire (ovseg 22 0x1666), the autosave (F4E:36B) and the state file
+## (ovseg 2 0x14F7),
 ## the AI turn (ovseg 11 0x6115), the unit panel's deselect, the end's display.
 class LoopHooks extends StartHooks:
 	func date_window() -> void:
@@ -423,8 +424,13 @@ class LoopHooks extends StartHooks:
 	func support(_side: int) -> void:
 		pass
 
+	## F4E:36B on the name: the image written as a save
 	func autosave(_name: PackedByteArray) -> void:
 		pass
+
+	## ovseg 2 0x14F7(slot, mode), the battle's state file (Brief3.battle_state_pc98)
+	func state(_slot: int, _mode: int) -> int:
+		return 1
 
 	func ai_turn() -> void:
 		pass
@@ -542,6 +548,7 @@ static func battle_turns_pc98(w: Pd2World, rng: Pd2Random, hooks: LoopHooks, deb
 			return battle_end_pc98(w, ret, hooks)
 		if st["autosave"]:
 			hooks.autosave(autosave_name_pc98(w))
+			hooks.state(-1, 0)
 		hooks.support(0)
 		hooks.turn(1)
 		flight_check_pc98(hooks, st)
@@ -573,11 +580,41 @@ static func battle_turns_pc98(w: Pd2World, rng: Pd2Random, hooks: LoopHooks, deb
 	return 0
 
 
-## 1476:0 after the map load (rules.battle_pc98): the start, then the loop, or the end with the
-## start's code.
+## 1476:0 for a battle save (rules.battle_resume_pc98; DS:0x4895 = slot + 1, the block's +0x94):
+## the state file read (unchecked) in place of start_units and the turn hook's stage 2, the
+## end code (zeroed at the entry), the occupancy, the redo hook, the mission window, DS:0x4895
+## = 0, the strike marks, and the turn loop at once (no upkeep, AP nor turn start).
+static func battle_resume_pc98(w: Pd2World, rng: Pd2Random, hooks: LoopHooks, debug := 0, st := {}) -> int:
+	if st.is_empty():
+		st.merge({"flight": 0, "selected": -1, "autosave": 1})
+	var r := resume_start_pc98(w, hooks)
+	if r != -1:
+		return battle_end_pc98(w, r, hooks)
+	return battle_turns_pc98(w, rng, hooks, debug, st)
+
+
+## 1476:0's resume up to the turn loop (rules.battle_resume_pc98): the state file read
+## (unchecked), the end code (DS:0x48F3, zeroed at the entry), the occupancy, the redo hook, the
+## mission window, DS:0x4895 = 0, the strike marks. -1: on to the loop, else the end code.
+static func resume_start_pc98(w: Pd2World, hooks: LoopHooks) -> int:
+	hooks.state(w.ds[0x94] - 1, 1)
+	if w.ds[0xF2]:
+		return w.ds[0xF2]
+	Mission.rebuild_occupancy(w)
+	hooks.redo()
+	hooks.mission_window()
+	w.ds[0x94] = 0
+	AiTurn.refresh_strikes(w, 0)
+	return -1
+
+
+## 1476:0 after the map load (rules.battle_pc98): a new battle's start, then the loop, or the
+## end with the start's code; a battle save's resume (DS:0x4895 set).
 static func battle_pc98(w: Pd2World, rng: Pd2Random, hooks: LoopHooks, debug := 0, st := {}) -> int:
 	if st.is_empty():
 		st.merge({"flight": 0, "selected": -1, "autosave": 1})
+	if w.ds[0x94]:
+		return battle_resume_pc98(w, rng, hooks, debug, st)
 	var r := battle_start_pc98(w, rng, hooks, debug, st["flight"], st["selected"])
 	if st["flight"] == 1:
 		st["flight"] = 0

@@ -792,7 +792,11 @@ func _adv_battle_start() -> int:
 	hk.debug = debug
 	var flight := adv_tactics_ds[0x8FEE]          # a byte (1476:F2: cmp byte [0x8FEE], 1)
 	var sel := adv_tactics_ds[0x8E7D] | adv_tactics_ds[0x8E7E] << 8
-	var ec := Turn.battle_start_pc98(tw, trng, hk, debug, flight, sel - 0x10000 if sel & 0x8000 else sel)
+	var ec: int
+	if tw.ds[0x94]:                               # a battle's save: the resume (KEMURI read)
+		ec = Turn.resume_start_pc98(tw, hk)
+	else:
+		ec = Turn.battle_start_pc98(tw, trng, hk, debug, flight, sel - 0x10000 if sel & 0x8000 else sel)
 	tw.ds[0x90] = trng.state & 0xFF
 	tw.ds[0x91] = trng.state >> 8
 	adv_tactics_hooks = hk
@@ -833,6 +837,23 @@ class AdvStartHooks extends Turn.LoopHooks:
 
 	func bombs() -> void:
 		Turn.timed_explosives(w, rng, null, debug)
+
+	func state(slot: int, mode: int) -> int:
+		## ovseg 2 0x14F7 on user://adv: the KEMURI state file (the read's errors on TACTICS'
+		## text screen: printed to the log, the battle goes on)
+		var before := SaveFiles.adv_disk()
+		var disk := before.duplicate(true)
+		var r := Brief3.battle_state_pc98(w, slot, mode, disk, StateHooks.new())
+		SaveFiles.adv_commit(before, disk)
+		return r
+
+
+class StateHooks extends Brief3.MenuHooks:
+	func error(t: PackedByteArray) -> void:
+		print(t.get_string_from_ascii())
+
+	func note(t: Variant) -> void:
+		print(t.get_string_from_ascii() if t is PackedByteArray else str(t))
 
 
 func _adv_hooks(world: Pd2World) -> AdvDriveHooks:

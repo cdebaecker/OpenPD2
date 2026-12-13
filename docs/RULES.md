@@ -4592,8 +4592,8 @@ kept or damaged, `verify_pc98_brief3.py handover` 1500 + 300 cases 0 bad; GDScri
   DS:0x48F4. The .TMP bit is cleared before the read, so **the image keeps bit 15** (0x8301
   for part 3).
 - *The battle* (14A0:B0) follows. When it returns anything but 0x81, F4E:36B (BRIEFn's
-  writer at DS:0x13E) writes the file back. TACTICS3 also has the save list and question
-  (F4E:753 / 7FD, for saves during a battle; not read yet).
+  writer at DS:0x13E) writes the file back. TACTICS3's F4E also holds BRIEFn's save list,
+  question and pickers, for the saves during a battle (§6.4, the battle's saves).
 - *The port* writes SAVEDATA.TMP to user://adv and reads it over TACTICSn's data segment
   from the import (`GameData.adv_tactics_ds`), then runs the battle's start (§6.4). The
   turn loop is not ported, so it then goes to the title.
@@ -4650,7 +4650,7 @@ the eighth unreachable):
   state.
 - *p3m1's turn script* reads a stale stack word; at the start's call it is 0xFD (start_units'
   last unit, read in the emulator: `TACTICS_START_STACK`).
-- Not ported yet: the resume (DS:0x4895 set: ovseg 2 0x14F7 reads KEMURI), the windows
+- The resume (DS:0x4895 set): below, the battle's saves. Not ported yet: the windows
   (mission, turn, date).
 
 **The turn loop** (1476:233 = 1420:793, `rules.battle_turns_pc98`, `Turn.battle_turns_pc98`;
@@ -4690,6 +4690,60 @@ fixtures `adv_start` (a quarter of the cases run the loop).
   emulator, `TACTICS_TURN_STACK`).
 - Not compared with Plus Dash yet: the AI turn (ovseg 11 0x6115) and support fire (ovseg 22
   0x1666); the player's turn (ovseg 1 0x913) is the port's battle UI, not ported for PC-98.
+
+**The battle's saves** (TACTICS3 ovseg 2 0x14F7 / 0x165E, F4E; `rules.battle_state_pc98`,
+`tactics_menu_pc98`, `battle_resume_pc98`, `tactics_image_put` / `get`; GDScript
+`Brief3.battle_state_pc98` / `tactics_menu_pc98`, `Turn.battle_resume_pc98`).
+- *F4E is BRIEFn's 154B* (save 2, load 91, picker 183, list 7FD, question BF1, writer 36B,
+  reader 555): the same code on the image at DS:0x13E, every offset 0x22 higher (DS:0x159,
+  0x140, 0x143 / 0x144, 0x488F, 0x4895, 0x5E16), the mission names DS:0x5E60 by DS:0x143,
+  the list in the menu's window 5AC:A61, and the load's reload 7C9:1 (BRIEF 1145:7). The
+  model runs BRIEFn's on the data segment shifted by 0x22.
+- *The state file* (0x14F7(slot, mode)): `KEMURInn.dat` (DS:0x8975), byte 6 '1' + (DS:0x488F
+  − 1) / 7 and byte 7 '@' + slot — slot −1 (the autosave) 'A' + … and '0' (`KEMURIC0.dat`
+  in part 3). DASH's pack whatever the part (0x10EB / 0x11E6 / 0x13FA / 0x1239: the F
+  layer's pairs, the AI's memory (the far segment's 0x78 B), bit 7 of every F byte: 0xD20
+  B). The write (5AC:40F: on a floppy, DS:0x5E16 = 0, to drive A:, else the name's drive;
+  the directory dropped): no file, the note "KEMURI open error"; fewer than 0xD20 B written,
+  "KEMURI write error" (the bytes stay). The read: no file "KEMURI open error", short
+  "KEMURI read error", printed with puts (the text screen); nothing unpacked.
+- *The system menu* (0x165E; Plus Dash 0x4847C0): the same eight entries (labels DS:0x8982:
+  ＳＡＶＥ, ＬＯＡＤ, アニメ, ローダー, HP・AP, 範囲内表, 命中率, 地雷; a ninth, 勝利！！, is
+  not shown).
+  - **SAVE:** F4E:2, then the state file for slot s − 1 (its result unchecked; F4E:2 gives
+    the question's answer when it is not 1, but the yes / no box 5AC:492 answers only 0
+    or 1, so a "no" writes nothing). The
+    writer leaves the header word and the CRC (the block's +0xF3..+0xF4) in the image. No
+    MEMBER file (Plus Dash writes MEMBERnn.DAT).
+  - **LOAD:** F4E:91. A save whose DS:0x140 (the mode: 編成 or in a battle) differs from the
+    battle's sets DS:0x48F3 = 0xC0 and returns it: **the battle ends at once** and TACTICS
+    hands the loaded image back to BRIEF. Else the music stops, the unit panel resets, the
+    layers are freed and the map loaded again (0x134; a failure returns at once), the state
+    file read — **unchecked: a missing KEMURI file prints an error and the battle goes on
+    with the map's fresh layers** (Plus Dash ends the game) —, the redo hook (DS:0xEA), the
+    occupancy, the strike marks, the mission and date windows, the music (DS:0x879C by
+    (DS:0x488F − 1) / 7; the fourth when that is 1 and the mission is 7), the view on the
+    first unit 0–253 of side 0. Plus Dash also reads MEMBERnn.DAT and runs the load and
+    start scripts. DS:0x4895 stays slot + 1.
+  - **2–7:** the debug word's bits 0x10, 0x100, 0x1000, 0x2000, 0x4000, 0x8000 with Plus
+    Dash's questions and answers (2–4 flip on 1, 5–7 on any answer but 0); no redraw.
+  - At the end, a debug word that changed is written to `tac_sys.bin` (& 0xE111: the
+    HP・AP bit 0x1000 is not kept).
+- *The resume* (1476:0 with DS:0x4895 = slot + 1, after the map load): the state file read
+  (unchecked) in place of start_units, the turn hook's stage 2 and the flight window's
+  close; the end code (zeroed at the entry, so never set); the occupancy, the redo hook,
+  the mission window; DS:0x4895 = 0, the strike marks, and the turn loop at once — no
+  upkeep, AP nor turn start, as in Plus Dash.
+- *The autosave* (the turn loop, on a hard disk): F4E:36B writes `PD2RECC0.bin`, then the
+  state file `KEMURIC0.dat`. Neither appears in the save list (`PD2REC3?.BIN`).
+- Emulated: `verify_pc98_p3 menu` (0x165E whole with F4E, 0x14F7, the occupancy, strike
+  marks and the unit search real, the DOS calls on a stand-in disk with write faults; 300
+  cases: 288 agree, 0 differ, 12 skipped — a list pick past its rows, or a short save first
+  in the list, whose bytes come from the stack; a third of the later cases call 0x14F7
+  alone, the autosave's slot −1 among them: 98 agree, 0 differ); the resume in
+  `verify_pc98_p3 loop` (a third of the cases). Fixtures `adv_start` "menu" (the menu and
+  0x14F7 alone) and the loop's resume cases: 13 of 15 planted bugs caught (the music's
+  fourth piece needs mission 7, the block's mirror a load that changes it).
 
 ## 7. Next steps
 

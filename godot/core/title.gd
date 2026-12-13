@@ -613,8 +613,10 @@ const SLOT_SORTIE_TIME := 0x50CBD1        # "編成": the slot line's time for a
 
 ## mission_state's write (rules.kemuri_pack): each pair of F bytes (e, o) into one (e's
 ## bits 0, 2, 3, 6 (PD2 5), then o's), the AI memory, DASH bit 7 of every F byte.
-static func kemuri_pack(w: Pd2World) -> PackedByteArray:
-	var hi := 5 if w.campaign else 6
+static func kemuri_pack(w: Pd2World, dash := -1) -> PackedByteArray:
+	## dash 1: DASH's layout whatever the campaign flag (TACTICSn's 0x10EB / 0x11E6)
+	var pd2 := bool(w.campaign) if dash < 0 else dash == 0
+	var hi := 5 if pd2 else 6
 	var out := PackedByteArray()
 	for i in 0xA20:
 		var e := w.F[2 * i]
@@ -624,7 +626,7 @@ static func kemuri_pack(w: Pd2World) -> PackedByteArray:
 	var mem := w.memory.duplicate()
 	mem.resize(0x78)
 	out.append_array(mem)
-	if not w.campaign:
+	if not pd2:
 		for j in 0x288:
 			var b := 0
 			for k in 8:
@@ -635,17 +637,18 @@ static func kemuri_pack(w: Pd2World) -> PackedByteArray:
 
 ## mission_state's read (rules.kemuri_unpack): 0x484680 back into F (the other bits stay;
 ## e's bit 7 cleared, PD2 bit 5 and 6 both from bit 3), the AI memory, DASH 0x4845A0.
-static func kemuri_unpack(w: Pd2World, data: PackedByteArray) -> void:
+static func kemuri_unpack(w: Pd2World, data: PackedByteArray, dash := -1) -> void:
+	var pd2 := bool(w.campaign) if dash < 0 else dash == 0
 	for i in 0xA20:
 		var p := data[i]
 		var e := w.F[2 * i]
 		var o := w.F[2 * i + 1]
 		e = (e & 0xF2) | (p & 1) | (p & 2) << 1 | (p & 4) << 1
 		e = (p & 8) << 3 | (e & 0x3F)
-		if w.campaign:
+		if pd2:
 			e = (p & 8) << 2 | (e & 0xDF)
 		o = (o & 0xF2) | (p >> 4 & 1) | (p >> 3 & 4) | (p >> 3 & 8)
-		if w.campaign:
+		if pd2:
 			o = (p >> 2 & 0x20) | (o & 0xDF)
 		else:
 			o = (p >> 1 & 0x40) | (o & 0x3F)
@@ -655,7 +658,7 @@ static func kemuri_unpack(w: Pd2World, data: PackedByteArray) -> void:
 		w.memory.resize(0x78)
 	for i in 0x78:
 		w.memory[i] = data[0xA20 + i]
-	if not w.campaign:
+	if not pd2:
 		for j in 0x288:
 			var b := data[0xA98 + j]
 			for k in 8:

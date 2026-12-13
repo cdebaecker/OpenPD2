@@ -3040,3 +3040,229 @@ static func ds_apply(w: Pd2World, ds: PackedByteArray) -> void:
 		w.set(f[0], ds.slice(f[1], f[1] + f[2]))
 	w.mode_663a = ds[0x11E]
 	w.static_mem[0x506638] = ds.slice(0x11C, 0x138)
+
+
+# --- TACTICSn's battle saves (ovseg 2 0x14F7 / 0x165E; F4E:2 / 91 / 36B) ------------------
+## rules.tactics_image_put / get, kemuri_name_pc98, battle_state_pc98, tactics_menu_pc98.
+## TACTICSn's image is BRIEFn's 0x22 higher (DS:0x13E): F4E's save and load are 154B's, run
+## here on the data segment shifted by TACTICS_SHIFT.
+
+const KEMURI_NAME := "KEMURInn.dat"         # TACTICS3 DS:0x8975
+const KEMURI_TEXTS := {"open": "KEMURI open error", "write": "KEMURI write error", "read": "KEMURI read error"}
+const TAC_SYS := "TAC_SYS.BIN"               # DS:0x881A
+const TACTICS_STATS := 0x63F                 # the combat records as the world reads them (0x506B39)
+const TACTICS_MUSIC := 0x879C                # the battle's music by (DS:0x488F - 1) / 7
+## the image's parts the world holds, at TACTICSn's offsets: [field, offset, bytes]
+const TACTICS_IMAGE := [["stock", 0x15A, 0xE0], ["crew", 0x23A, 0x400], ["exp0", 0x63A, 5],
+		["units", 0x799, 255 * 55], ["groups", 0x3E62, 64 * 35], ["bombs", 0x4722, 0x3C],
+		["sensors", 0x475E, 0xA3], ["ds", 0x4801, 0xF5]]
+
+
+## The world's parts of the image written into TACTICSn's data segment (the rest stays).
+static func tactics_image_put(w: Pd2World, ds: PackedByteArray) -> void:
+	if w.static_mem.has(0x506638):
+		var head: PackedByteArray = w.static_mem[0x506638]
+		for i in head.size():
+			ds[0x13E + i] = head[i]
+	ds[0x140] = w.mode_663a & 0xFF
+	_p16(ds, 0x141, w.mission_turn & 0xFFFF)
+	_p16(ds, 0x157, w.start_time & 0xFFFF)
+	for i in mini(w.combat.size(), 0x15A):
+		ds[TACTICS_STATS + i] = w.combat[i]
+	for f in TACTICS_IMAGE:
+		var b: PackedByteArray = w.get(f[0])
+		for i in mini(b.size(), f[2]):
+			ds[f[1] + i] = b[i]
+
+
+## tactics_image_put's inverse (after a load).
+static func tactics_image_get(w: Pd2World, ds: PackedByteArray) -> void:
+	if w.static_mem.has(0x506638):
+		w.static_mem[0x506638] = ds.slice(0x13E, 0x15A)
+	w.mode_663a = ds[0x140]
+	w.mission_turn = _g16(ds, 0x141)
+	w.start_time = _g16(ds, 0x157)
+	for i in mini(w.combat.size(), 0x15A):
+		w.combat[i] = ds[TACTICS_STATS + i]
+	for f in TACTICS_IMAGE:
+		var b: PackedByteArray = w.get(f[0])
+		if b.is_empty():
+			continue
+		for i in mini(b.size(), f[2]):
+			b[i] = ds[f[1] + i]
+		w.set(f[0], b)
+	if w.sensors.size() > 0xA3:              # the 42nd entry: the block's +0 .. +4
+		for i in w.sensors.size() - 0xA3:
+			w.sensors[0xA3 + i] = w.ds[i]
+
+
+## ovseg 2 0x14F7's name: byte 6 'A' + (DS:0x488F - 1) / 7 and byte 7 '0' for slot -1 (the
+## autosave), else '1' + (DS:0x488F - 1) / 7 and '@' + slot; upper case (the disk's keys).
+static func kemuri_name_pc98(w: Pd2World, slot: int) -> String:
+	var q := int((Flight.s16(w.ds[0x8E] | w.ds[0x8F] << 8) - 1) / 7)
+	var n := KEMURI_NAME.to_ascii_buffer()
+	if slot == -1:
+		n[6] = (0x41 + q) & 0xFF
+		n[7] = 0x30
+	else:
+		n[6] = (0x31 + q) & 0xFF
+		n[7] = (0x40 + slot) & 0xFF
+	return _bstr(n).to_upper()
+
+
+## The menu's, state file's and load's windows (rules.TacticsMenuHooks): F4E's SaveHooks and
+## menu() (the entry, -2 closed), box(mes) (5AC:492 on a MES id), wrote(name) (the bytes a
+## write takes: null all, "open" the file cannot be made), error(text) (puts), the load's
+## music_stop / deselect / map_load(k) / redo / mission_window / date_window / music(n) /
+## fade / scroll(u).
+class MenuHooks extends SaveHooks:
+	func menu() -> int:
+		return -2
+
+	func box(_mes: int) -> int:
+		return 0
+
+	func wrote(_name: String) -> Variant:
+		return null
+
+	func error(_t: PackedByteArray) -> void:
+		pass
+
+	func music_stop() -> void:
+		pass
+
+	func deselect() -> void:
+		pass
+
+	func map_load(_k: int) -> bool:
+		return true
+
+	func redo() -> int:
+		return 0
+
+	func mission_window() -> void:
+		pass
+
+	func date_window() -> void:
+		pass
+
+	func music(_n: int) -> void:
+		pass
+
+	func fade() -> void:
+		pass
+
+	func scroll(_u: int) -> void:
+		pass
+
+
+## ovseg 2 0x14F7(slot, mode) (rules.battle_state_pc98): DASH's pack whatever part (0xD20 B).
+## mode 0 writes: no file the note "KEMURI open error", short "KEMURI write error" (the bytes
+## written stay): 0; else 1. mode 1 reads: no file "KEMURI open error", short "KEMURI read
+## error" (puts; nothing unpacked): 0; else 1. Another mode: 1.
+static func battle_state_pc98(w: Pd2World, slot: int, mode: int, disk: Dictionary, hooks) -> int:
+	var name := kemuri_name_pc98(w, slot)
+	if mode == 0:
+		var room: Variant = hooks.wrote(name)
+		if room is String and room == "open":
+			hooks.note(KEMURI_TEXTS.open.to_ascii_buffer())
+			return 0
+		var data := Title.kemuri_pack(w, 1)
+		var old: Dictionary = disk.get(name, {})
+		disk[name] = {"data": data if room == null else data.slice(0, int(room)),
+				"time": old.get("time", 0), "date": old.get("date", 0)}
+		if room != null and int(room) < data.size():
+			hooks.note(KEMURI_TEXTS.write.to_ascii_buffer())
+			return 0
+		return 1
+	if mode == 1:
+		if not disk.has(name):
+			hooks.error(KEMURI_TEXTS.open.to_ascii_buffer())
+			return 0
+		var d: PackedByteArray = disk[name]["data"]
+		if d.size() < 0xD20:
+			hooks.error(KEMURI_TEXTS.read.to_ascii_buffer())
+			return 0
+		Title.kemuri_unpack(w, d.slice(0, 0xD20), 1)
+		return 1
+	return 1
+
+
+## The image copied between TACTICSn's data segment and its BRIEFn-layout view
+static func _tactics_view(ds: PackedByteArray) -> PackedByteArray:
+	var v := ds.slice(TACTICS_SHIFT)
+	v.resize(0x10000)
+	return v
+
+
+static func _tactics_unview(ds: PackedByteArray, v: PackedByteArray) -> void:
+	for i in range(SAVE_BASE, SAVE_BASE + 0x47B8):
+		ds[TACTICS_SHIFT + i] = v[i]
+
+
+## TACTICSn's battle system menu (ovseg 2 0x165E; rules.tactics_menu_pc98) on the world and
+## TACTICSn's data segment ds: [code, debug], code 0, 0xC0 (a load whose DS:0x140 differs:
+## the battle ends at once) or "exit" (a load's CRC failure); null on a fault (save_fault).
+## 0 SAVE (F4E:2 = save on the shifted segment, then the state file s - 1, unchecked), 1 LOAD
+## (F4E:91 = load; then the music stopped, the panel reset, the map loaded again (a failure:
+## 0 at once), the state file read (unchecked), the redo hook, the occupancy, the strike
+## marks, the mission and date windows, the music, the view on the first unit), 2-7 the
+## debug bits (Title.SYSTEM_TOGGLES) after Title.SYSTEM_TEXTS's question; then tac_sys.bin
+## when the debug word changed (& 0xE111).
+static func tactics_menu_pc98(w: Pd2World, ds: PackedByteArray, disk: Dictionary, hooks: MenuHooks,
+		debug: int, names: Array, free := [0xFFFF, 1024, 1], now := [0, 0, 0, 1996, 1, 1]) -> Variant:
+	var before := debug
+	var m := hooks.menu()
+	if m == 0:
+		tactics_image_put(w, ds)
+		var v := _tactics_view(ds)
+		var s: Variant = Brief3.save(v, disk, hooks, names, free, now)
+		_tactics_unview(ds, v)
+		if s == null:
+			return null
+		tactics_image_get(w, ds)
+		if int(s):
+			battle_state_pc98(w, Flight.s16((int(s) - 1) & 0xFFFF), 0, disk, hooks)
+	elif m == 1:
+		tactics_image_put(w, ds)
+		var old := ds[0x140]
+		var v := _tactics_view(ds)
+		var s: Variant = Brief3.load(v, disk, hooks)
+		_tactics_unview(ds, v)
+		if s == null:
+			return null
+		tactics_image_get(w, ds)
+		if s is String:
+			return ["exit", debug]
+		if int(s):
+			if ds[0x140] != old:
+				w.ds[0xF2] = 0xC0
+				ds[0x48F3] = 0xC0
+				return [0xC0, debug]
+			hooks.music_stop()
+			hooks.deselect()
+			var q := int((Flight.s16(w.ds[0x8E] | w.ds[0x8F] << 8) - 1) / 7)
+			if not hooks.map_load(q * 7 + ds[0x143]):
+				return [0, debug]
+			battle_state_pc98(w, Flight.s16((int(s) - 1) & 0xFFFF), 1, disk, hooks)
+			hooks.redo()
+			Mission.rebuild_occupancy(w)
+			AiTurn.refresh_strikes(w, 0)
+			hooks.mission_window()
+			hooks.date_window()
+			var k := 3 if ds[0x143] == 7 and q == 1 else q
+			hooks.music(_g16(ds, (TACTICS_MUSIC + 2 * k) & 0xFFFF))
+			hooks.fade()
+			var u := Turn.first_player_unit_pc98(w)
+			if u >= 0:
+				hooks.scroll(u)
+	elif Title.SYSTEM_TOGGLES.has(m):
+		var bit: int = Title.SYSTEM_TOGGLES[m]
+		var a := hooks.box(Title.SYSTEM_TEXTS[m][0 if debug & bit else 1])
+		if (a == 1) if m in [2, 3, 4] else (a != 0):
+			debug ^= bit
+	if debug != before:
+		var r: Variant = hooks.wrote(TAC_SYS)
+		if not (r is String and r == "open"):
+			disk[TAC_SYS] = {"data": PackedByteArray([debug & 0x11, (debug >> 8) & 0xE1]), "time": 0, "date": 0}
+	return [0, debug]
