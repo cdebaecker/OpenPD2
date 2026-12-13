@@ -4,6 +4,37 @@ extends SceneTree
 ## Prints the end code, the units on the map and the random state carried in the block.
 ## godot --headless --path engine/godot -s tests/adv_battle_start.gd
 
+class ProbeHooks extends Turn.LoopHooks:
+	## the battle's start hooks (the mission's turn hook, airdrop, strikes, reinforcements,
+	## sensors, bombs) with the player's turn passed twice, then 0xC0
+	var inner
+	var players := 0
+	var hooks_run := 0
+
+	func player_turn(_st: Dictionary) -> int:
+		players += 1
+		return 0 if players < 3 else 0xC0
+
+	func turn(stage: int) -> int:
+		hooks_run += 1
+		return inner.turn(stage)
+
+	func airdrop() -> void:
+		inner.airdrop()
+
+	func strikes(side: int) -> void:
+		inner.strikes(side)
+
+	func reinforcements() -> void:
+		inner.reinforcements()
+
+	func sensors() -> void:
+		inner.sensors()
+
+	func bombs() -> void:
+		inner.bombs()
+
+
 func _init() -> void:
 	await process_frame
 	var bw: Pd2World = root.get_node("GameData").adv_brief3_world(3)
@@ -40,5 +71,26 @@ func _init() -> void:
 			b.adv_battle_end, b.adv_tactics_ds[0x143], on_map, spotted, views, seed_before,
 			tw.ds[0x90] | tw.ds[0x91] << 8, tw.fault])
 		ok = ok and on_map > 0 and views > 0
+		var sides := {}
+		for u in 255:
+			if tw.active(u):
+				sides[tw.ub(u, 0x36)] = sides.get(tw.ub(u, 0x36), 0) + 1
+		print("adv_battle_start: active units by +0x36 ", sides)
+		# the turn loop (Turn.battle_turns_pc98): the player's turn passed twice, then 0xC0
+		var hk = b.adv_tactics_hooks
+		var ph := ProbeHooks.new()
+		ph.inner = hk
+		var st := {"flight": 0, "selected": -1, "autosave": 0}
+		var code := Turn.battle_turns_pc98(tw, b.adv_tactics_rng, ph, b.adv_tactics_debug, st)
+		var left := 0
+		for u in 255:
+			if tw.active(u):
+				left += 1
+		print("adv_battle_start: loop code 0x%X after %d player turns, %d turn hooks, active %d, fault '%s'" % [
+				code, ph.players, ph.hooks_run, left, tw.fault])
+		# with no player unit on the map (no sortie planned here) p3m1's stage 1 ends it (0x82);
+		# with some, the scripted turns end with 0xC0
+		var none_side0: bool = not sides.has(0)
+		ok = ok and tw.fault == "" and (code == 0x82 and none_side0 or code == 0xC0 and ph.players == 3)
 	print("adv_battle_start ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)

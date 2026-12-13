@@ -57,6 +57,7 @@ var grid := PackedByteArray()        # *DS:0x50DD40: the flight engine's 16 x 16
 var radar := 0                       # DS:0x50DD44: 1 while the radar map is open
 var map_chg: Array = []              # MAP_CHG.PCK's entries (PackedByteArray): DASH mission 6's tide
 var static_mem := {}                 # exe data the code may read past a table: address -> bytes
+var pc98_raw := []                  # PC-98: [launchers 96 x 17 B, rounds 96 x 11 B] as TACTICS holds them (rules w.pc98_raw)
 var pc98_static := {}                # PC-98: the program's own data the part-3 scripts read (TACTICS3 DS address -> bytes)
 var start_time := 0                  # PC-98: the operation's start hour (TACTICS3 DS:0x157, rules w.start_time)
 var adv_easy := false                # PC-98: the easy option (TACTICS3 DS:0x9ABF bit 1, rules w.adv_easy)
@@ -168,6 +169,7 @@ func duplicate_world() -> Pd2World:
 	c.pc98 = pc98
 	c.pc98_gap = pc98_gap
 	c.pc98_static = pc98_static
+	c.pc98_raw = pc98_raw
 	return c
 
 

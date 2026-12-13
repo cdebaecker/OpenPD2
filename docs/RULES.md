@@ -3622,6 +3622,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P13 | the crew screen's rank line (BRIEF3 14CD:D4) | "%s%s" of the branch and rank (+0xE: BRIEF3's pointers DS:0x5D86 at & 0x1F, ranks 16 and up reading the branch table and the mission names after it) into a 16‑byte local: 16 bytes or more overwrite the frame | N (the shipped crews reach 14) | the text is shown whole |
 | P12 | the support request's unit list (ovseg 22 0x734) | as C2: more than 92 rows (members of groups 0–22 of types 3–5); the 93rd overwrites its own state array and runs past its 92‑pointer heap block | not counted per mission | the first 92 are listed |
 | P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
+| P14 | the battle end (TACTICS 1420:339) | the sensor clear runs 42 entries; the last five bytes are the block's +0..+4 (the free pilots) | N (every end but 0xC0) | the clear stops at the list's end |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
 return them), ids past the tables, `MAP_CHG.PCK` entries past its index, sites past the
@@ -4636,7 +4637,12 @@ the eighth unreachable):
   DS:0x48F6 (31 B), launchers 0x4CD6 (17 B), **rounds 0x5336 of 11 bytes**, one after
   another, and past the rounds TACTICS' own data (`rules._pc98_table_byte`). Its ids are any
   byte, so the PC-98 reads differ from Plus Dash's. A sensor whose round id is past the
-  table reads its range the same way (7E4:322E).
+  table reads its range the same way (7E4:322E). These reads take **the PC-98 records as
+  they are** (`w.pc98_raw`), not the converted ones the battle rules read
+  (`rules.pc98_launcher_rec` / `pc98_ammo_rec`: Plus Dash's places for the AP cost, kind,
+  blast, magazine flag, warhead and reload AP); a negative round id lands in the launchers'
+  raw bytes 8–9, where the two differ. The port's TACTICS world converts the records and
+  keeps the raw ones (`Brief3.world_from_tactics`).
 - *The airborne searcher's climb* (10B2:E4, the height + 6 during the aircraft check) is
   written only if it is at most 0x80: higher hexes give no climb. An off-grid searcher's
   write lands outside the layer and is put back after the check, which reads only the layer.
@@ -4644,8 +4650,46 @@ the eighth unreachable):
   state.
 - *p3m1's turn script* reads a stale stack word; at the start's call it is 0xFD (start_units'
   last unit, read in the emulator: `TACTICS_START_STACK`).
-- Not ported yet: the resume (DS:0x4895 set: ovseg 2 0x14F7 reads KEMURI), the autosave
-  after the player's turn (PD2REC?A), the turn loop, the windows (mission, turn, date).
+- Not ported yet: the resume (DS:0x4895 set: ovseg 2 0x14F7 reads KEMURI), the windows
+  (mission, turn, date).
+
+**The turn loop** (1476:233 = 1420:793, `rules.battle_turns_pc98`, `Turn.battle_turns_pc98`;
+the whole battle `battle_pc98`). Each turn: the date window (1420:41E), the redraw; the
+first player unit 0–253 on the map and active (1420:4AF, the map scrolls to it). With none
+and neither button word of 11E3:1AF held, one beep (115C:19A) and the player's turn is
+skipped (code 0); else three beeps, MES 0x1E1's line and the player's turn (ovseg 1 0x913).
+Its code:
+- **0xC0** ends the battle at once (no cleanup);
+- **0x82** runs the mission's over hook (DS:0xCA table), then ends with DS:0x48F3;
+- **0x99** ends with 0x82; any other non-zero code ends with itself;
+- **0** goes on: with DS:0x5E16 set (the game runs from a hard disk: 115C:142 at the start,
+  the drive's type byte from INT DCh) the **autosave** `PD2REC_?.bin` (DS:0x8806, the 7th
+  letter 'A' + (part − 1) / 7: 'C' for part 3) through the save writer F4E:36B, then the
+  battle state ovseg 2 0x14F7(−1, 0); side 0's support fire (ovseg 22 0x1666); the turn hook
+  (stage 1); the flight check (1420:4FD: with DS:0x8FEE = 1 the flight window closes, the unit
+  panel deselects (DS:0x8E7D = −1), the mission and date windows come back); DS:0x48F3 ends.
+  Then the player's spotted flags, view and recon; with DS:0x9AC1 = 3 the computer's upkeep
+  and AP, its view and recon, the redraw, side 3's strikes (ovseg 22 0x2266), the AI's memory
+  forgets (7E4:3775), the reacted flags, **the AI turn** (ovseg 11 0x6115), side 3's support;
+  with DS:0x9AC1 = 0 the player's upkeep and AP; the turn hook (stage 0), the flight check,
+  DS:0x48F3 ends; else the next turn start (1476:172) and round again.
+
+**The end** (1476:3E8) for any code but 0xC0: units 0–253 leave the map (1420:339: +4 bits
+4–5, +0 bits 5–6, +2 bits 4–7 cleared, +0x34 = 0xFF, +6 = 0, +9 / +0xA = 0xFF), the 15 timed
+explosives and the **42 sensor entries** zeroed — the last five bytes are the block's +0..+4
+(the free-pilot count and the list's start: play safe **P14** keeps them); then units 0–39
+whose machine has +0x1C set (TACTICS' table) are marked destroyed (1420:BFF). The frees
+(ovseg 2 0x305 / 0x826) and the code returned. Emulated (`verify_pc98_p3 loop`: the whole
+battle from the entry to the return, the player's turns scripted (their codes, the flight
+and selection words, +0 bits 5–6 set for the cleanup), the AI turn and support logged; 300
+cases: 244 agree, 0 differ, 56 skipped as for the start). GDScript `Turn.battle_pc98`,
+fixtures `adv_start` (a quarter of the cases run the loop).
+- *The AI's memory forget* (7E4:3775) clears only x and y of an entry: **the third byte is
+  kept** (Plus Dash clears all three).
+- *p3m1's stale stack word* by stage: 2 → 0xFD, 1 → 0x94A, 0 → 0xE800 (read in the
+  emulator, `TACTICS_TURN_STACK`).
+- Not compared with Plus Dash yet: the AI turn (ovseg 11 0x6115) and support fire (ovseg 22
+  0x1666); the player's turn (ovseg 1 0x913) is the port's battle UI, not ported for PC-98.
 
 ## 7. Next steps
 

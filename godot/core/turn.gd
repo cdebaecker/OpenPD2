@@ -101,7 +101,8 @@ static func memory_forget(w: Pd2World) -> void:
 		if not (w.active(k) and not w.is_enemy(k) and w.on_map(m.x, m.y) and not Ai.in_view(w, m.x, m.y, 3)):
 			w.memory[3 * k] = 0xFF
 			w.memory[3 * k + 1] = 0xFF
-			w.memory[3 * k + 2] = 0xFF
+			if not w.pc98:                  # PC-98 (7E4:3775) keeps the third byte
+				w.memory[3 * k + 2] = 0xFF
 
 
 ## 0x480C60, at the start of the player's turn: an active, spotted player-side unit in
@@ -280,6 +281,7 @@ static func timed_explosives(w: Pd2World, rng: Pd2Random, hooks: BombHooks = nul
 
 const TACTICS_DEBUG_MASK := 0xE111
 const TACTICS_START_STACK := 0xFD   # p3m1's turn: its stale [bp - 0x12] at the start's call (start_units' last unit)
+const TACTICS_TURN_STACK := {2: TACTICS_START_STACK, 1: 0x94A, 0: 0xE800}   # each stage's call (the loop's: leftovers, read in the emulator)
 
 
 ## 1476:0's debug word DS:0x9ABF: tac_sys.bin's first word & 0xE111 (-1: no file), | 8 with
@@ -392,3 +394,193 @@ static func turn_start_pc98(w: Pd2World, rng: Pd2Random, hooks: StartHooks, debu
 	hooks.sensors()
 	hooks.bombs()
 	clear_reacted_all(w, true)
+
+
+## What the turn loop (1476:233) leaves to other models and the windows
+## (rules.BattleLoopHooks): the date window, redraw, the two button words (11E3:1AF), the
+## beeps, the player's turn (ovseg 1 0x913: its code; it may change st "flight" / "selected"),
+## the over hook, support fire (ovseg 22 0x1666), the autosave (F4E:36B and ovseg 2 0x14F7),
+## the AI turn (ovseg 11 0x6115), the unit panel's deselect, the end's display.
+class LoopHooks extends StartHooks:
+	func date_window() -> void:
+		pass
+
+	func redraw() -> void:
+		pass
+
+	func buttons() -> bool:
+		return false
+
+	func beep(_n: int) -> void:
+		pass
+
+	func player_turn(_st: Dictionary) -> int:
+		return 0xC0
+
+	func over() -> void:
+		pass
+
+	func support(_side: int) -> void:
+		pass
+
+	func autosave(_name: PackedByteArray) -> void:
+		pass
+
+	func ai_turn() -> void:
+		pass
+
+	func deselect() -> void:
+		pass
+
+	func finish() -> void:
+		pass
+
+
+const TACTICS_AUTOSAVE := "PD2REC_0.bin"     # DS:0x8806
+
+
+## The autosave's name (1476:2D9): byte 6 = 'A' + (part word DS:0x488F - 1) / 7.
+static func autosave_name_pc98(w: Pd2World) -> PackedByteArray:
+	var n := TACTICS_AUTOSAVE.to_ascii_buffer()
+	var part := w.ds[0x8E] | w.ds[0x8F] << 8
+	if part >= 0x8000:
+		part -= 0x10000
+	@warning_ignore("integer_division")
+	n[6] = (0x41 + (part - 1) / 7) & 0xFF
+	return n
+
+
+## 1420:4AF: the first unit 0-253 on the map, active and of side 0 (+0x36 = 0 exactly); -1 with none.
+static func first_player_unit_pc98(w: Pd2World) -> int:
+	for u in mini(254, w.n_units):
+		if w.active(u) and w.ub(u, 0x36) == 0:
+			return u
+	return -1
+
+
+## 1420:4FD: with DS:0x8FEE = 1 the flight window closed, the unit panel deselected
+## (DS:0x8E7D = -1), DS:0x8FEE = 0, the mission and date windows.
+static func flight_check_pc98(hooks: LoopHooks, st: Dictionary) -> void:
+	if st["flight"] == 1:
+		hooks.flight_close()
+		hooks.deselect()
+		st["selected"] = -1
+		st["flight"] = 0
+		hooks.mission_window()
+		hooks.date_window()
+
+
+## 1420:339 (rules.battle_end_cleanup_pc98): units 0-253 off the map, the timed explosives
+## and the 42 sensor entries zeroed; entries 40-41 run into the block's +0..+4 (play safe P14:
+## the clear stops at the list's end).
+static func battle_end_cleanup_pc98(w: Pd2World) -> void:
+	for u in mini(254, w.n_units):
+		w.setb(u, 4, w.ub(u, 4) & 0xCF)
+		w.setb(u, 0, w.ub(u, 0) & 0x9F)
+		w.setb(u, 0x34, 0xFF)
+		w.setb(u, 6, 0)
+		w.setb(u, 2, w.ub(u, 2) & 0x0F)
+		w.setb(u, 9, 0xFF)
+		w.setb(u, 0xA, 0xFF)
+	for i in mini(60, w.bombs.size()):
+		w.bombs[i] = 0
+	for i in mini(0xA3, w.sensors.size()):
+		w.sensors[i] = 0
+	if not w.safe_hit("P14", "battle end: the sensor clear past its list (block +0..+4)"):
+		for i in 5:
+			w.ds[i] = 0
+		for i in range(0xA3, mini(0xA8, w.sensors.size())):
+			w.sensors[i] = 0
+
+
+## 1420:BFF: units 0-39 whose machine has +0x1C set (TACTICS' table) marked destroyed.
+static func battle_lost_pc98(w: Pd2World) -> void:
+	for u in 40:
+		var m: int = w.ub(u, 0xC)
+		if m >= 128:
+			m -= 256
+		if Item._pc98_table_byte(w, Item.PC98_MACHINES + 31 * m + 0x1C):
+			w.setb(u, 0, w.ub(u, 0) | 1)
+
+
+## 1476:3E8: unless 0xC0 the cleanup and the loss pass; the end's display. Returns the code.
+static func battle_end_pc98(w: Pd2World, code: int, hooks: LoopHooks) -> int:
+	if code != 0xC0:
+		battle_end_cleanup_pc98(w)
+		battle_lost_pc98(w)
+	hooks.finish()
+	return code
+
+
+## TACTICS 1476:233 on (rules.battle_turns_pc98): the player's turn (none when no player unit
+## is active and no button held), its code (0xC0 at once; 0x82 the over hook, then DS:0x48F3;
+## 0x99 as 0x82; others as they are; 0 goes on), the autosave (st "autosave", DS:0x5E16),
+## side 0's support, the turn hook 1, the player's spotted flags / view / recon, the computer's
+## upkeep, AP, view, recon, strikes, memory, reacted flags, AI turn, support; the player's
+## upkeep and AP, the turn hook 0; DS:0x48F3 ends; else the next turn start.
+static func battle_turns_pc98(w: Pd2World, rng: Pd2Random, hooks: LoopHooks, debug := 0,
+		st := {}) -> int:
+	if st.is_empty():
+		st.merge({"flight": 0, "selected": -1, "autosave": 1})
+	while true:
+		hooks.date_window()
+		hooks.redraw()
+		var ret := 0
+		if first_player_unit_pc98(w) == -1 and not hooks.buttons():
+			hooks.beep(1)
+		else:
+			hooks.beep(3)
+			ret = hooks.player_turn(st)
+		if ret == 0xC0:
+			return battle_end_pc98(w, 0xC0, hooks)
+		if ret == 0x82:
+			hooks.over()
+			return battle_end_pc98(w, w.ds[0xF2], hooks)
+		if ret == 0x99:
+			return battle_end_pc98(w, 0x82, hooks)
+		if ret:
+			return battle_end_pc98(w, ret, hooks)
+		if st["autosave"]:
+			hooks.autosave(autosave_name_pc98(w))
+		hooks.support(0)
+		hooks.turn(1)
+		flight_check_pc98(hooks, st)
+		if w.ds[0xF2]:
+			return battle_end_pc98(w, w.ds[0xF2], hooks)
+		clear_spotted_all(w, debug, true)
+		if debug & 0x80:
+			view_all(w, 0)
+		else:
+			clear_view(w, 0)
+		recon_pass(w, PHASE_PLAYER, true)
+		turn_upkeep(w, rng, PHASE_ENEMY, debug, st["selected"])
+		refill_ap(w, PHASE_ENEMY, true)
+		clear_view(w, 3)
+		recon_pass(w, PHASE_ENEMY, true)
+		hooks.redraw()
+		hooks.strikes(3)
+		memory_forget(w)
+		clear_reacted_all(w, true)
+		hooks.ai_turn()
+		hooks.support(3)
+		turn_upkeep(w, rng, PHASE_PLAYER, debug, st["selected"])
+		refill_ap(w, PHASE_PLAYER, true)
+		hooks.turn(0)
+		flight_check_pc98(hooks, st)
+		if w.ds[0xF2]:
+			return battle_end_pc98(w, w.ds[0xF2], hooks)
+		turn_start_pc98(w, rng, hooks, debug)
+	return 0
+
+
+## 1476:0 after the map load (rules.battle_pc98): the start, then the loop, or the end with the
+## start's code.
+static func battle_pc98(w: Pd2World, rng: Pd2Random, hooks: LoopHooks, debug := 0, st := {}) -> int:
+	if st.is_empty():
+		st.merge({"flight": 0, "selected": -1, "autosave": 1})
+	var r := battle_start_pc98(w, rng, hooks, debug, st["flight"], st["selected"])
+	if st["flight"] == 1:
+		st["flight"] = 0
+	if r != -1:
+		return battle_end_pc98(w, r, hooks)
+	return battle_turns_pc98(w, rng, hooks, debug, st)

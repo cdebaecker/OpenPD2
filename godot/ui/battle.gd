@@ -764,6 +764,9 @@ func _adv_to_tactics(ret: int) -> void:
 
 var adv_tactics_w: Pd2World = null       # TACTICSn's world after the battle's start
 var adv_battle_end := -2                  # the start's end code (-1: on to the turn loop; -2: not run)
+var adv_tactics_hooks = null                # the start's hooks, random and debug word (the turn loop goes on with them)
+var adv_tactics_rng: Pd2Random
+var adv_tactics_debug := 0
 
 
 func _adv_battle_start() -> int:
@@ -787,16 +790,19 @@ func _adv_battle_start() -> int:
 	hk.rng = trng
 	hk.m = m if campaign == "adv3" else 0
 	hk.debug = debug
-	var flight := adv_tactics_ds[0x8FEE] | adv_tactics_ds[0x8FEF] << 8
+	var flight := adv_tactics_ds[0x8FEE]          # a byte (1476:F2: cmp byte [0x8FEE], 1)
 	var sel := adv_tactics_ds[0x8E7D] | adv_tactics_ds[0x8E7E] << 8
 	var ec := Turn.battle_start_pc98(tw, trng, hk, debug, flight, sel - 0x10000 if sel & 0x8000 else sel)
 	tw.ds[0x90] = trng.state & 0xFF
 	tw.ds[0x91] = trng.state >> 8
+	adv_tactics_hooks = hk
+	adv_tactics_rng = trng
+	adv_tactics_debug = debug
 	return ec
 
 
-class AdvStartHooks extends Turn.StartHooks:
-	## rules.BattleStartHooks: part 3's mission hooks (AdvScripts, its boxes not drawn yet) and
+class AdvStartHooks extends Turn.LoopHooks:
+	## rules.BattleStartHooks / BattleLoopHooks (the loop's player turn, AI turn and support not wired yet): part 3's mission hooks (AdvScripts, its boxes not drawn yet) and
 	## the big passes' models without their displays
 	var w: Pd2World
 	var rng: Pd2Random
@@ -806,7 +812,7 @@ class AdvStartHooks extends Turn.StartHooks:
 	func turn(stage: int) -> int:
 		if m == 0:
 			return 0
-		return AdvScripts.run(w, rng, m, "turn", AdvScripts.Hooks.new(), stage, Turn.TACTICS_START_STACK)
+		return AdvScripts.run(w, rng, m, "turn", AdvScripts.Hooks.new(), stage, Turn.TACTICS_TURN_STACK.get(stage, 0))
 
 	func redo() -> int:
 		return AdvScripts.run(w, rng, m, "redo", AdvScripts.Hooks.new()) if m else 0

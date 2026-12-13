@@ -2518,14 +2518,23 @@ const DS_FIELDS := [["crew", 0x218, 0x400], ["units", 0x777, 255 * 55], ["groups
 
 
 static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launchers_pc98: PackedByteArray,
-		ammo_pc98: PackedByteArray) -> Pd2World:
+		ammo_pc98: PackedByteArray, convert := false) -> Pd2World:
 	var ammo := PackedByteArray()
+	var laun := launchers_pc98
+	if convert:
+		laun = PackedByteArray()
+		for i in 96:
+			laun.append_array(pc98_launcher_rec(launchers_pc98.slice(17 * i, 17 * i + 17)))
 	for i in 96:
-		ammo.append_array(ammo_pc98.slice(11 * i, 11 * i + 11))
-		ammo.append(0)
-	var w := Pd2World.new(machines, launchers_pc98, ammo, PackedByteArray(), 255)
+		if convert:
+			ammo.append_array(pc98_ammo_rec(ammo_pc98.slice(11 * i, 11 * i + 11)))
+		else:
+			ammo.append_array(ammo_pc98.slice(11 * i, 11 * i + 11))
+			ammo.append(0)
+	var w := Pd2World.new(machines, laun, ammo, PackedByteArray(), 255)
 	w.n_units = 254
 	w.pc98 = true
+	w.pc98_raw = [launchers_pc98.slice(0, 96 * 17), ammo_pc98.slice(0, 96 * 11)]
 	for f in DS_FIELDS:
 		w.set(f[0], ds.slice(f[1], f[1] + f[2]))
 	w.mode_663a = ds[0x11E]
@@ -2533,9 +2542,33 @@ static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launch
 	return w
 
 
+## A PC-98 round record (11 B) in the 12-byte layout the battle rules read (rules.pc98_ammo_rec):
+## +0..+7 as they are, the warhead (+7 bits 2-5) also at +8 bits 0-3, the reload AP (word +6
+## bits 5-9) at +7 bits 0-4.
+static func pc98_ammo_rec(rec: PackedByteArray) -> PackedByteArray:
+	var r := rec.slice(0, 8)
+	r.resize(12)
+	r[8] = (rec[7] >> 2) & 15
+	r[7] = ((rec[6] | rec[7] << 8) >> 5) & 0x1F
+	return r
+
+
+## A PC-98 launcher record (17 B) in the layout the battle rules read (rules.pc98_launcher_rec):
+## AP cost (word +7 bits 5-9) to +8 bits 0-4, kind (+8 bits 2-4) to +8 bits 5-7, blast radius
+## (+8 bits 5-7) to +9 bits 0-2, magazine flag (+9 bit 0) to +9 bit 3.
+static func pc98_launcher_rec(rec: PackedByteArray) -> PackedByteArray:
+	var r := rec.duplicate()
+	var ap := ((rec[7] | rec[8] << 8) >> 5) & 0x1F
+	r[8] = ap | ((rec[8] >> 2) & 7) << 5
+	r[9] = (rec[9] & 0xF0) | (rec[9] & 1) << 3 | ((rec[8] >> 5) & 7)
+	return r
+
+
 ## TACTICSn's world from its data segment: BRIEFn's fields 0x22 bytes further on (the image
 ## at DS:0x13E, units 0x799, groups 0x3E62, bombs 0x4722, sensors 0x475E, the block 0x4801);
 ## all 255 units (TACTICS' upkeep ovseg 2 0xACC runs them; the passes limited to 0-253 say so).
+## The launchers and rounds converted to the layout the battle rules read (pc98_launcher_rec /
+## pc98_ammo_rec); w.pc98_raw keeps them as TACTICS holds them.
 const TACTICS_SHIFT := 0x22
 
 
@@ -2543,7 +2576,7 @@ static func world_from_tactics(ds: PackedByteArray, machines: PackedByteArray, l
 		ammo_pc98: PackedByteArray) -> Pd2World:
 	var b := ds.slice(TACTICS_SHIFT)
 	b.resize(0x10000)
-	var w := world_from_ds(b, machines, launchers_pc98, ammo_pc98)
+	var w := world_from_ds(b, machines, launchers_pc98, ammo_pc98, true)
 	w.n_units = 255
 	# the sensor list's 42nd entry runs past its 0xA3 bytes into the block (DS:0x4801 on, read
 	# as the scans read it: rules' worlds hold the same 5 bytes; a write there stays in the copy)
