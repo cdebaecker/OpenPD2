@@ -724,8 +724,7 @@ func _adv_region(r: int, at: Vector2) -> void:
 			_sortie_box(mes(0x1C), 0, func(yes: bool):
 				Brief3.sortie_start(w, yes, 0)
 				if yes:
-					show_line(ui("UI_ADV_NO_BATTLE"), true)
-					after_lines(_to_title)
+					_adv_to_tactics(0)
 				else:
 					_sortie_draw())
 		elif res[0] == "refused":
@@ -739,6 +738,27 @@ func _adv_region(r: int, at: Vector2) -> void:
 	sortie_answers = []
 	sortie_text = ""
 	_adv_advance()
+
+
+var adv_tactics_ds := PackedByteArray()   # TACTICSn's data segment after its load (the battle's start)
+
+
+func _adv_to_tactics(ret: int) -> void:
+	## 1940:3FA after 615:8 gave 0 (the start) or 3 (a battle's save loaded): the hand-over
+	## SAVEDATA.TMP written to user://adv (Brief3.handover), exit 0x80; TACTICSn's main reads
+	## it over its own data segment (Brief3.tactics_load; the code is not checked, and the
+	## port has no userdisk.id to check). The battle (14A0:B0 on) is not ported: the title.
+	var ds := Brief3.ds_image(w)
+	var before := SaveFiles.adv_disk()
+	var disk := before.duplicate(true)
+	Brief3.handover(ds, disk, ret, SaveFiles.dos_now())
+	Brief3.ds_apply(w, ds)
+	SaveFiles.adv_commit(before, disk)
+	adv_tactics_ds = GameData.adv_tactics_ds(campaign)
+	if not adv_tactics_ds.is_empty():
+		Brief3.tactics_load(adv_tactics_ds, disk)
+	show_line(ui("UI_ADV_NO_BATTLE"), true)
+	after_lines(_to_title)
 
 
 func _adv_hooks(world: Pd2World) -> AdvDriveHooks:
@@ -829,8 +849,7 @@ func _adv_advance() -> void:
 		after_lines(_to_title)
 		return
 	if ret != null and int(ret) == 3:           # a battle's save loaded: 1940:3FA saves and runs TACTICSn
-		show_line(ui("UI_ADV_NO_BATTLE"), true)
-		after_lines(_to_title)
+		_adv_to_tactics(3)
 		return
 	if ret != null and int(ret) == 2:           # back or a load: 1940:3FA's loop, the entry and the plan screen
 		Brief3.reenter(w, GameData.mission(campaign, mission_index).get("record", PackedByteArray()))

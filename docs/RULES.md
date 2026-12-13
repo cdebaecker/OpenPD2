@@ -4570,6 +4570,33 @@ disk and the runtime's sprintf, sort, CRC and clock real: `verify_pc98_brief3.py
   set from Godot. A file not listed there takes its modified time. The free space is taken
   as plenty and setdisk is ignored (no drives).
 
+**The hand-over to TACTICSn** (BRIEF3 1940:3FA, TACTICS3 14A0:171 / F4E:555 / F4E:36B;
+`rules.brief3_loop_pc98`, `brief3_handover_pc98`, `tactics_load_pc98`,
+`tactics_save_pc98`; emulated: BRIEF3's loop run from 1940:3FA with the entry and the
+screens stubbed and the writer real, then TACTICS3's reader and writer on the file it left,
+kept or damaged, `verify_pc98_brief3.py handover` 1500 + 300 cases 0 bad; GDScript
+`Brief3.handover / tactics_load / tactics_save`, fixtures `adv_newgame` "handover").
+- *BRIEFn's loop* sets DS:0x4873 = 1 each round, then runs the entry 36D:1, the plan
+  screen and the sortie screen. On the start (0) it sets DS:0x4873 = 0 and the word
+  DS:0x11F = 0. On the start or a battle's save loaded (3) it writes SAVEDATA.TMP (DS:0x5E36;
+  the name main got, argv's or that) with 154B:37A, without checking the result, and exits
+  0x80. Abort (1) exits 0x81; back (2) goes round again.
+- *TACTICSn's main* reads userdisk.id first. **Without it, "インストールが正常に行われていません"
+  and a jump-to-itself hang** (the port has no install disk: skipped, noted). The name is
+  argv[1] (argc 2, unless it starts with '0') or argv[2] (argc 3), fnsplit / fnmerge'd,
+  else SAVEDATA.TMP. F4E:555 is 154B:566 with the image at **DS:0x13E** (every offset 0x22
+  higher: the part word DS:0x488F, the CRC word DS:0x48F4). **main compares its code with 5
+  and goes on whatever it is.** A missing, short, foreign or wrong-sized file leaves
+  TACTICSn's own data at DS:0x13E. A CRC failure keeps the image read, with the register at
+  DS:0x48F4. The .TMP bit is cleared before the read, so **the image keeps bit 15** (0x8301
+  for part 3).
+- *The battle* (14A0:B0) follows. When it returns anything but 0x81, F4E:36B (BRIEFn's
+  writer at DS:0x13E) writes the file back. TACTICS3 also has the save list and question
+  (F4E:753 / 7FD, for saves during a battle; not read yet).
+- *The port* writes SAVEDATA.TMP to user://adv and reads it over TACTICSn's data segment
+  from the import (`GameData.adv_tactics_ds`). The battle is not ported, so it then goes to
+  the title.
+
 ## 7. Next steps
 
 1. Still to name:

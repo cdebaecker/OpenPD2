@@ -140,6 +140,20 @@ func adv_mission_name(campaign: String, mission: int) -> String:
 	return _adv_name("mission.%s.%d" % [campaign.trim_prefix("adv"), mission], ja)
 
 
+## TACTICSn's data segment as the program starts (tables "data_image"), 64 KiB: [] without
+## the import
+func adv_tactics_ds(campaign: String) -> PackedByteArray:
+	var img: Array = tables(campaign).get("data_image", [])
+	if img.size() != 2:
+		return PackedByteArray()
+	var ds := PackedByteArray()
+	ds.resize(0x10000)
+	var b: PackedByteArray = img[1]
+	for i in mini(b.size(), 0x10000 - int(img[0])):
+		ds[int(img[0]) + i] = b[i]
+	return ds
+
+
 ## The mission names' bytes as BRIEF3 has them (DS:0x5E79; its save copies them to DS:0x122)
 func adv_mission_raw(campaign: String) -> Array:
 	var out := []

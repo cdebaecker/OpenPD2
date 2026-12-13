@@ -2398,18 +2398,20 @@ static func save_crc(d: PackedByteArray) -> int:
 ## .TMP file (the hand-over between the programs), its high byte the part ((DS:0x486D - 1)
 ## / 7 + 1, C division); the CRC over the image with its word 0, stored high byte first.
 ## Changes ds; returns the image (before the file's XOR key).
-static func save_image(ds: PackedByteArray, tmp := true) -> PackedByteArray:
-	var h := _g16(ds, 0x11C) & 0x7FFF
+## base: where the image lies (BRIEFn DS:0x11C; TACTICSn DS:0x13E, TACTICS_BASE: 0x22 higher).
+static func save_image(ds: PackedByteArray, tmp := true, base := SAVE_BASE) -> PackedByteArray:
+	var h := _g16(ds, base) & 0x7FFF
 	if tmp:
 		h |= 0x8000
-	_p16(ds, 0x48D2, 0)
-	var k := Flight.s16(_g16(ds, 0x486D))
+	var crc := base + SAVE_SIZE - 2
+	_p16(ds, crc, 0)
+	var k := Flight.s16(_g16(ds, base + 0x486D - SAVE_BASE))
 	var q := int((k - 1) / 7) + 1        # GDScript int division truncates toward 0, as C
-	_p16(ds, 0x11C, (h & 0x80FF) | ((q << 8) & 0xFFFF))
-	var r := save_crc(ds.slice(SAVE_BASE, SAVE_BASE + SAVE_SIZE))
-	ds[0x48D2] = r >> 8
-	ds[0x48D3] = r & 0xFF
-	return ds.slice(SAVE_BASE, SAVE_BASE + SAVE_SIZE)
+	_p16(ds, base, (h & 0x80FF) | ((q << 8) & 0xFFFF))
+	var r := save_crc(ds.slice(base, base + SAVE_SIZE))
+	ds[crc] = r >> 8
+	ds[crc + 1] = r & 0xFF
+	return ds.slice(base, base + SAVE_SIZE)
 
 
 ## BRIEFn's mission load after the save is read (BRIEF3 1950:20A .. 2EF, INIT / NPC 1950:48A;
@@ -2803,10 +2805,10 @@ static func save_confirm(ds: PackedByteArray, disk: Dictionary, name: String, mo
 
 ## 154B:37A(name): the image (save_image: bit 15 for a .TMP name) XOR-ed with the key of now
 ## = [hour, minute, second, year, month, day], after the header; the file stamped with it
-static func save_write(ds: PackedByteArray, disk: Dictionary, name: String, now: Array) -> void:
+static func save_write(ds: PackedByteArray, disk: Dictionary, name: String, now: Array, base := SAVE_BASE) -> void:
 	var dot := name.rfind(".")
 	var ext := name.substr(dot).to_upper() if dot >= 0 else ""
-	var img := save_image(ds, ext == ".TMP")
+	var img := save_image(ds, ext == ".TMP", base)
 	var time: int = (int(now[2]) & 0x1F) | (int(now[1]) & 0x3F) << 5 | (int(now[0]) & 0x1F) << 11
 	var date: int = (int(now[5]) & 0x1F) | (int(now[4]) & 0xF) << 5 | ((int(now[3]) - 1980) & 0x7F) << 9
 	var k := save_key(time)
@@ -2818,7 +2820,10 @@ static func save_write(ds: PackedByteArray, disk: Dictionary, name: String, now:
 ## 154B:566(name): 1 no file, 2 a header short of 8, 3 not PD2DTRB, 4 not 8 + 0x47B8 long;
 ## else the image read over DS:0x11C and decoded, its CRC register to DS:0x48D2: 5 when not
 ## 0, else 0
-static func save_read(ds: PackedByteArray, disk: Dictionary, name: String) -> int:
+static func save_read(ds: PackedByteArray, disk: Dictionary, name: String, base := SAVE_BASE) -> int:
+	if name.to_upper().ends_with(".ORG"):
+		save_fault = "a .ORG name: the PD2DT pack"
+		return -1
 	if not disk.has(name):
 		return 1
 	var f: Dictionary = disk[name]
@@ -2831,11 +2836,43 @@ static func save_read(ds: PackedByteArray, disk: Dictionary, name: String) -> in
 		return 4
 	var k := save_key(f.time)
 	for i in SAVE_SIZE:
-		ds[SAVE_BASE + i] = d[8 + i] ^ k
-	var r := save_crc(ds.slice(SAVE_BASE, SAVE_BASE + SAVE_SIZE))
-	ds[0x48D2] = r >> 8
-	ds[0x48D3] = r & 0xFF
+		ds[base + i] = d[8 + i] ^ k
+	var r := save_crc(ds.slice(base, base + SAVE_SIZE))
+	ds[base + SAVE_SIZE - 2] = r >> 8
+	ds[base + SAVE_SIZE - 1] = r & 0xFF
 	return 5 if r else 0
+
+
+const TACTICS_BASE := 0x13E          # TACTICSn's image: DS:0x13E .. 0x48F5
+const HANDOVER := "SAVEDATA.TMP"     # BRIEF3 DS:0x5E36, TACTICS3 DS:0x7B42
+
+
+## BRIEFn's main loop (1940:3FA) after 615:8 gave ret (rules.brief3_handover_pc98): 0 the
+## start (DS:0x4873 = 0, word DS:0x11F = 0) and 3 a battle's save write the hand-over with
+## 154B:37A (its result unchecked) and give 0x80 (TACTICSn next); 1 gives 0x81; 2 null (the
+## loop again: the caller sets DS:0x4873 = 1 and runs the entry and the plan screen).
+static func handover(ds: PackedByteArray, disk: Dictionary, ret: int, now: Array, name := HANDOVER) -> Variant:
+	if ret == 1:
+		return 0x81
+	if ret == 0:
+		ds[0x4873] = 0
+		_p16(ds, 0x11F, 0)
+	if ret == 0 or ret == 3:
+		save_write(ds, disk, name, now)
+		return 0x80
+	return null
+
+
+## TACTICSn's start (14A0:171; rules.tactics_load_pc98): F4E:555 reads the hand-over over
+## DS:0x13E; main compares the code and goes on whatever it is (a failed read leaves the
+## program's own data there; a CRC failure keeps the image read). -1 on a .ORG name.
+static func tactics_load(ds_t: PackedByteArray, disk: Dictionary, name := HANDOVER) -> int:
+	return save_read(ds_t, disk, name, TACTICS_BASE)
+
+
+## TACTICSn's end (F4E:36B, unless the battle gave 0x81; rules.tactics_save_pc98)
+static func tactics_save(ds_t: PackedByteArray, disk: Dictionary, now: Array, name := HANDOVER) -> void:
+	save_write(ds_t, disk, name, now, TACTICS_BASE)
 
 
 ## BRIEFn's save (154B:9): rows with New File when the free clusters (free = [clusters,
