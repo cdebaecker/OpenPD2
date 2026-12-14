@@ -22,6 +22,7 @@ class T:
 	var code := -1
 	var undefined := false
 	var stale: Variant = null   # order 10: its move result's slot before the first write (ai_turn's leftover)
+	var words: Array = []       # PC-98 order 10: its [bp-8] / [bp-0xA] words as it leaves them
 
 	func _init(w_: Pd2World, rng_: Pd2Random, u_: int, sight_: PackedByteArray, h_: AiTurnHooks, alert_: int) -> void:
 		w = w_
@@ -163,7 +164,9 @@ static func _run(order: int, w: Pd2World, rng: Pd2Random, u: int, sight: PackedB
 		7: res = _b7(t)
 		8: res = _b8(t)
 		9: res = _b9(t)
-		10: res = _b10(t)
+		10:
+			res = _b10(t)
+			hooks.b10_words = t.words.duplicate() if t.words.size() else null
 		_: return UNDEFINED
 	if t.undefined:
 		return UNDEFINED
@@ -813,6 +816,13 @@ static func _b9(t: T) -> int:
 	return 0
 
 
+## Order 10's done flag set ([bp-8] = 1: PC-98 keeps its word for the next order 10).
+static func _done(t: T) -> bool:
+	if t.words.size():
+		t.words[0] = 1
+	return true
+
+
 static func _b10(t: T) -> int:
 	t.conceal()
 	if not t.search(0):
@@ -823,36 +833,43 @@ static func _b10(t: T) -> int:
 	var count := 0
 	var res: Variant = t.stale      # the slot before its first write (null: called alone)
 	var done := t.u != 0
-	if t.w.pc98:                    # PC-98 (ovseg 11 0x5C4C): the done flag a stack leftover too
-		if res == null:
+	if t.w.pc98:                    # PC-98 (ovseg 11 0x5C4C): the done flag a stack leftover too:
+		if res == null:             # one word for both, or [done word, move word]
 			t.undefined = true
 			return 0
-		done = res != 0
+		if res is Array:
+			t.words = [int(res[0]) & 0xFFFF, int(res[1]) & 0xFFFF]
+			res = W.s16(t.words[1])
+		else:
+			t.words = [int(res) & 0xFFFF, int(res) & 0xFFFF]
+		done = t.words[0] != 0
 	while true:
 		if t.ap() <= 0:
-			done = true
+			done = _done(t)
 		else:
 			var dest: Variant = t.destination(1)
 			if t.fresh(dest):
 				t.set_dest(dest)
 				res = t.move(1)
+				if t.words.size():
+					t.words[1] = int(res) & 0xFFFF
 				if res == -1:
 					return 0
 		if t.ap() > 0 and res == null:
 			t.undefined = true
 			return 0
 		if t.ap() <= 0 or not (res >= 0 and res <= 4):
-			done = true
+			done = _done(t)
 		elif res == 0:
 			if not _fight(t, 1, 5):
 				return 0
 			t.support(-1)
-			done = true
+			done = _done(t)
 		elif res == 1:
 			t.support(-1)
 			if not _fight(t, 1, 5):
 				return 0
-			done = true
+			done = _done(t)
 		elif res == 2 or res == 3:
 			if res == 3:
 				t.conceal()
@@ -861,7 +878,7 @@ static func _b10(t: T) -> int:
 			t.support(-1)
 			if not _fight(t, 1, 10):
 				return 0
-			done = true
+			done = _done(t)
 		else:
 			t.conceal()
 			if not t.search(0):

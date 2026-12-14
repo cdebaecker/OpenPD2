@@ -7,6 +7,7 @@ var w: Pd2World
 var easy := false
 var follow := false             # option DS:0x551D29 bit 3: the view follows the computer's units
 var rng: Pd2Random
+var b10_words: Variant = null    # PC-98: the words order 10 left ([bp-8], [bp-0xA]), for the next
 
 
 func _init(w_: Pd2World, easy_ := false, rng_: Pd2Random = null) -> void:
@@ -21,6 +22,11 @@ func progress_reset() -> void:
 
 
 func progress() -> void:
+	pass
+
+
+## PC-98 order 10's entry: the [bp-8] / [bp-0xA] words it reads (tests log them).
+func b10_entry(_k: int, _words: Array) -> void:
 	pass
 
 

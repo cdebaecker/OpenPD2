@@ -806,7 +806,7 @@ func _adv_battle_start() -> int:
 
 
 class AdvStartHooks extends Turn.LoopHooks:
-	## rules.BattleStartHooks / BattleLoopHooks (the loop's player turn, AI turn and support not wired yet): part 3's mission hooks (AdvScripts, its boxes not drawn yet) and
+	## rules.BattleStartHooks / BattleLoopHooks (the loop's player turn not wired yet): part 3's mission hooks (AdvScripts, its boxes not drawn yet) and
 	## the big passes' models without their displays
 	var w: Pd2World
 	var rng: Pd2Random
@@ -837,6 +837,17 @@ class AdvStartHooks extends Turn.LoopHooks:
 
 	func bombs() -> void:
 		Turn.timed_explosives(w, rng, null, debug)
+
+	func support(side: int) -> void:
+		Turn.support_fire(w, side)          # ovseg 22 0x1666
+
+	## ovseg 11 0x6115: the alert DS:0x48F2 (the block's +0xF1), easy the debug word's bit 1;
+	## an undefined case ends that unit's order and the turn goes on (logged)
+	func ai_turn() -> void:
+		var undefined := []
+		AiTurn.run_pc98(w, rng, AiTurnHooks.new(w, bool(debug & 2), rng), w.ds8(0x50ADF1), false, undefined)
+		if undefined.size():
+			print("AI turn: order left undefined for units ", undefined)
 
 	func state(slot: int, mode: int) -> int:
 		## ovseg 2 0x14F7 on user://adv: the KEMURI state file (the read's errors on TACTICS'

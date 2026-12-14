@@ -3050,7 +3050,7 @@ static func ds_apply(w: Pd2World, ds: PackedByteArray) -> void:
 const KEMURI_NAME := "KEMURInn.dat"         # TACTICS3 DS:0x8975
 const KEMURI_TEXTS := {"open": "KEMURI open error", "write": "KEMURI write error", "read": "KEMURI read error"}
 const TAC_SYS := "TAC_SYS.BIN"               # DS:0x881A
-const TACTICS_STATS := 0x63F                 # the combat records as the world reads them (0x506B39)
+const TACTICS_STATS := 0x63F                 # the combat records from record 0's +4 (Plus Dash's 0x506B39)
 const TACTICS_MUSIC := 0x879C                # the battle's music by (DS:0x488F - 1) / 7
 ## the image's parts the world holds, at TACTICSn's offsets: [field, offset, bytes]
 const TACTICS_IMAGE := [["stock", 0x15A, 0xE0], ["crew", 0x23A, 0x400], ["exp0", 0x63A, 5],

@@ -213,3 +213,113 @@ static func run(w: Pd2World, rng: Pd2Random, hooks: AiTurnHooks = null, alert :=
 			elif res2 in Ai.AI_ABORT:
 				return res2
 	return 0
+
+
+## TACTICS ovseg 11 0x2FC8: the AI's player sight map on PC-98 (rules.player_sight_map_pc98):
+## units 0-24 in play of a side below 3 each clear their bit on hexes 1-70 (0x2D76), then
+## mark their sight cells. The clear's slip (original bug, kept): for bits 16 and up byte +2
+## is ANDed with the bit itself, so each of units 16-24 wipes the byte's other bits.
+static func player_sight_map_pc98(w: Pd2World) -> PackedByteArray:
+	var sight := PackedByteArray()
+	sight.resize(3 * MAP * MAP)
+	for k in 25:
+		if not AdvScripts.in_play(w, k) or w.sb(k, 0x36) >= 3:
+			continue
+		for y in range(1, 0x47):
+			for x in range(1, 0x47):
+				var i := 3 * (x + MAP * y)
+				if k < 16:
+					var m: int = (sight[i] | sight[i + 1] << 8) & ~(1 << k)
+					sight[i] = m & 0xFF
+					sight[i + 1] = (m >> 8) & 0xFF
+				else:
+					sight[i + 2] &= (1 << (k - 16)) & 0xFF
+		var p := w.pos(k)
+		var box := Move.move_box(p.x, p.y, SIGHT_RADIUS)
+		var wd: int = box[2]
+		var ht: int = box[3]
+		var cells := unit_sight_cells(w, p.x, p.y, box[0], box[1], wd, ht)
+		for ly in ht:
+			for lx in wd:
+				if cells[ly * wd + lx] == 1:
+					var i: int = 3 * (box[0] + lx + MAP * (box[1] + ly))
+					if k < 16:
+						var m: int = (sight[i] | sight[i + 1] << 8) | 1 << k
+						sight[i] = m & 0xFF
+						sight[i + 1] = (m >> 8) & 0xFF
+					else:
+						sight[i + 2] = (sight[i + 2] | 1 << (k - 16)) & 0xFF
+	return sight
+
+
+## The words the PC-98 turn's caller leaves in SI / DI (TACTICS 1476:0; rules.AI_TURN_SI_PC98):
+## SI the last debug file's fopen (0 without it), DI the turn window's near-heap record.
+const AI_TURN_SI_PC98 := 0
+const AI_TURN_DI_PC98 := 0xD000
+const AI_UNITS_PC98 := 0x799            # TACTICS3's unit table: the records DI points at
+
+
+## TACTICS ovseg 11 0x6115 (rules.ai_turn_pc98): units 0-253 of a side 3+ in play, each order
+## of ORDER_PRIORITY in turn, results ignored; the groups on the fire point as Plus Dash. Order
+## 10 reads the words the calls before it left ([bp-8], [bp-0xA]): the thinking bar (before
+## each unit looked at) leaves (SI, the unit's record), order 11 (its index, its record),
+## order 10 its own; after orders 1-9 they are their locals (Ai.UNDEFINED for an order 10 on
+## the fire point then). strict stops the turn on an undefined case; otherwise that unit's
+## order just ends. Returns 0 or Ai.UNDEFINED.
+static func run_pc98(w: Pd2World, rng: Pd2Random, hooks: AiTurnHooks = null, alert := 0, strict := true, undefined: Array = [], si := AI_TURN_SI_PC98, di := AI_TURN_DI_PC98, units := AI_UNITS_PC98) -> int:
+	if hooks == null:
+		hooks = AiTurnHooks.new(w)
+	if hooks.rng == null:
+		hooks.rng = rng
+	var sight := player_sight_map_pc98(w)
+	refresh_strikes(w, 3)
+	var slots: Array = [[si & 0xFFFF, di & 0xFFFF]]
+	for order in AiBehaviours.ORDER_PRIORITY:
+		for k in 254:
+			if w.sb(k, 0x36) >= 3 and AdvScripts.in_play(w, k):
+				slots[0] = [si & 0xFFFF, (units + 55 * k) & 0xFFFF]     # the bar (0x69)
+				if _nib(w.ub(k, 3), alert) == order:
+					if _run_pc98(w, rng, k, order, sight, hooks, alert, slots, units, undefined) and strict:
+						return Ai.UNDEFINED
+	var fx := w.fire_point.x
+	var fy := w.fire_point.y
+	for g in 64:
+		if not (Ai.gb(w, g, 5) and W.s8(Ai.gb(w, g, 22)) == fx and W.s8(Ai.gb(w, g, 23)) == fy
+				and Ai.gb(w, g, 33) & 0xF0 == 0xF0 and Ai.gb(w, g, 2) & 0x30 == 0x20):
+			continue
+		var cls := AdvScripts.unit_class(w, g)
+		for i in 16:
+			var k := Ai.gb(w, g, 6 + i)
+			if k == 0xFF:
+				continue
+			if w.sb(k, 0x36) < 3:
+				break
+			if w.ub(k, 0) & 9 or not w.on_map(w.sb(k, 9), w.sb(k, 10)):
+				continue
+			if not enter_hex(w, k, cls):
+				continue
+			if _run_pc98(w, rng, k, _nib(w.ub(k, 3), alert), sight, hooks, alert, slots, units, undefined) and strict:
+				return Ai.UNDEFINED
+	return 0
+
+
+## One order of the PC-98 turn (dispatcher 0x6095); true when it was undefined.
+static func _run_pc98(w: Pd2World, rng: Pd2Random, k: int, order: int, sight: PackedByteArray, hooks: AiTurnHooks, alert: int, slots: Array, units: int, undefined: Array) -> bool:
+	if order < 1 or order > 11:
+		return false
+	var res := 0
+	if order == 10:
+		if slots[0] == null:
+			res = Ai.UNDEFINED
+		else:
+			hooks.b10_entry(k, slots[0])
+			hooks.b10_words = null
+			res = AiBehaviours.run(10, w, rng, k, sight, hooks, alert, slots[0])
+			slots[0] = hooks.b10_words
+	else:
+		res = AiBehaviours.run(order, w, rng, k, sight, hooks, alert)
+		slots[0] = [k, (units + 55 * k) & 0xFFFF] if order == 11 else null
+	if res == Ai.UNDEFINED:
+		undefined.append(k)
+		return true
+	return false

@@ -1737,9 +1737,9 @@ static func _air_round(w: Pd2World, am: int, f: int) -> int:
 
 ## PC-98 (ovseg 18 0x2C78): groups below 23 the player's; the counters at +8 / +10 / +7.
 static func missile_shot(w: Pd2World, rng: Pd2Random, u: int, s: int, t: int, e: int, g: int, hooks: Hooks) -> int:
-	var c_shots := 8 if w.pc98 else 4
-	var c_hits := 10 if w.pc98 else 6
-	var c_kill := 7 if w.pc98 else 3
+	var c_shots := 4      # (PC-98 too: w.combat from the record's +4)
+	var c_hits := 6
+	var c_kill := 3
 	var split := 23 if w.pc98 else 20
 	var p := w.ub(u, 0x10 + 2 * s) & 15
 	var b := w.ub(u, 0x1C + 2 * p)

@@ -27,7 +27,7 @@ const DAMAGE_CLASS := [
 ]
 const NO_SHOOTER_WARHEAD := 13
 const NO_SHOOTER_CREW_BYTE := 302   # unit -1's crew byte (DS:0x506C67) inside the combat records
-const NO_SHOOTER_CREW_BYTE_PC98 := 306   # PC-98: DS:0x7ED (TACTICS)
+const NO_SHOOTER_CREW_BYTE_PC98 := 302   # PC-98: TACTICS1 DS:0x7ED, as Plus Dash
 # PC-98 (DS:0x8B96, R3): warheads 14 / 15 are classes 0 / 100
 const DAMAGE_CLASS_PC98 := [
 	[200, 200, 200, 100, 100, 100, 50, 100, 0, 0, 0, 0, 0, 200, 0, 100],
@@ -436,7 +436,7 @@ static func apply_hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, s: int, slo
 	var s_ace: bool
 	if s != -1:
 		s_ace = w.is_ace(s)
-	elif pc98:                  # "unit -1"'s crew byte is DS:0x7ED, combat-record byte 306
+	elif pc98:                  # "unit -1"'s crew byte is DS:0x7ED, combat-record byte 302
 		var c := W.s8(w.combat[NO_SHOOTER_CREW_BYTE_PC98])
 		if c < 0 or c * W.CREW >= w.crew.size():
 			w.fault = "apply_hit: no shooter, crew byte outside the crew table"

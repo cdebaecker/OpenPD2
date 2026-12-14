@@ -87,11 +87,12 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 			# PC-98 (ovseg 5 0x1781): -1 only with the 0x80 flag
 			move = -1 if (flagged if w.pc98 else first_y == 0) else (w.ub(s, 4) >> 4) & 3
 	var wh := w.warhead(s, slot)
-	# PC-98's crew combat record (DS:0x6BB): shots +8, hits +10, kills +4 + column
-	var c_hits := 10 if w.pc98 else 6
-	var c_kill := 4 if w.pc98 else 0
+	# PC-98's crew combat record (TACTICS1 DS:0x6BB: shots +8, hits +10, kills +4 + column) is
+	# Plus Dash's one byte on: w.combat starts at its +4, the offsets are Plus Dash's
+	var c_hits := 6
+	var c_kill := 0
 	var campaign := 0 if w.pc98 else w.campaign     # PC-98: no campaign flag, the mine rules apply
-	count(w, s, 8 if w.pc98 else 4, true)
+	count(w, s, 4, true)
 	var kind := w.launcher(w.launcher_id(s, slot), 8) >> 5
 	var shooter_dies := false
 	var choice := Callable(hooks, "intercept_choice")

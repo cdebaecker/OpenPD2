@@ -117,10 +117,11 @@ static func memory_record(w: Pd2World) -> void:
 
 ## 0x4E0BF0(side), after each side's turn: support groups (state +0x21 3, 4 or 5, +0x16
 ## set) take a new +2 state from their first member that changes it (rules.support_fire).
+## PC-98 (TACTICS ovseg 22 0x1666): every group with +0x16 set, whatever +5 and +0x21.
 static func support_fire(w: Pd2World, side: int) -> void:
 	for g in 64:
 		var G := 35 * g
-		if not (w.groups[G + 5] and (w.groups[G + 0x21] & 0xF0) in [0x30, 0x40, 0x50] and w.groups[G + 0x16] != 0xFF):
+		if w.groups[G + 0x16] == 0xFF or not w.pc98 and not (w.groups[G + 5] and (w.groups[G + 0x21] & 0xF0) in [0x30, 0x40, 0x50]):
 			continue
 		for i in 16:
 			var k := w.groups[G + 6 + i]
