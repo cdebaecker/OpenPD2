@@ -4962,6 +4962,14 @@ Dash box; the window is a log line (audit A11).
   magazine items); the menu (5AC:A61) is asked again until −2 or an enabled item. Mode 3
   (the mine) has no rules of its own: its items 4-7 are the magazines too (0x1AF3's ovseg 7
   0xDFE on slot k − 4). Emulated 400 / 0.
+- **The magazine items** (ovseg 7 0xDFE(u, s, &ap, 1): Plus Dash's slot menu 0x427530 as the
+  picker calls it, `slot_menu(picker=True)`: a magazine launcher and manipulators not broken,
+  with rounds 0 (swap, 2 × the round's reload AP), always 1 (reload, the launcher's first
+  round's); a select window (5AC:A61), −2 none. Not enough AP: ovseg 7 0x7E2, MES 0x1AE with
+  the AP. Then 0x1430 (swap) / 0x1469 (reload): the pocket picker ovseg 6 0x1124 (Plus Dash's
+  0x4E95C0: `reload_pockets`, MES 0x1D9 when none), `pick_magazine` (the reload clears the old
+  pocket, 7E4:1439); 1 when taken and the caller pays. `verify_pc98_p3 items` (the menu's
+  rows, AP and answer, the pockets offered, the state): 938 / 0.
 - **An empty pocket** (round id −1) reads the 11 bytes before the round table, the last of
   launcher 95 as TACTICS holds it (`rules._Pc98AmmoTable`, `Pd2World.ammo` on a PC-98 world),
   not Plus Dash's 12 (they agree on +0-+8 here; Plus Dash's +9 is launcher 95's +16).
@@ -5019,8 +5027,8 @@ ground) 349 / 0 (without the 0x80 limit 2 cases differ). Fixtures `adv_start` "f
 resolution and reaction fire real) and "firemap"; 4 of 7 planted bugs caught — the climb
 limit (it changes a map only on ground near 0x80), a missile's hex taken off the map, and the
 0x1AC / 0x1AD radius edge are left to the emulation. In the battle scene (`battle.adv_fire`): the picker, the boxes and notes,
-the click on the marked hexes, the debug line; the list is Plus Dash's in-range list (A13); the
-magazine items do nothing yet (ovseg 7 0xDFE not read).
+the click on the marked hexes, the debug line, the magazine items (`adv_item_check` /
+`adv_item_use`, the mine's picker too); the list is Plus Dash's in-range list (A13).
 
 ## 7. Next steps
 

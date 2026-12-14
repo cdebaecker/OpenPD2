@@ -1128,7 +1128,7 @@ class AdvStepHooks extends AiHooks:
 	## The PC-98 steps' calls in the battle scene (the session's worker thread): the boxes
 	## (5AC:492, default no) and notes (5AC:5F5), MES 0x1C7's window at a spotted unit
 	## (7E4:2589), the redraws, the computer's reaction fire (0xF77 / 0x163D / 0x1538) and the
-	## weapon picker (ovseg 6 0x0) for the mine.
+	## weapon picker (ovseg 6 0x0) for the mine, with its magazine items.
 	var battle
 	var w: Pd2World
 
@@ -1156,6 +1156,15 @@ class AdvStepHooks extends AiHooks:
 	func pick(u: int) -> int:
 		return battle.ask_weapon(u, 3, 0)   # (ovseg 6 0x0(u, 3, 0): the mine's picker)
 
+	func item_check(u: int, i: int) -> Array:
+		return battle.adv_item_check(u, i)
+
+	func short_ap(ap: int) -> void:
+		battle.call_deferred("note_box", battle.msg(0x1AE, [ap]))
+
+	func item_use(u: int, i: int, kind: int) -> int:
+		return battle.adv_item_use(u, i, kind)
+
 	func note(mes: int) -> void:
 		battle.call_deferred("note_box", battle.msg(mes))
 
@@ -1169,13 +1178,22 @@ class AdvFireHooks extends Action.FireCmdHooks:
 	## ovseg 7 0x4D's windows in the battle scene (the session's worker thread): the picker
 	## (ovseg 6 0x0), the notes (5AC:5F5), the boxes (5AC:492 on 0x1EE, 7E4:2672 default no),
 	## the target list (ovseg 6 0x138F, A13), the click on the marked hexes (7E4:4D8 mode 2),
-	## the debug hit chance (ovseg 7 0x0: WMES 0x211), the redraws. The magazine items
-	## (ovseg 7 0xDFE / 0x1430 / 0x1469) are not read yet: nothing happens. No beep (A12).
+	## the debug hit chance (ovseg 7 0x0: WMES 0x211), the redraws, the magazine items
+	## (adv_item_check / adv_item_use; 0x7E2: MES 0x1AE). No beep (A12).
 	var battle
 	var w: Pd2World
 
 	func pick_weapon(u: int, mode: int) -> int:
 		return battle.ask_weapon(u, mode, 0)
+
+	func item_check(u: int, i: int) -> Array:
+		return battle.adv_item_check(u, i)
+
+	func short_ap(ap: int) -> void:
+		battle.call_deferred("note_box", battle.msg(0x1AE, [ap]))
+
+	func item_use(u: int, i: int, kind: int) -> int:
+		return battle.adv_item_use(u, i, kind)
 
 	func note(mes: int) -> void:
 		battle.call_deferred("note_box", battle.msg(mes))
@@ -1208,6 +1226,26 @@ class AdvFireHooks extends Action.FireCmdHooks:
 
 	func map_done() -> void:
 		battle.call_deferred("_adv_redraw")
+
+
+func adv_item_check(u: int, s: int) -> Array:
+	## ovseg 7 0xDFE (u, s, &ap, 1): the slot menu's swaps (Pockets.slot_menu picker, the same
+	## rows: verify_pc98_p3 items) in a select window; [action, AP], or [-2, 0] (none, cancel)
+	var menu := Pockets.slot_menu(w, u, s, true)
+	if w.fault != "" or menu.is_empty():
+		return [-2, 0]
+	var i := _menu_pick(uif("UI_SLOT", [s + 1]), menu)
+	return [-2, 0] if i < 0 else [menu[i][0], menu[i][1]]
+
+
+func adv_item_use(u: int, s: int, kind: int) -> int:
+	## ovseg 7 0x1430 (swap) / 0x1469 (reload) (u, s): the pocket picker (ovseg 6 0x1124: none,
+	## MES 0x1D9), then Pockets.pick_magazine; 1 when a pocket was taken (the caller pays)
+	if Ai.reload_pockets(w, u, s).is_empty():
+		call_deferred("note_box", msg(0x1D9))
+		return 0
+	var p := magazine_table(u, s)
+	return Pockets.pick_magazine(w, u, s, p, kind == 1)
 
 
 func adv_fire(u: int, mode: int) -> void:
