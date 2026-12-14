@@ -775,6 +775,7 @@ var adv_tactics_w: Pd2World = null       # TACTICSn's world after the battle's s
 var adv_battle_end := -2                  # the start's end code (-1: on to the turn loop; -2: not run)
 var adv_tactics_hooks = null                # the start's hooks, random and debug word (the turn loop goes on with them)
 var adv_tactics_rng: Pd2Random
+var adv_steps := []                     # the session's steps: [unit, its hex after, result] (probes)
 var adv_tactics_debug := 0
 
 
@@ -943,12 +944,14 @@ func _adv_panel(k: int) -> void:
 class AdvSessionHooks extends Turn.SessionHooks:
 	## ovseg 1 0x38B's calls in the battle scene (worker thread): the menu in Plus Dash's
 	## command-menu window, the boxes, the notes, the mission's menu and command hooks
-	## (AdvScripts); the move map (ovseg 0 0x751) with its marks and the hex picked on them;
-	## the steps and the handlers not read yet say so.
+	## (AdvScripts); the move map (ovseg 0 0x751) with its marks and the hex picked on them; the
+	## steps (ovseg 0 0x21FC / 0x1DDD) with their dialogs; the melee and the handlers not read
+	## yet say so.
 	var battle
 	var w: Pd2World
 	var mmap: Move.MoveMap = null
 	var dests: Array = []
+	var mover := -1                         # the map's unit (the struct's +0x14)
 
 	func _not_read() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
@@ -969,6 +972,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		return 0 if battle.ask_box(battle.msg(mes, args), true, 1) else 1
 
 	func move_range(u: int, c: int) -> int:
+		mover = u
 		var r := Turn.player_move_map_pc98(w, u, c, self)
 		mmap = r[1]
 		dests = []
@@ -1001,11 +1005,28 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		dests = []
 		battle.call_deferred("_adv_redraw")
 
-	func walk(_x: int, _y: int, _c: int) -> void:
-		_not_read()                         # (ovseg 0 0x21FC: the step)
+	func walk(x: int, y: int, c: int) -> void:
+		_step(true, x, y, c)                # ovseg 0 0x21FC: the step
 
-	func path(_x: int, _y: int, _c: int) -> void:
-		_not_read()                         # (ovseg 0 0x1DDD: the path)
+	func path(x: int, y: int, c: int) -> void:
+		_step(false, x, y, c)               # ovseg 0 0x1DDD: the path
+
+	func _step(adjacent: bool, x: int, y: int, c: int) -> void:
+		## the steps (Action.ai_walk / ai_path on the PC-98 world) for the map's unit, with
+		## their dialogs (AdvStepHooks); the result is not looked at (the session goes on)
+		if mmap == null or mover < 0:
+			return
+		var sh := AdvStepHooks.new()
+		sh.battle = battle
+		sh.w = w
+		var rng: Pd2Random = battle.adv_tactics_rng
+		var res: int
+		if adjacent:
+			res = Action.ai_walk(w, rng, mover, x, y, c, mmap, sh, w.adv_easy)
+		else:
+			res = Action.ai_path(w, rng, mover, x, y, c, mmap, sh, w.adv_easy)
+		battle.adv_steps.append([mover, w.pos(mover), res])     # (for the probes)
+		battle.call_deferred("_adv_redraw")
 
 	func melee(_u: int, _k: int) -> int:
 		_not_read()                         # (ovseg 8 0x77A: the melee)
@@ -1059,6 +1080,51 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		if m == 0:
 			return 0
 		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "command", AdvScripts.Hooks.new(), u))
+
+
+class AdvStepHooks extends AiHooks:
+	## The PC-98 steps' calls in the battle scene (the session's worker thread): the boxes
+	## (5AC:492, default no) and notes (5AC:5F5), MES 0x1C7's window at a spotted unit
+	## (7E4:2589), the redraws. Not read yet, saying so: the weapon picker (ovseg 6 0x0: the
+	## mine is not shot) and the computer's reaction fire (0xF77 / 0x163D / 0x1538: none; A9).
+	var battle
+	var w: Pd2World
+
+	func _not_read() -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func react(_u: int) -> int:
+		return 0                            # (A9: the reactors' list 0xF77 and the shot 0x1538)
+
+	func destroy(k: int) -> void:
+		Action.destroy_pc98(w, k)
+
+	func mine_blast(_x: int, _y: int) -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func shown(_u: int) -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func mine_found(_u: int) -> void:
+		battle.call_deferred("note_box", battle.msg(0x1A6))
+
+	func mine_clear(_u: int, msg := 0x1A3) -> bool:
+		return battle.ask_box(battle.msg(msg), false)
+
+	func mine_shoot_ask(_u: int) -> int:
+		return 1 if battle.ask_box(battle.msg(0x1A4), false) else 0
+
+	func pick(_u: int) -> int:
+		_not_read()                         # (ovseg 6 0x0: the weapon picker, mode 3)
+		return -2
+
+	func note(mes: int) -> void:
+		battle.call_deferred("note_box", battle.msg(mes))
+
+	func spotted(k: int) -> void:
+		var p := w.pos(k)
+		battle.call_deferred("scroll_to_hex", p.x, p.y)
+		battle.call_deferred("note_box", battle.msg(0x1C7))
 
 
 func adv_session_menu(u: int, n: int, digits: Dictionary) -> int:

@@ -612,10 +612,63 @@ static func step_mine_found(w: Pd2World, u: int, hooks: AiHooks) -> int:
 	return 0
 
 
-## 0x475AE0: one step into an adjacent hex. Returns the bits.
+## TACTICS3 ovseg 0 0x1AF3 (rules.step_mine_found_pc98): outside the player's phase cleared for
+## 4 AP (2); in it 0x1A3 (4+ AP and the skill), else 0x1A4 (1 only) and the picker, asked again
+## until a slot (its launcher's AP, a round, 0x1A5: 2) or -2 (0); items 4+: 0x1B9 with both
+## manipulators broken, else ovseg 7 0xDFE / 0x7E2 / 0x1430 / 0x1469.
+static func step_mine_found_pc98(w: Pd2World, u: int, hooks: AiHooks) -> int:
+	var p := w.pos(u)
+	if w.phase != 0:
+		Ai.spend_ap(w, u, 4)
+		toggle_mine(w, p.x, p.y, u)
+		return 2
+	if w.sb(u, 0xE) >= 4 and (w.ucrew(u, 8) >> 1) & 1:
+		if hooks.mine_clear(u, 0x1A3):
+			Ai.spend_ap(w, u, 4)
+			toggle_mine(w, p.x, p.y, u)
+			return 2
+	if Pd2World.s16(hooks.mine_shoot_ask(u)) != 1:
+		return 0
+	while true:
+		var k := Pd2World.s16(hooks.pick(u))
+		if k == -2:
+			return 0
+		if k >= 4:
+			if (w.ub(u, 1) >> 6) & 3 == 2 and w.ub(u, 2) & 3 == 2:
+				hooks.note(0x1B9)
+				continue
+			var chk: Array = hooks.item_check(u, k - 4)
+			var kind := Pd2World.s16(chk[0])
+			var ap := Pd2World.s16(chk[1])
+			if w.sb(u, 0xE) < ap and kind != -2:
+				hooks.short_ap(ap)
+			elif (kind == 0 or kind == 1) and hooks.item_use(u, k - 4, kind):
+				Ai.spend_ap(w, u, ap)
+			continue
+		Ai.spend_ap(w, u, Move.launcher_ap(w, w.launcher_id(u, k)))
+		w.set_slot_count(u, k, w.slot_count(u, k) - 1)
+		toggle_mine(w, p.x, p.y, u)
+		hooks.note(0x1A5)
+		return 2
+	return 0
+
+
+## PC-98 (ovseg 0 0x1D6E): the spotted windows for the units of status 3+ the step found.
+static func _spotted_pc98(w: Pd2World, found: Array, hooks: AiHooks) -> void:
+	if w.pc98:
+		for k in found:
+			if w.is_enemy(k):
+				hooks.spotted(k)
+
+
+## 0x475AE0: one step into an adjacent hex. Returns the bits. PC-98 (ovseg 0 0x21FC): a
+## player's mover clears the marks first (7E4:1727), the mine found is 0x1AF3's, the spotted
+## computer units get their windows.
 static func ai_walk(w: Pd2World, rng: Pd2Random, u: int, x: int, y: int, mmode: int, mm: Move.MoveMap, hooks: AiHooks = null, easy := false) -> int:
 	if hooks == null:
 		hooks = AiHooks.new()
+	if w.pc98 and not w.is_enemy(u):
+		MissionScripts.clear_target_marks(w)
 	var c := mm_signed(w, mm, x, y) & 0x7F
 	Ai.spend_ap(w, u, c)
 	move_unit(w, u, x, y)
@@ -627,11 +680,13 @@ static func ai_walk(w: Pd2World, rng: Pd2Random, u: int, x: int, y: int, mmode: 
 		if mmode == 2:
 			if w.phase == 0:
 				hooks.mine_found(u)
-			res = step_mine_found(w, u, hooks)
+			res = step_mine_found_pc98(w, u, hooks) if w.pc98 else step_mine_found(w, u, hooks)
 		else:
 			res = 4 if step_mine_blast(w, rng, x, y, u, mmode, hooks, easy) else 2
 	if res != 4:
-		if not step_search(w, u, mmode).is_empty():
+		var found: Array = step_search(w, u, mmode)
+		_spotted_pc98(w, found, hooks)
+		if not found.is_empty():
 			res |= 1
 		if not w.is_enemy(u) or w.ub(u, 0) & 0x10:
 			hooks.shown(u)
@@ -648,6 +703,8 @@ static func ai_path(w: Pd2World, rng: Pd2Random, u: int, x: int, y: int, mmode: 
 	if path == null:
 		return 1
 	var side := w.is_enemy(u)
+	if w.pc98 and not side:
+		MissionScripts.clear_target_marks(w)
 	w.setb(u, 4, (w.ub(u, 4) & 0xCF) | (mmode & 3) << 4)
 	var res := 0
 	var under := -1
@@ -684,7 +741,9 @@ static func ai_path(w: Pd2World, rng: Pd2Random, u: int, x: int, y: int, mmode: 
 			else:
 				res = 4 if step_mine_blast(w, rng, p.x, p.y, u, mmode, hooks, easy) else 2
 		if res != 4:
-			if not step_search(w, u, mmode).is_empty() and under == -1:
+			var found: Array = step_search(w, u, mmode)
+			_spotted_pc98(w, found, hooks)
+			if not found.is_empty() and under == -1:
 				res |= 1
 			if not w.is_enemy(u) or w.ub(u, 0) & 0x10:
 				hooks.shown(u)

@@ -74,6 +74,43 @@ func mine_shoot(u: int) -> Variant:
 	return null
 
 
+# PC-98 (TACTICS3 ovseg 0 0x1AF3 / 0x1DDD / 0x21FC; rules.StepHooks), the player's phase:
+
+## res 5AC:5F5 on MES mes (0x1B9, 0x1A5)
+func note(mes: int) -> void:
+	pass
+
+
+## res 5AC:492 on MES 0x1A4: 1 yes
+func mine_shoot_ask(u: int) -> int:
+	return 0
+
+
+## ovseg 6 0x0 (u, 3, 0): a slot 0-3, an item 4+ (k - 4), -2
+func pick(u: int) -> int:
+	return -2
+
+
+## ovseg 7 0xDFE (u, i, &ap, 1): [kind, ap]; kind -2 nothing
+func item_check(u: int, i: int) -> Array:
+	return [-2, 0]
+
+
+## ovseg 7 0x7E2 (ap): not enough AP
+func short_ap(ap: int) -> void:
+	pass
+
+
+## ovseg 7 0x1430 (kind 0) / 0x1469 (kind 1) (u, i): the AP paid when not 0
+func item_use(u: int, i: int, kind: int) -> int:
+	return 0
+
+
+## res 7E4:2589 (k): MES 0x1C7's window at k's hex (display)
+func spotted(k: int) -> void:
+	pass
+
+
 ## The move command's prompts, with the values the game shows: 0x1DC (move along the path?
 ## [the hex's AP, u's AP, the hex's cover]) and 0x1E4 (melee? [the hex's AP]).
 func confirm(msg: int, args: Array) -> bool:

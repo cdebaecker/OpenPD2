@@ -659,6 +659,11 @@ static func ai_move(w: Pd2World, rng: Pd2Random, mode: int, u: int, sight: Packe
 	if not Move.MODE_FACTOR.has(mm_mode):
 		return UNDEFINED
 	var mm := Move.move_map(w, u, mm_mode)
+	if w.fault == Move.POOL_FAULT:            # PC-98: the game exits (RULES 5.23 P16)
+		if not w.safe_hit("P16", "AI move: the move map's node pool ran out"):
+			return UNDEFINED
+		w.fault = ""
+		return 0
 	progress()                                # all.c 75144
 	var any_ := false
 	for v in mm.cells:

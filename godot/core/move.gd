@@ -111,7 +111,11 @@ static func _side(w: Pd2World, o: int) -> int:
 	return 3 if w.sb(o, 0x36) >= 3 else 0
 
 
+const POOL_FAULT := "exit(1) (the PC-98 move map: its node pool ran out)"
+
+
 ## make_move_map() (0x471C40): the game's bucket-queue search bounded by the unit's AP.
+## PC-98 (TACTICS3 ovseg 0 0x41A): 256 nodes at most in the buckets; one more: w.fault, no map.
 ## Cells: cost, | 0x80 when entering attacks the enemy there, 0 = own hex, 0xFF = unreachable.
 static func move_map(w: Pd2World, u: int, mode: int) -> MoveMap:
 	var p := w.pos(u)
@@ -138,6 +142,7 @@ static func move_map(w: Pd2World, u: int, mode: int) -> MoveMap:
 		"my_side": 3 if w.is_enemy(u) else 0, "carrying": w.ub(u, 0x34) != 0xFF, "ap": ap,
 	}
 	st.factor = MODE_FACTOR[mode] * (2 if st.carrying else 1)
+	st.live = 0
 	var buckets := []
 	for i in 64:
 		buckets.append([])
@@ -145,18 +150,24 @@ static func move_map(w: Pd2World, u: int, mode: int) -> MoveMap:
 	_expand(w, mm, st, buckets, sx, sy, 0)
 	var level := 0
 	var empty := 0
-	while level < ap and empty < 64:
+	while level < ap and empty < 64 and w.fault == "":
 		var b: Array = buckets[level & 0x3F]
 		if b.is_empty():
 			empty += 1
 		else:
 			empty = 0
-			while not b.is_empty():
+			while not b.is_empty() and w.fault == "":
 				var n: Vector2i = b.back()
 				if W.s8(mm.cells[n.y * mm.w + n.x]) >= level:
 					_expand(w, mm, st, buckets, n.x, n.y, level)
 				b.pop_back()
+				st.live -= 1
 		level += 1
+	if w.fault == POOL_FAULT:
+		mm.w = 0
+		mm.h = 0
+		mm.cells = PackedByteArray()
+		return mm
 	for i in mm.cells.size():
 		if mm.cells[i] == 0:
 			mm.cells[i] = 0xFF
@@ -221,6 +232,12 @@ static func _expand(w: Pd2World, mm: MoveMap, st: Dictionary, buckets: Array, lx
 		if existing != 0 and (c & 0x7F) >= (existing & 0x7F):
 			continue
 		mm.cells[ny * mm.w + nx] = c & 0xFF
+		if w.pc98:
+			# TACTICS ovseg 0 0x3A: 256 nodes handed out; the next one runs exit(1) (RULES 5.23 P16)
+			if st.live >= 256:
+				w.fault = POOL_FAULT
+				return
+			st.live += 1
 		buckets[c & 0x3F].append(Vector2i(nx, ny))
 
 

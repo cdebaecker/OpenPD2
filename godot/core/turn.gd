@@ -729,11 +729,14 @@ static func session_menu_pc98(w: Pd2World, u: int, hooks: SessionHooks) -> Array
 ## the move map for mode c built, its destinations (7E4:1600, the occupancy read off the map
 ## too) marked with F bit 1; with one or more the view (0, 0) and the map drawn, 1; else 0.
 ## [result, MoveMap]. A negative AP (the start outside the block) is a fault; play safe P15: 0.
+## The node pool running out (the game exits) too; play safe P16: 0.
 static func player_move_map_pc98(w: Pd2World, u: int, c: int, hooks: SessionHooks = null) -> Array:
 	MissionScripts.clear_target_marks(w)
 	var mm := Move.move_map(w, u, c)
 	if w.fault != "":
-		if not w.safe_hit("P15", "move map: the start outside its block (negative AP)"):
+		var pool := w.fault == Move.POOL_FAULT
+		if not (w.safe_hit("P16", "move map: the node pool ran out") if pool
+				else w.safe_hit("P15", "move map: the start outside its block (negative AP)")):
 			return [0, mm]
 		w.fault = ""
 		return [0, mm]

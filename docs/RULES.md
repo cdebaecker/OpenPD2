@@ -3635,6 +3635,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 | P14 | the battle end (TACTICS 1420:339) | the sensor clear runs 42 entries; the last five bytes are the block's +0..+4 (the free pilots) | N (every end but 0xC0) | the clear stops at the list's end |
 | P15 | the move entries' map (TACTICS ovseg 0 0x41A via 0x751) | a negative AP: the box no longer holds the unit; its start cell is written outside the block | R (a negative AP) | no map: the move entry does nothing |
+| P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
 return them), ids past the tables, `MAP_CHG.PCK` entries past its index, sites past the
@@ -4862,6 +4863,57 @@ free 0x7B0(&mm)):
   every layer compared. `verify_pc98 move` / `steps` (the AI on the same map, now with the
   signed costs) still agree (150 / 0, 112 / 0). Fixtures `adv_start` "movemap" (150 cases): 6 of
   6 planted bugs caught.
+- The search's nodes come from a pool of 0x404 bytes (farmalloc, 0x0 links 256 of its 257
+  nodes; the last one's link is 0). A node is taken for each hex pushed and given back when
+  popped; with 256 in the buckets the next push finds the link 0 and runs exit(1) (res
+  0:0x3FC): the game ends to DOS. The model raises (play safe **P16**: no map, 0; the AI's move
+  ends with 0). Plus Dash's own pool is not looked at here.
+- (2026-12-14) The first emulation's far allocator handed out offset 0, which the bucket lists
+  (linked by offset) read as their end; Borland's farmalloc returns seg:0004. With the stub
+  fixed, the map on uneven ground (heights 1-5, walkable costs) agrees: 327 of 400, 0 differ
+  (61 negative AP, 12 test machines).
+
+**The steps** (TACTICS3 ovseg 0 0x21FC(x, y, mode, &mm) the walk into a neighbouring hex,
+0x1DDD the path along the map; the unit is the map's +0x14; rules `ai_walk` / `ai_path` pc98,
+the computer's same routines, §5): what the player's phase (DS:0x9AC1 = 0) adds.
+- A player's mover (status below 3) clears the marks first (7E4:1727), then pays, moves and
+  searches as the computer's does.
+- The units the search spots (7E4:2BFA's list, ovseg 0 0x1D6E): each at status 3 or more gets
+  MES 0x1C7's window at its hex (7E4:2589: the hex marked, the view centred, the window, a
+  wait; the mark restored). The result's bit 0 as before (the path: only on an empty hex).
+- A mine in careful mode: in the player's phase MES 0x1A6 at the hex first. The walk then runs
+  0x1AF3: outside the player's phase cleared for 4 AP (2). In it, with 4 AP or more and the
+  engineering skill (7E4:FC4: crew +8 bit 1), MES 0x1A3 (5AC:492, default no): yes clears it
+  for 4 AP (2). Otherwise, or declined, MES 0x1A4: only 1 goes on, to the weapon picker
+  (ovseg 6 0x0(u, 3, 0)), asked again until a result or -2 (0):
+  - a slot 0-3: its launcher's AP paid (unsigned), a round used, the mine flipped, MES 0x1A5,
+    2;
+  - an item k (4+): both manipulators broken (+1 bits 6-7 and +2 bits 0-1 at 2) MES 0x1B9;
+    else ovseg 7 0xDFE(u, k-4, &ap, 1): AP below ap and not -2, ovseg 7 0x7E2(ap) (too few
+    AP); kind 0 / 1: ovseg 7 0x1430 / 0x1469(u, k-4), not 0: ap paid.
+  Unlike Plus Dash's (0x4756A0), a declined clearing still asks 0x1A4, and the picker loops.
+  The path's careful mine (4 AP and the skill) is asked with MES 0x1C9 (yes: 4 AP, result 1),
+  as Plus Dash's.
+- The AP spends are PC-98's unsigned one (7E4:1551) throughout.
+- A spotted mover that has not reacted draws the computer's reaction fire: 0xF77(u) lists the
+  reactors, 0x163D(list, u, 0) fires (§5, R15), the list freed. 0xF77 and the shot 0x1538 are
+  not read yet (audit A9).
+- After the path, a result and a player's mover: the view (0, 0); with DS:0x9ABE set and a
+  player's mover, ovseg 3 0xD3 (the panel's redraw).
+- Emulated: `verify_pc98_p3 steps` (0x21FC, 0x1DDD, 0x1AF3, the path 0x7DC, the map 0x41A,
+  the blast 0x19E4, the damage and hit, the visibility, the search real; the boxes, notes,
+  picker, ovseg 7's item routines, the spotted windows, the reaction fire, the destruction and
+  the mine's animation scripted and logged; the displays stubbed): 800 cases, 197 agree, 0
+  differ (603 skipped: 204 no hex reached, 64 test worlds whose units read past the tables,
+  the rest no unit to move); the result, the log, units / groups / block / crew / layers, the
+  AI's memory and the RNG compared. Every dialog is met (0x1A3 14, 0x1A4 17, 0x1C9 13, the
+  picker 10, the items 3). Fixtures `adv_start` "steps" (146 cases; GD `Action.ai_walk` /
+  `ai_path` with `w.pc98`, `step_mine_found_pc98`, AiHooks' PC-98 hooks): 7 of 8 planted bugs
+  caught; the eighth, a pool of 300 nodes, is met by no case (no map in the emulations, nor in
+  60 built for it with AP 127 and costs 1-60, came near 256 nodes, so P16 may never be met).
+- In the battle scene (`battle.AdvSessionHooks.walk` / `path`, `AdvStepHooks`): the step runs
+  on the session's thread with the boxes and notes in Plus Dash's frames; the weapon picker and
+  the computer's reaction fire are not read yet (audit A9, A10).
 
 ## 7. Next steps
 
