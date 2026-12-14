@@ -4974,14 +4974,53 @@ pocket's reading.
   ovseg 7 0x709 1; the strikes and reinforcements (ovseg 19 0x7B2, 20 0x295, 22 0x196E) 10,
   their lists also 0xF77's (units 0-253: `Strike` and `rules.strike_move` / `reinf_move` on a
   PC-98 world). `AiHooks.react_flag` carries 1 at the shot and the search.
-- **In the battle scene** (`battle.adv_react`): every caller above but ovseg 7 (its commands
-  are not ported). The menu (0x145A) is Plus Dash's reaction window with TACTICSn's texts
+- **In the battle scene** (`battle.adv_react`): every caller above; ovseg 7 0x709 (the fire
+  command) runs the loop itself (`fire_command_pc98`). The menu (0x145A) is Plus Dash's reaction window with TACTICSn's texts
   (DS:0x88C2 / 0x88C4 / 0x88EC, the same as Pd2.exe's 0x517838 / 0x517850 / 0x517860: the
   import's exe_text), placed as 0x145A places it, t marked and centred (10B2:15D, CAE:A4A; the
   beep 115C:19A not played: no sounds yet); a right click looks at the map until a click
   (7E4:4D8 mode 6); the picker is Plus Dash's window (its messages WMES 0x1CD-0x1D3 are
   TACTICS3's own, the same), its answers `weapon_choices`; the mine's picker is mode 3 at
   distance 0. R15 ends a loop there, logged.
+
+**The fire command** (TACTICS3 ovseg 7 0x4D(u, mode): 0x7AF / 0x7C0 / 0x7D1 give modes 0 / 1 /
+6, the session's entries 3 / 4 / 5; `fire_command_pc98`, `Action.fire_command_pc98`). Plus
+Dash's cmd_fire (0x425AF0) in one routine, check for check:
+- **The picker** (ovseg 6 0x0(u, mode, 0)) until −2 (the view, 1 returned) or u gone (+0 bit
+  0). A magazine item: both manipulators broken, MES 0x1B9; else ovseg 7 0xDFE / 0x7E2 / 0x1430
+  / 0x1469 as the mine's picker. A hand slot (2-3) with the manipulators at 2 (7E4:14EF): MES
+  0x1A8. Both go back to the picker.
+- **A slot**: its kind (7E4:E9E), blast radius (EB3; 0 in modes 6 / 7 / 10), AP (E89, ×2 in
+  mode 1) and **the target map** (res DE7:D6E: `fire_target_map(pc98=True)`, Plus Dash's
+  0x4118C0 cell for cell; the aircraft's +6 goes through 10B2:E4, so nothing past height 0x80
+  — no climb then). Debug bit 0x2000: MES 0x1EE (5AC:492) asks for the target list. No map: the
+  picker again.
+- **The target loop**: the map's hexes marked (7E4:1600(map, 0)); none: MES 0x1EF. The view
+  (CAE:678(0, 0)); the list (ovseg 6 0x138F: (x, y, unit byte) per marked hex with a unit, the
+  rows y then x) when asked and not empty; the click (7E4:4D8 mode 2; a cancel ends the loop).
+  The marks cleared, the blast preview marked (7E4:1DF9 = `blast_area`): direct fire only
+  spotted units of the other side on the ground, indirect fire and missiles every hex; radius
+  0 the clicked hex. The clicked unit counts as none when it is an unspotted enemy.
+- **The decision** as `fire_check`: direct fire — debug bit 0x4000 first shows the hit chance
+  (ovseg 7 0x0: WMES 0x211, min(100, ovseg 5 0x613)) — smoke fires, an enemy on the ground (or
+  in mode 6) fires (mode 6 only at armour 4, else 0x1AB), an aircraft outside mode 6 is refused
+  (0x1AA at armour 4), no enemy 0x1A9; indirect fire beeps (5AC:8E5(10, 1)) and asks (7E4:2672,
+  0 fires: 0x1AC within the blast radius, else 0x1AD with the AP, the AP left, the distance);
+  a missile asks 0x1AD at an enemy on the ground (or in mode 6), else 0x1A9. Another launcher
+  kind reads a stale local (undefined; the picker never offers kind 3).
+- **The shot**: `fire_area` (7E4:1FDA), the PC-98 fire resolution (ovseg 5 0x1781), the AP
+  (7E4:1551, unsigned), a round; a missile whose hex is empty afterwards takes the hex off the
+  map (0xFF); a spotted u that has not reacted draws the reaction fire (0xF77, 0x163D flag 1).
+- **Again** at once (no picker) while u has the AP (signed), is not gone and the slot has
+  rounds; else the map freed (ovseg 3 0xD3) and the picker again.
+Emulated (`verify_pc98_p3 firecmd`, the windows scripted, the fire resolution logged, the
+marks compared at each view): 800 / 0; the target map alone (`firemap`, aircraft on high
+ground) 349 / 0 (without the 0x80 limit 2 cases differ). Fixtures `adv_start` "firecmd" (the
+resolution and reaction fire real) and "firemap"; 4 of 7 planted bugs caught — the climb
+limit (it changes a map only on ground near 0x80), a missile's hex taken off the map, and the
+0x1AC / 0x1AD radius edge are left to the emulation. In the battle scene (`battle.adv_fire`): the picker, the boxes and notes,
+the click on the marked hexes, the debug line; the list is Plus Dash's in-range list (A13); the
+magazine items do nothing yet (ovseg 7 0xDFE not read).
 
 ## 7. Next steps
 

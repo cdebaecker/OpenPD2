@@ -763,12 +763,13 @@ const AA_FIRE_MODES := [6, 7, 10]
 
 
 ## 0x4118C0: the hexes u can fire at with `slot` in `mode` (1 / 0xFF cells), or null.
-static func fire_target_map(w: Pd2World, u: int, slot: int, mode: int) -> Move.MoveMap:
+## pc98 (TACTICS res DE7:D6E): the climb goes through 10B2:E4, nothing past height 0x80.
+static func fire_target_map(w: Pd2World, u: int, slot: int, mode: int, pc98 := false) -> Move.MoveMap:
 	var up := w.pos(u)
 	var g := up.x + MAP * up.y
 	var h0 := w.H[g]
 	var side := 3 if w.is_enemy(u) else 0
-	var climb := w.unit_class(u) > 1
+	var climb := w.unit_class(u) > 1 and not (pc98 and h0 + 6 > 0x80)
 	if climb:
 		w.H[g] = (h0 + 6) & 0xFF
 	var res := _fire_target_map(w, u, slot, mode, up, h0, side)
@@ -989,6 +990,203 @@ class ReactionHooks:
 
 	func pick(_b: int, _mode: int, _dist: int) -> int:
 		return -2
+
+
+## The player's side of TACTICS' fire command (ovseg 7 0x4D, rules.FireCmdHooks): the picker
+## (ovseg 6 0x0(u, mode, 0)), the magazine items (ovseg 7 0xDFE / 0x7E2 / 0x1430 / 0x1469), the
+## notes (5AC:5F5), the target list's question (MES 0x1EE: 1 yes) and window (ovseg 6 0x138F:
+## [x, y, unit] per marked hex holding a unit), the click (7E4:4D8 mode 2: a hex, or null to
+## cancel), the debug hit chance (ovseg 7 0x0), the confirmation (7E4:2672: 0 fires) and its
+## beep, the view (CAE:678(0, 0)) and the map's end (ovseg 3 0xD3). The reaction fire's calls
+## go to fire (ReactionHooks).
+class FireCmdHooks extends ReactionHooks:
+	func pick_weapon(_u: int, _mode: int) -> int:
+		return -2
+
+	func item_check(_u: int, _i: int) -> Array:
+		return [-2, 0]
+
+	func short_ap(_ap: int) -> void:
+		pass
+
+	func item_use(_u: int, _i: int, _kind: int) -> int:
+		return 0
+
+	func note(_mes: int) -> void:
+		pass
+
+	func list_ask() -> int:
+		return 0
+
+	func target_list(_entries: Array) -> void:
+		pass
+
+	func click() -> Variant:
+		return null
+
+	func debug_chance(_u: int, _slot: int, _t: int, _mode: int) -> void:
+		pass
+
+	func confirm(_mes: int, _args: Array) -> int:
+		return 1
+
+	func beep() -> void:
+		pass
+
+	func view() -> void:
+		pass
+
+	func map_done() -> void:
+		pass
+
+
+## TACTICS3 ovseg 7 0x4D (u, mode) (rules.fire_command_pc98): the player's fire command, modes
+## 0 / 1 / 6 (0x7AF / 0x7C0 / 0x7D1). debug: the debug word DS:0x9ABF (0x2000 the target list,
+## 0x4000 the hit chance). Returns 1; a launcher kind past 2 reads a stale local (w.fault).
+static func fire_command_pc98(w: Pd2World, rng: Pd2Random, u: int, mode: int, hooks: FireCmdHooks = null,
+		debug := 0) -> int:
+	if hooks == null:
+		hooks = FireCmdHooks.new()
+	while true:
+		var k := Pd2World.s16(hooks.pick_weapon(u, mode) & 0xFFFF)
+		if k >= 4:
+			if (w.ub(u, 1) >> 6) & 3 == 2 and w.ub(u, 2) & 3 == 2:
+				hooks.note(0x1B9)
+				continue
+			var ic := hooks.item_check(u, k - 4)
+			var kind := Pd2World.s16(int(ic[0]) & 0xFFFF)
+			var ap := Pd2World.s16(int(ic[1]) & 0xFFFF)
+			if w.sb(u, 0xE) < ap and kind != -2:
+				hooks.short_ap(ap)
+			elif (kind == 0 or kind == 1) and hooks.item_use(u, k - 4, kind) != 0:
+				Ai.spend_ap(w, u, ap)
+			continue
+		if k > 1 and Ai.manipulator_state(w, u) == 2:
+			hooks.note(0x1A8)
+			continue
+		var mm: Move.MoveMap = null
+		if k != -2:
+			var lid := w.launcher_id(u, k)
+			var kind := w.launcher(lid, 8) >> 5
+			var aa := mode in AA_FIRE_MODES
+			var rad := 0 if aa else w.launcher(lid, 9) & 7
+			var cost := Move.launcher_ap(w, lid) * (2 if mode == 1 else 1)
+			mm = fire_target_map(w, u, k, mode, true)
+			var ask_list := 0
+			if debug & 0x2000:
+				ask_list = Pd2World.s16(hooks.list_ask() & 0xFFFF)
+			if mm != null:
+				while true:
+					var t := 1
+					var x := 0
+					var y := 0
+					var marked := 0
+					for ly in mm.h:
+						for lx in mm.w:
+							if mm.cells[ly * mm.w + lx] != 0xFF:
+								MissionScripts.set_target_mark(w, mm.x0 + lx, mm.y0 + ly)
+								marked += 1
+					if marked == 0:
+						hooks.note(0x1EF)
+						t = -2
+					hooks.view()
+					if t != -2 and ask_list == 1:
+						var ents := []
+						for yy in MAP:
+							for xx in MAP:
+								if w.F[xx + MAP * yy] & 2 and w.O[xx + MAP * yy]:
+									ents.append([xx, yy, w.O[xx + MAP * yy] - 1])
+						if not ents.is_empty():
+							hooks.target_list(ents)
+					if t != -2:
+						var c: Variant = hooks.click()
+						if c == null:
+							t = -2
+						else:
+							x = c.x
+							y = c.y
+							t = w.O[x + MAP * y] - 1
+					if t == -2:
+						MissionScripts.clear_target_marks(w)
+						break
+					var up := w.pos(u)
+					var dist := Pd2World.hexdist(up.x, up.y, x, y)
+					MissionScripts.clear_target_marks(w)
+					if rad:
+						for p in Ai.blast_area(w, x, y, rad):
+							if kind == 0:
+								var o := w.O[p.x + MAP * p.y] - 1
+								if o == -1 or w.sb(o, 0x36) < 3 or not (w.ub(o, 0) & 0x10):
+									continue
+								if (w.unit_class(o) >= 2) == (not aa):
+									continue
+							elif kind != 1 and kind != 2:
+								continue
+							MissionScripts.set_target_mark(w, p.x, p.y)
+					else:
+						MissionScripts.set_target_mark(w, x, y)
+					if t != -1 and w.sb(t, 0x36) >= 3 and not (w.ub(t, 0) & 0x10):
+						t = -1
+					hooks.view()
+					var enemy := t != -1 and w.sb(t, 0x36) >= 3
+					var refused := 0
+					if kind == 0:
+						if debug & 0x4000:
+							hooks.debug_chance(u, k, t, mode)
+						if w.warhead(u, k) == SMOKE_WARHEAD:
+							refused = 0
+						elif enemy and (w.unit_class(t) < 2 or mode == 6):
+							if w.armour(t) != 4 and mode == 6:
+								hooks.note(0x1AB)
+								refused = 1
+						else:
+							if enemy and w.armour(t) == 4 and mode != 6:
+								hooks.note(0x1AA)
+							elif not enemy:
+								hooks.note(0x1A9)
+							refused = 1
+					elif kind == 1:
+						var mes := 0x1AC
+						var args := []
+						if rad < dist:
+							mes = 0x1AD
+							args = [cost, w.sb(u, 0xE), dist]
+						hooks.beep()
+						refused = Pd2World.s16(hooks.confirm(mes, args) & 0xFFFF)
+					elif kind == 2:
+						if enemy and (w.unit_class(t) < 2 or mode == 6):
+							refused = Pd2World.s16(hooks.confirm(0x1AD, [cost, w.sb(u, 0xE), dist]) & 0xFFFF)
+						else:
+							hooks.note(0x1A9)
+							refused = 1
+					else:
+						w.fault = "undefined: fire command: launcher kind %d reads a stale local" % kind
+						return 1
+					if refused == 0:
+						var pts := fire_area(w, rng, x, y, rad)
+						fire_resolution(w, rng, u, k, mode, x, y, pts, hooks.fire, w.adv_easy)
+						if w.fault != "":
+							return 1
+						Ai.spend_ap(w, u, cost)
+						w.set_slot_count(u, k, w.slot_count(u, k) - 1)
+						if kind == 2 and not w.O[x + MAP * y]:
+							mm.cells[(y - mm.y0) * mm.w + x - mm.x0] = 0xFF
+						if w.ub(u, 0) & 0x10 and not (w.ub(u, 0) & 0x40):
+							var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1), 254)
+							if not cands.is_empty():
+								reactions_pc98(w, rng, cands, u, 1, hooks, w.adv_easy)
+								if w.fault != "":
+									return 1
+					MissionScripts.clear_target_marks(w)
+					if not (w.sb(u, 0xE) >= cost and not (w.ub(u, 0) & 1) and w.slot_count(u, k) != 0):
+						break
+		if k == -2:
+			hooks.view()
+		if mm != null:
+			hooks.map_done()
+		if k == -2 or w.ub(u, 0) & 1:
+			return 1
+	return 1
 
 
 ## TACTICS ovseg 0 0x163D(list, t, flag) (rules.reactions_pc98): a computer t draws the

@@ -1047,8 +1047,8 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func destroy(k: int) -> void:
 		Action.destroy_pc98(w, k)
 
-	func fire(_u: int, _kind: int) -> void:
-		_not_read()
+	func fire(u: int, kind: int) -> void:
+		battle.adv_fire(u, [0, 1, 6][kind] if kind >= 0 and kind < 3 else 0)    # ovseg 7 0x7AF / 0x7C0 / 0x7D1
 
 	func support(_u: int) -> void:
 		_not_read()
@@ -1163,6 +1163,115 @@ class AdvStepHooks extends AiHooks:
 		var p := w.pos(k)
 		battle.call_deferred("scroll_to_hex", p.x, p.y)
 		battle.call_deferred("note_box", battle.msg(0x1C7))
+
+
+class AdvFireHooks extends Action.FireCmdHooks:
+	## ovseg 7 0x4D's windows in the battle scene (the session's worker thread): the picker
+	## (ovseg 6 0x0), the notes (5AC:5F5), the boxes (5AC:492 on 0x1EE, 7E4:2672 default no),
+	## the target list (ovseg 6 0x138F, A13), the click on the marked hexes (7E4:4D8 mode 2),
+	## the debug hit chance (ovseg 7 0x0: WMES 0x211), the redraws. The magazine items
+	## (ovseg 7 0xDFE / 0x1430 / 0x1469) are not read yet: nothing happens. No beep (A12).
+	var battle
+	var w: Pd2World
+
+	func pick_weapon(u: int, mode: int) -> int:
+		return battle.ask_weapon(u, mode, 0)
+
+	func note(mes: int) -> void:
+		battle.call_deferred("note_box", battle.msg(mes))
+
+	func list_ask() -> int:
+		return 1 if battle.ask_box(battle.msg(0x1EE), false) else 0
+
+	func target_list(entries: Array) -> void:
+		battle.adv_fire_list(entries)
+
+	func click() -> Variant:
+		var hexes := []
+		for y in Pd2World.MAP:
+			for x in Pd2World.MAP:
+				if w.F[x + Pd2World.MAP * y] & 2:
+					hexes.append(Vector2i(x, y))
+		var v: Variant = battle.ask_map_click(hexes)
+		return v if v is Vector2i else null
+
+	func debug_chance(u: int, slot: int, t: int, mode: int) -> void:
+		## ovseg 7 0x0: t on the hex: WMES 0x211 with min(100, ovseg 5 0x613(u, slot, t, mode, -1))
+		if t != -1:
+			battle.call_deferred("say_msg", 0x211, [mini(100, Ai.ai_hit_estimate(w, u, t, slot, mode, -1))])
+
+	func confirm(mes: int, args: Array) -> int:
+		return 0 if battle.ask_box(battle.msg(mes, args), false) else 1
+
+	func view() -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func map_done() -> void:
+		battle.call_deferred("_adv_redraw")
+
+
+func adv_fire(u: int, mode: int) -> void:
+	## TACTICS3's fire command (ovseg 7 0x4D, the session's worker thread): Action.
+	## fire_command_pc98 on the PC-98 world with the debug word; the shots' own calls through
+	## AdvStepHooks (the destruction, the redraws). A stale local (another launcher kind) ends
+	## it, logged.
+	var tw := adv_tactics_w
+	var fh := AdvFireHooks.new()
+	fh.battle = self
+	fh.w = tw
+	var sh := AdvStepHooks.new()
+	sh.battle = self
+	sh.w = tw
+	fh.fire = sh
+	var before := []
+	for k in tw.n_units:
+		before.append(tw.ub(k, 0) & 1)
+	Action.fire_command_pc98(tw, adv_tactics_rng, u, mode, fh, adv_tactics_debug)
+	if tw.fault.begins_with("undefined"):
+		print("fire command, unit %d: %s" % [u, tw.fault])
+		tw.fault = ""
+	for k in tw.n_units:
+		if tw.ub(k, 0) & 1 and not before[k]:
+			call_deferred("say", "unit %d destroyed" % k)
+	call_deferred("_adv_redraw")
+
+
+func adv_fire_list(entries: Array) -> void:
+	## ovseg 6 0x138F (not read, A13): the marked hexes' units as Plus Dash's in-range list
+	## (0x4E9AC0: the spotted enemies; none: WMES 0x1EF), until a right click; a row scrolls
+	## the map to it. scripted / auto_react / the main thread: nothing.
+	if not scripted.is_empty() or auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return
+	call_deferred("_adv_open_fire_list", entries)
+	waiting_on = "_adv_open_fire_list"
+	react_sem.wait()
+	waiting_on = ""
+
+
+func _adv_open_fire_list(entries: Array) -> void:
+	var units := []
+	for e in entries:
+		var o: int = e[2]
+		if w.sb(o, 0x36) >= 3 and w.ub(o, 0) & 0x10:
+			units.append(o)
+	if units.is_empty():
+		note_box(msg(0x1EF))
+		react_sem.post()
+		return
+	var mn: Array = names.machine
+	var labels := []
+	for o in units:
+		var m := Flight.s8(w.ub(o, 0xC))
+		labels.append(GameWindow.coded(text_cells(GameData.exe_raw(campaign, 0x51F878),
+				[0x70, mn[m] if m >= 0 and m < mn.size() else "", 100 - w.ub(o, 0xD)])))
+	var gw := _centred_list(labels, 0x12, "in_range")
+	gw.chosen.connect(func(v: int):
+		_close_window(gw)
+		if v >= 0:
+			scroll_to_hex(w.pos(units[v]).x, w.pos(units[v]).y)
+			_adv_open_fire_list(entries)
+		else:
+			react_sem.post())
 
 
 class AdvReactionHooks extends Action.ReactionHooks:
