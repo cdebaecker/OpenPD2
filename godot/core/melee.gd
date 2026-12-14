@@ -63,23 +63,34 @@ static func _outcome(w: Pd2World, winner: int, loser: int, credit_victim: int) -
 ## 0x424490: a melee between attacker a and defender b. Returns 0 (b destroyed),
 ## 1 (both stand), 2 (a destroyed), 3 (both). use_weapon(a, pocket) -> bool stands in
 ## for the player's melee-weapon prompt (invalid Callable: yes).
+## w.pc98 (TACTICS3 ovseg 8 0x77A, rules.melee pc98): the warhead from the round's PC-98
+## record (+7 bits 2-5); use_weapon gives MES 0x1A7's button (7E4:2672), 0 = yes; a pocket
+## left empty stays.
 static func melee(w: Pd2World, rng: Pd2Random, a: int, b: int, alert := 0, easy := false, use_weapon := Callable()) -> int:
 	var b_n := 4
 	var k := -1
 	for p in 12:
 		var am := w.pocket_ammo(a, p)
-		if w.ammo(am, 8) & 15 == MELEE_WEAPON_WARHEAD and w.pocket_state(a, p) != 2 and w.pocket_count(a, p) != 0:
+		var wh: int
+		if w.pc98:                          # (7E4:13E5, the round's +7 at DS:0x533D)
+			wh = (Item._pc98_table_byte(w, Item.PC98_AMMO + 11 * am + 7) >> 2) & 15
+		else:
+			wh = w.ammo(am, 8) & 15
+		if wh == MELEE_WEAPON_WARHEAD and w.pocket_state(a, p) != 2 and w.pocket_count(a, p) != 0:
 			k = p
 			break
 	if k != -1:
 		var use := true
 		if w.sb(a, 0x36) < 3 and use_weapon.is_valid():
-			use = use_weapon.call(a, k)
+			if w.pc98:
+				use = int(use_weapon.call(a, k)) == 0     # (the button: 0 = yes)
+			else:
+				use = use_weapon.call(a, k)
 		if use:
 			b_n = 3
 			var n := w.pocket_count(a, k) - 1
 			w.setb(a, 0x1C + 2 * k, (w.ub(a, 0x1C + 2 * k) & 0xC0) | (n & 0x3F))
-		if w.pocket_count(a, k) == 0:
+		if not w.pc98 and w.pocket_count(a, k) == 0:
 			w.setb(a, 0x1B + 2 * k, 0xFF)
 	var a_n := 3 if (w.ub(a, 1) & 0xC0) == 0x80 else 4
 	if w.ub(a, 2) & 3 == 2:

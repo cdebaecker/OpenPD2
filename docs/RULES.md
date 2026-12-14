@@ -135,8 +135,8 @@ Verified by emulating 0x424290: 392 / 392 cases match (PLD types 0–6 against
 each other, close‑combat 1/4/7/10, with and without Yao).
 
 **Melee sequence** (0x424490, one strike 0x425170; `rules.melee` / `melee_strike`;
-PC‑98 ovseg 8 0x77A): Emulated 299 / 299, with the windows stubbed and the experience
-recorded. 0x4235B0 / 0x424290 are a second copy of the same code.
+PC‑98 ovseg 8 0x77A, emulated too: §6.4 "The melee"): Emulated 299 / 299, with the windows
+stubbed and the experience recorded. 0x4235B0 / 0x424290 are a second copy of the same code.
 1. **Melee weapon:** the attacker's first pocket holding a warhead‑11 round (stun pod
    etc.) that is not broken and has rounds.
    - An enemy attacker always uses it. A player attacker is asked first (message
@@ -3933,7 +3933,7 @@ opening's music_start(12) and the exit's music_stop play at their places
 
 | Area | Result |
 |---|---|
-| Melee damage, melee sequence, Yao 40 % rule, +4/+2 bonuses, per‑exchange +1/+1 | **Identical** (instruction by instruction) |
+| Melee damage, melee sequence, Yao 40 % rule, +4/+2 bonuses, per‑exchange +1/+1 | **Identical** (instruction by instruction), except the weapon pocket: PC‑98 reads 0x1A7's button 0 as yes and doesn't clear an emptied pocket (`melee(pc98=True)`, emulated 256 / 0, §6.4 "The melee") |
 | Experience thresholds and level cap | **Identical** |
 | Fire‑mode → experience mapping, defense +1 on a miss | Same structure. Plus Dash mode table not yet compared value by value |
 | Record layouts | Launcher AP fields packed (PC‑98) vs unpacked; ammunition 11 vs 12 B (see `RE_NOTES.md`). Unit facing: PC‑98 keeps it in the word at +4, bits 6–8 (res 7DC:27C3), Plus Dash in +5 bits 0–2 (`move_unit(pc98=True)`). Crew combat records: PC‑98 at DS:0x6BB, 13 B (experience +0–3, kills at +4, shots +8, hits +10): Plus Dash's (DS:0x506B34, experience +0–4) one byte on, so the counters fall on the same bytes before the unit table — the models keep the records from their kills (PC‑98 DS:0x6BF / part 3 0x63F, Plus Dash 0x506B39) with Plus Dash's offsets for both |
@@ -4914,6 +4914,30 @@ the computer's same routines, §5): what the player's phase (DS:0x9AC1 = 0) adds
 - In the battle scene (`battle.AdvSessionHooks.walk` / `path`, `AdvStepHooks`): the step runs
   on the session's thread with the boxes and notes in Plus Dash's frames; the weapon picker and
   the computer's reaction fire are not read yet (audit A9, A10).
+
+**The melee** (TACTICS3 ovseg 8 0x77A(a, b), one strike 0x4D6(x, y, window); `rules.melee` /
+`melee_strike` with pc98, `Melee.melee` on a PC-98 world). §3's sequence and strike, read
+instruction by instruction, with three differences from Plus Dash:
+- **The weapon pocket:** the warhead is the round's PC-98 record +7 bits 2-5 (DS:0x533D +
+  11 × id, 7E4:13E5); an empty pocket's id −1 reads 4 bytes before the table (launcher 95's
+  +13). A player attacker is asked MES 0x1A7 with two buttons (7E4:2672, the cursor on
+  "no"): only button 0 ("yes") uses the weapon; any other answer, a cancel included, keeps it.
+- **An emptied pocket stays:** 7E4:148A only sets the count; Plus Dash's clear to 0xFF is
+  missing, so the pocket holds its round with 0 left.
+- **Easy mode** is the debug word's bit 1 (DS:0x9ABF), the alert the block's +0xF1
+  (DS:0x48F2), the kill records DS:0x63F (7E4:3717: the same columns as KILL_COLUMN) and
+  the experience 758:33B / 409, saturating at 255.
+
+The windows: ovseg 8 0x0 opens the melee window (its images; a failed load exits), 0x24
+redraws it after each strike, 45D:62D closes it and 5AC:7D9 waits. A unit whose melee value
+is 0 makes a strike on it divide by zero (int 0: the program stops), as Plus Dash's D6.
+Result 3 (both destroyed) can't happen between two units: one strike at a time and the
+rounds stop as soon as one falls (only a unit fighting itself would get it).
+Emulated (`verify_pc98_p3 melee`): 256 / 300 agree, 0 differ (44 skipped: a melee value
+0); Plus Dash's melee on the same cases differs in 56. Fixtures `adv_start` "melee" (252).
+In the battle scene (`battle.adv_melee`): the session's melee (0x1E4's "yes") and the
+computer's charges (`AdvAiHooks.melee`) fight it on the worker thread, 0x1A7 asked in a Plus
+Dash box; the window is a log line (audit A11).
 
 ## 7. Next steps
 

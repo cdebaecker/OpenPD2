@@ -795,6 +795,7 @@ func _adv_battle_start() -> int:
 	# TACTICS3's random state is DS:0x4891, the block's +0x90: the save's, carried on
 	var trng := Pd2Random.new(tw.ds[0x90] | tw.ds[0x91] << 8, true)
 	var debug := Turn.tactics_debug()
+	tw.adv_easy = debug & 2 != 0                  # (the easy option: DS:0x9ABF bit 1)
 	var hk := AdvStartHooks.new()
 	hk.w = tw
 	hk.rng = trng
@@ -1028,9 +1029,11 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		battle.adv_steps.append([mover, w.pos(mover), res])     # (for the probes)
 		battle.call_deferred("_adv_redraw")
 
-	func melee(_u: int, _k: int) -> int:
-		_not_read()                         # (ovseg 8 0x77A: the melee)
-		return 4
+	func melee(u: int, k: int) -> int:
+		## ovseg 8 0x77A: MES 0x1A7's buttons (7E4:2672, default no) for a weapon pocket
+		var ask := func(_a: int, _p: int) -> int:
+			return 0 if battle.ask_box(battle.msg(0x1A7), false) else 1
+		return battle.adv_melee(u, k, ask)
 
 	func view(x: int, y: int) -> void:
 		battle.call_deferred("_adv_view", x, y)
@@ -1080,6 +1083,29 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		if m == 0:
 			return 0
 		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "command", AdvScripts.Hooks.new(), u))
+
+
+class AdvAiHooks extends AiTurnHooks:
+	## The computer's turn in the battle scene: its charges fight the melee (ovseg 8 0x77A
+	## from ovseg 11 0x35BE), an enemy attacker using its weapon pocket unasked.
+	var battle = null
+
+	func melee(u: int, o: int) -> int:
+		if battle == null:
+			return Melee.melee(w, rng, u, o, w.ds8(0x50ADF1), easy)
+		return battle.adv_melee(u, o, Callable())
+
+
+func adv_melee(a: int, b: int, ask: Callable) -> int:
+	## TACTICS3's melee (ovseg 8 0x77A) on the session's or the computer's turn (the worker
+	## thread): Melee.melee on the PC-98 world with the alert (DS:0x48F2) and easy option; its
+	## window (ovseg 8 0x0 / 0x24: both units, each strike's condition) is a log line (A11).
+	var tw := adv_tactics_w
+	var res := Melee.melee(tw, adv_tactics_rng, a, b, tw.ds8(0x50ADF1), tw.adv_easy, ask)
+	call_deferred("say", "melee, unit %d / unit %d: %s" % [a, b,
+			["the defender falls", "both stand", "the attacker falls", "both fall"][res]])
+	call_deferred("_adv_redraw")
+	return res
 
 
 class AdvStepHooks extends AiHooks:
@@ -1283,7 +1309,9 @@ class AdvStartHooks extends Turn.LoopHooks:
 	## an undefined case ends that unit's order and the turn goes on (logged)
 	func ai_turn() -> void:
 		var undefined := []
-		AiTurn.run_pc98(w, rng, AiTurnHooks.new(w, bool(debug & 2), rng), w.ds8(0x50ADF1), false, undefined)
+		var ah := AdvAiHooks.new(w, bool(debug & 2), rng)
+		ah.battle = battle
+		AiTurn.run_pc98(w, rng, ah, w.ds8(0x50ADF1), false, undefined)
 		if undefined.size():
 			print("AI turn: order left undefined for units ", undefined)
 
