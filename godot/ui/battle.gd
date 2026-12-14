@@ -353,7 +353,7 @@ func dialog_wait(t: String) -> void:
 	_close_window(tw)
 
 
-func _scene_setup() -> void:
+func _scene_setup(hud := true) -> void:
 	## the map, the overlay, the camera and the command bar (a battle carried from a load)
 	var tex := GameData.map_texture(campaign, mission_index)
 	if tex:
@@ -372,7 +372,8 @@ func _scene_setup() -> void:
 	cam.zoom = Vector2.ONE                # (the map window at the game's 1:1: 48 x 36 px hexes)
 	_cam_limits()
 	add_child(cam)
-	_build_hud()
+	if hud:
+		_build_hud()
 
 
 func _ready_loaded(carried: Dictionary) -> void:
@@ -758,6 +759,14 @@ func _adv_to_tactics(ret: int) -> void:
 	if not adv_tactics_ds.is_empty():
 		Brief3.tactics_load(adv_tactics_ds, disk)
 		adv_battle_end = _adv_battle_start()
+		if adv_tactics_w != null and adv_loop:
+			if adv_battle_end == -1:
+				_adv_battle_scene()           # the turn loop, waiting for the player
+				return
+			_adv_loop_done(Turn.battle_end_pc98(adv_tactics_w, adv_battle_end, adv_tactics_hooks))
+			return
+		if not adv_loop:
+			return                        # (probes: they go on from the start themselves)
 	show_line(ui("UI_ADV_NO_BATTLE"), true)
 	after_lines(_to_title)
 
@@ -802,7 +811,187 @@ func _adv_battle_start() -> int:
 	adv_tactics_hooks = hk
 	adv_tactics_rng = trng
 	adv_tactics_debug = debug
+	# battle_pc98: the flight window's 1 is cleared after the start; the autosave as on a hard
+	# disk (DS:0x5E16: the port's user://adv is one)
+	adv_tactics_st = {"flight": 0 if flight == 1 else flight,
+			"selected": sel - 0x10000 if sel & 0x8000 else sel, "autosave": 1}
 	return ec
+
+
+var adv_loop := true                      # the hand-over goes on into the turn loop (probes: false)
+var adv_tactics_st := {}
+var adv_loop_on := false                  # the PC-98 turn loop runs (the player's commands go to it)
+var adv_thread: Thread
+var adv_sem := Semaphore.new()
+var adv_cmd := [0x13, 0, 0]
+var adv_waiting := false                  # the player's turn waits for a command (7E4:4D8)
+var adv_script := []                      # (probes: the commands given without waiting)
+var adv_abort := false                    # the scene leaves with the loop running
+
+
+func _exit_tree() -> void:
+	## the scene closed while the player's turn waits: the loop ends (0xC0) and its thread joins
+	if adv_thread != null:
+		adv_abort = true
+		auto_react = true                 # (a question open on the thread: its default, then no more)
+		adv_sem.post()
+		react_sem.post()
+		adv_thread.wait_to_finish()
+		adv_thread = null
+
+
+func _adv_battle_scene() -> void:
+	## TACTICSn's turn loop (1476:233; Turn.battle_turns_pc98) in the battle scene, drawn in
+	## Plus Dash's frames (the decision of 2026-12-11): the mission's map, the units, the info
+	## panel. The loop runs on a worker thread; the player's turn (ovseg 1 0x913) waits there
+	## for the screen's commands (7E4:4D8, here the panel's regions, the map and the keys).
+	w = adv_tactics_w
+	w.play_safe = true
+	mission_index = adv_tactics_ds[0x143] - 1
+	names = {"crew": [], "machine": []}
+	_sortie_close()                       # (BRIEFn's screens: the sortie, or the plan when a save
+	if plan_view:                         # was loaded from it)
+		plan_view.queue_free()
+		plan_view = null
+	if plan_panel:
+		plan_panel.queue_free()
+		plan_panel = null
+	_scene_setup(false)
+	_fade_now(100)
+	panel_refresh()
+	adv_tactics_hooks.battle = self
+	adv_loop_on = true
+	busy = true
+	view_w = w.duplicate_world()
+	adv_thread = Thread.new()
+	adv_thread.start(_adv_loop_run)
+
+
+func _adv_loop_run() -> void:
+	## worker thread: the loop to the battle's end code
+	var code := Turn.battle_turns_pc98(w, adv_tactics_rng, adv_tactics_hooks, adv_tactics_debug, adv_tactics_st)
+	call_deferred("_adv_loop_done", code)
+
+
+func _adv_loop_done(code: int) -> void:
+	## the battle's end code (TACTICSn's exit; BRIEFn's after-battle is not ported: the title)
+	if adv_thread != null:
+		adv_thread.wait_to_finish()
+		adv_thread = null
+	adv_loop_on = false
+	adv_waiting = false
+	view_w = null
+	busy = false
+	adv_battle_end = code
+	if adv_tactics_w != null:
+		adv_tactics_w.ds[0x90] = adv_tactics_rng.state & 0xFF
+		adv_tactics_w.ds[0x91] = adv_tactics_rng.state >> 8
+	if log_hook.is_valid():
+		log_hook.call("adv battle end 0x%X" % code)
+	show_line(ui("UI_ADV_BATTLE_END") % ("0x%02X" % code), true)
+	after_lines(_to_title)
+
+
+func adv_input() -> Array:
+	## 7E4:4D8 for the player's turn (worker thread): the next command [code, x, y]
+	if adv_abort:
+		return [0x15, 0, 0]               # (the scene closes: the system menu's 0xC0 ends the loop)
+	if not adv_script.is_empty():
+		return adv_script.pop_front()
+	if auto_react:
+		return [0x13, 0, 0]
+	call_deferred("_adv_wait")
+	adv_sem.wait()
+	if adv_abort:
+		return [0x15, 0, 0]
+	return adv_cmd
+
+
+func _adv_wait() -> void:
+	view_w = null
+	busy = false
+	adv_waiting = true
+	if overlay:
+		overlay.queue_redraw()
+	panel_refresh()
+
+
+func _adv_send(code: int, x := 0, y := 0) -> void:
+	## a command for the waiting player's turn (main thread)
+	if not adv_waiting:
+		return
+	adv_waiting = false
+	busy = true
+	view_w = w.duplicate_world()
+	adv_cmd = [code, x, y]
+	adv_sem.post()
+
+
+## The info panel's regions as the PC-98 screen's commands, matched by what they do (the
+## messages they show): 部隊 the unit list (0xD), 撤退 0x10 (WMES 0x1DE), 作戦中止 0x11
+## (0x1DF), 終了 0x13 (0x1E0), 指令書 the briefing 0x14 (0x1A2), システム the system menu 0x15
+const ADV_PANEL_CODES := {8: 0xD, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15}
+
+
+func _adv_panel(k: int) -> void:
+	if ADV_PANEL_CODES.has(k):
+		_adv_send(ADV_PANEL_CODES[k])
+	else:
+		say(ui("UI_ADV_NOT_READ"))
+
+
+class AdvPlayerHooks extends Turn.PlayerTurnHooks:
+	## ovseg 1 0x913's screen in the battle scene (worker thread). The command session
+	## (0x38B) and the handlers not read yet say so in the log.
+	var battle
+	var w: Pd2World
+
+	func input() -> Array:
+		return battle.adv_input()
+
+	func command(u: int, _mode: int) -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NO_COMMAND") % u)
+
+	func unit_list(units: Array) -> int:
+		## ovseg 1 0x0's window: its WMES 0x1BC lines are not read yet (a stand-in row:
+		## the unit and its AP); a right click -2
+		var rows := []
+		for u in units:
+			rows.append({"cells": [[0x7F, "%3d  AP %3d" % [u, w.sb(u, 0xE)]]], "refused": false})
+		return battle.ask_table(battle.ui("UI_UNITS"), [], rows, -2, 0x20)
+
+	func center(x: int, y: int) -> void:
+		battle.call_deferred("scroll_to_hex", x, y)
+
+	func view(x: int, y: int) -> void:
+		battle.call_deferred("set_view_origin", maxi(1, x), maxi(1, y))
+
+	func confirm(mes: int, default: int) -> int:
+		return 1 if battle.ask_box(battle.msg(mes), default == 1, 1 if mes == 0x1E0 else 0) else 0
+
+	func briefing() -> void:
+		battle.ask_choice(battle.msg(0x1A2), [[battle.ui("UI_OK"), 0]], 0)
+
+	func system_menu() -> int:
+		if battle.adv_abort:
+			return 0xC0
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+		return 0
+
+	func info(_u: int) -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func ov6_1544() -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func ov7_2235() -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func ov7_1ff7(_u: int, _mode: int) -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func ov18_186() -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 
 
 class AdvStartHooks extends Turn.LoopHooks:
@@ -812,6 +1001,16 @@ class AdvStartHooks extends Turn.LoopHooks:
 	var rng: Pd2Random
 	var m := 0
 	var debug := 0
+	var battle = null                   # the scene, once the turn loop runs in it
+
+	## ovseg 1 0x913 with the scene's screen (none: 0xC0, the loop's end)
+	func player_turn(_st: Dictionary) -> int:
+		if battle == null:
+			return 0xC0
+		var ph := AdvPlayerHooks.new()
+		ph.battle = battle
+		ph.w = w
+		return Turn.player_turn_pc98(w, ph)
 
 	func turn(stage: int) -> int:
 		if m == 0:
@@ -5228,8 +5427,24 @@ func _unhandled_input(ev: InputEvent) -> void:
 			var h := hex_at(view_tl() + ev.position / cam.zoom)
 			if h in hex_pick or hex_pick == ["any"]:
 				_answer_hex(h)
+		elif ev.button_index == MOUSE_BUTTON_LEFT and not busy and adv_loop_on:
+			var h := hex_at(view_tl() + ev.position / cam.zoom)
+			if w.on_map(h.x, h.y):
+				_adv_send(9, h.x, h.y)            # 7E4:4D8's map: the hex (10B2:49 reads its unit)
 		elif ev.button_index == MOUSE_BUTTON_LEFT and not busy:
 			_click(hex_at(view_tl() + ev.position / cam.zoom))
+	elif ev is InputEventKey and ev.pressed and not ev.echo and not busy and adv_loop_on:
+		# (the port's shortcuts, as Plus Dash's: E end turn, W withdraw, Tab the unit list,
+		# Esc the system menu, H the engine's bar)
+		match ev.keycode:
+			KEY_E: _adv_send(0x13)
+			KEY_W: _adv_send(0x10)
+			KEY_TAB: _adv_send(0xD)
+			KEY_ESCAPE: _adv_send(0x15)
+			KEY_H:
+				hud_bar = not hud_bar
+				if hud_panel:
+					hud_panel.visible = hud_bar
 	elif ev is InputEventKey and ev.pressed and not ev.echo and not busy:
 		# (the port's shortcuts to the game's own commands and buttons; the game has none)
 		match ev.keycode:
@@ -5395,6 +5610,9 @@ func _panel_region(k: int) -> void:
 	## the info panel's regions, as the player phase (0x4EF600) and ui_map_click (0x47AC70)
 	## answer them
 	if busy or mission_over:
+		return
+	if adv_loop_on:
+		_adv_panel(k)
 		return
 	match k:
 		4:

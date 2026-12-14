@@ -50,6 +50,7 @@ func _init() -> void:
 	root.add_child(b)
 	await process_frame
 	var seed_before: int = b.w.ds[0x90] | b.w.ds[0x91] << 8
+	b.adv_loop = false                   # (the probe runs the loop itself)
 	b._adv_to_tactics(0)
 	var tw: Pd2World = b.adv_tactics_w
 	var tds: PackedByteArray = b.adv_tactics_ds
