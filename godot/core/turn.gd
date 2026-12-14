@@ -443,6 +443,170 @@ class LoopHooks extends StartHooks:
 		pass
 
 
+## What TACTICS' player turn (ovseg 1 0x913) leaves to the screen (rules.PlayerTurnHooks):
+## input() res 7E4:4D8: [code, x, y] (the hex for code 9); pick() ovseg 10 0x0: a unit or -1;
+## command(u, mode) ovseg 1 0x38B, the unit's command session; unit_list(units) ovseg 1 0x0's
+## window (MES 0x1BC lines): the line picked or -2; center(x, y) res CAE:A4A; view(x, y) res
+## CAE:678; confirm(mes, default) 5AC:492: 1 for yes; briefing() MES 0x1A2 in ovseg 18
+## 0xDFC's window; system_menu() ovseg 2 0x165E; info(u) ovseg 10 0x957 (MES 0x1E2);
+## ov6_1544(), ov7_2235(), ov7_1ff7(u, mode), ov18_186() not read yet; idle() res 5AC:7D9.
+class PlayerTurnHooks:
+	func input() -> Array:
+		return [0x13, 0, 0]
+
+	func pick() -> int:
+		return -1
+
+	func command(_u: int, _mode: int) -> void:
+		pass
+
+	func unit_list(_units: Array) -> int:
+		return -2
+
+	func center(_x: int, _y: int) -> void:
+		pass
+
+	func view(_x: int, _y: int) -> void:
+		pass
+
+	func confirm(_mes: int, _default: int) -> int:
+		return 1
+
+	func briefing() -> void:
+		pass
+
+	func system_menu() -> int:
+		return 0
+
+	func info(_u: int) -> void:
+		pass
+
+	func ov6_1544() -> void:
+		pass
+
+	func ov7_2235() -> void:
+		pass
+
+	func ov7_1ff7(_u: int, _mode: int) -> void:
+		pass
+
+	func ov18_186() -> void:
+		pass
+
+	func idle() -> void:
+		pass
+
+
+## The confirmed commands: code -> [WMES message, the box's default, the code on yes]
+## (withdraw, quit the game, end the turn; ovseg 1 0x9F4 / 0xA25 / 0xA5E)
+const PLAYER_TURN_CONFIRM_PC98 := {0x10: [0x1DE, 0, 0x82], 0x11: [0x1DF, 0, 0x81], 0x13: [0x1E0, 1, 0]}
+
+
+## TACTICS ovseg 1 0x0 (rules.unit_list_pc98): units 0-39 in play of side 0, sorted by AP
+## (+0xE signed, highest first, by swaps), one line each; none: view(0, 0) and -1. Returns
+## the unit picked, -1 on a right click; a line past the list's end reads the heap: fault.
+static func unit_list_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> int:
+	var units := []
+	for k in 40:
+		if AdvScripts.in_play(w, k) and w.sb(k, 0x36) == 0:
+			units.append(k)
+	if units.is_empty():
+		hooks.view(0, 0)
+		return -1
+	var n := units.size()
+	for i in n:
+		for j in range(i, n):
+			if w.sb(units[i], 0xE) < w.sb(units[j], 0xE):
+				var t: int = units[i]
+				units[i] = units[j]
+				units[j] = t
+	var r := hooks.unit_list(units.duplicate())
+	if r == -2 or r == n:
+		return -1
+	if r < 0 or r > n:
+		w.fault = "the unit list read past its entries"
+		return -1
+	return units[r]
+
+
+## TACTICS ovseg 1 0x344 (rules.unit_cycle_pc98): the unit list until a cancel; each unit
+## picked is centred and gets its command session; the end code (block +0xF2) stops it.
+static func unit_cycle_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> void:
+	while true:
+		var u := unit_list_pc98(w, hooks)
+		if w.fault != "":
+			return
+		if u == -1:
+			return
+		hooks.center(w.sb(u, 9), w.sb(u, 10))
+		hooks.command(u, 0)
+		if w.ds8(0x50ADF2):
+			return
+
+
+## TACTICS ovseg 1 0x913 (rules.player_turn_pc98): the player's turn, commands until one ends
+## it: -2 pick (in play, side 0: the command session), 9 the unit on the hex (side 0, no
+## in-play test), 0xD the unit list, 0xE ovseg 6 0x1544 (these four: 0 once the end code is
+## set), 0xF ovseg 18 0x186, 0x10 / 0x11 / 0x13 confirmed (0x82 withdraw, 0x81 quit, 0 the
+## turn's end), 0x12 ovseg 7 0x2235, 0x14 the briefing, 0x15 the system menu (its code when
+## not 0), 0x1D pick in play: own ovseg 7 0x1FF7 and view(0, 0), else the info window, 0x1E
+## pick in play: own the info window. Others do nothing. Returns the turn's code.
+static func player_turn_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> int:
+	while true:
+		var inp: Array = hooks.input()
+		var code := W.s16(int(inp[0]))
+		var x: int = int(inp[1])
+		var y: int = int(inp[2])
+		match code:
+			-2:
+				var u := hooks.pick()
+				if u != -1 and AdvScripts.in_play(w, u) and w.sb(u, 0x36) == 0:
+					hooks.command(u, 0)
+				if w.ds8(0x50ADF2):
+					return 0
+			9:
+				var u := int(w.O[(x + 72 * y) & 0xFFFF]) - 1
+				if u != -1 and w.sb(u, 0x36) == 0:
+					hooks.command(u, 0)
+				if w.ds8(0x50ADF2):
+					return 0
+			0xD:
+				unit_cycle_pc98(w, hooks)
+				if w.fault != "":
+					return 0
+				if w.ds8(0x50ADF2):
+					return 0
+			0xE:
+				hooks.ov6_1544()
+				if w.ds8(0x50ADF2):
+					return 0
+			0xF:
+				hooks.ov18_186()
+			0x10, 0x11, 0x13:
+				var c: Array = PLAYER_TURN_CONFIRM_PC98[code]
+				if hooks.confirm(c[0], c[1]) == 1:
+					return c[2]
+			0x12:
+				hooks.ov7_2235()
+			0x14:
+				hooks.briefing()
+			0x15:
+				var r := W.s16(hooks.system_menu())
+				if r:
+					return r
+			0x1D, 0x1E:
+				var u := hooks.pick()
+				if u != -1 and AdvScripts.in_play(w, u):
+					var own := w.sb(u, 0x36) == 0
+					if code == 0x1D and own:
+						hooks.ov7_1ff7(u, 0)
+						hooks.view(0, 0)
+					elif code == 0x1D or own:
+						hooks.info(u)
+		hooks.idle()
+	return 0
+
+
 const TACTICS_AUTOSAVE := "PD2REC_0.bin"     # DS:0x8806
 
 

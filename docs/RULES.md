@@ -4760,6 +4760,45 @@ fixtures `adv_start` (a quarter of the cases run the loop).
   0x14F7 alone) and the loop's resume cases: 13 of 15 planted bugs caught (the music's
   fourth piece needs mission 7, the block's mirror a load that changes it).
 
+**The player's turn** (TACTICS3 ovseg 1 0x913, from the turn loop after MES 0x1E1 "user
+turn starts"; `rules.player_turn_pc98`, `Turn.player_turn_pc98`). A loop over the battle
+screen's commands, each from res 7E4:4D8 (the screen's hit areas: map, scroll strips and
+buttons; it scrolls the view itself and turns a map click into a hex). Its jump table
+(0xBA8) knows 13 of the codes −2 … 0x1E; the others do nothing. After every command res
+5AC:7D9 runs, then the next one is read.
+- −2: a unit picked (ovseg 10 0x0, MES 0x1C1's panel); in play (ovseg 2 0x928) and of
+  side 0 (res 7E4:15F0): its command session (ovseg 1 0x38B(u, 0)).
+- 9: the unit on the clicked hex (res 10B2:49: the occupancy byte − 1, no bounds); of side
+  0: its command session. **No in‑play test** here, unlike −2.
+- 0xD: the unit list (ovseg 1 0x344, below); 0xE: ovseg 6 0x1544. These four return 0 when
+  the end code (DS:0x48F3, the block's +0xF2) is set after them; no other command looks.
+- 0xF: ovseg 18 0x186, then res 144E:21D. 0x12: ovseg 7 0x2235. 0x14: the operation's
+  briefing (WMES 0x1A2) in ovseg 18 0xDFC's text window.
+- 0x10 / 0x11 / 0x13: a yes / no box (5AC:492) on WMES 0x1DE "withdraw from the
+  battlefield", 0x1DF "quit the game" (default no) and 0x1E0 "end the turn" (default yes);
+  yes returns 0x82, 0x81 and 0 (the turn's end).
+- 0x15: the system menu (ovseg 2 0x165E, "The battle's saves"); a code other than 0 is
+  returned.
+- 0x1D: a unit picked, in play: of side 0 ovseg 7 0x1FF7(u, 0), then the view to (0, 0)
+  (res CAE:678); otherwise its information window (ovseg 10 0x957, WMES 0x1E2: AP, the
+  attack and defence corrections, the skills). 0x1E: the information window for a unit of
+  side 0 only.
+- *The unit list* (ovseg 1 0x0): units 0–39 in play of side 0, sorted by AP (+0xE, signed,
+  highest first: for each place every later unit with more AP is swapped in, so equal AP
+  keep no fixed order), one WMES 0x1BC line each (name, machine, DP, AP, three states) in
+  a list window; none: the view to (0, 0) and no unit. A right click gives none. *Its
+  cycle* (0x344): each unit picked is centred (res CAE:A4A) and gets its command session,
+  until a right click or the end code. A line whose copy fails (res 0:3767, out of memory)
+  ends the list with res 5AC:2 and unit 0 (not reached in the tests).
+- Not read yet: the command session 0x38B (the unit's moves and actions), ovseg 6 0x1544,
+  ovseg 7 0x2235 (WMES 0x1B0: required / current AP, terrain defence, conceal or cancel),
+  ovseg 7 0x1FF7 (WMES 0x1B9: both arms broken), ovseg 18 0x186.
+- Emulated: `verify_pc98_p3 player` (0x913, 0x344 and 0x0 real; the screen's command, the
+  pick, the command session and the other handlers scripted, each able to set the end
+  code; 300 cases: 290 agree, 0 differ, 10 skipped where a scripted list answer points past
+  the list and the game reads the heap). Fixtures `adv_start` "player" (150 cases): 10 of
+  10 planted bugs caught.
+
 ## 7. Next steps
 
 1. Still to name:
