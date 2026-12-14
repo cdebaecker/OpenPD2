@@ -123,6 +123,15 @@ static func move_map(w: Pd2World, u: int, mode: int) -> MoveMap:
 	mm.w = box[2]
 	mm.h = box[3]
 	mm.cells = PackedByteArray()
+	var sx := p.x - mm.x0
+	var sy := p.y - mm.y0
+	var k := sx + mm.w * sy             # the start by its offset in the block (sx may be < 0)
+	if mm.w <= 0 or mm.h <= 0 or k < 0 or k >= mm.w * mm.h:
+		# a negative AP: the start written outside the block (RULES 5.23 P15)
+		w.fault = "the move map: the start outside its block (AP %d)" % ap
+		mm.w = 0
+		mm.h = 0
+		return mm
 	mm.cells.resize(mm.w * mm.h)
 	var st := {
 		"cat": w.umachine(u, 0) & 15, "mtype": move_type(w, u),
@@ -132,9 +141,7 @@ static func move_map(w: Pd2World, u: int, mode: int) -> MoveMap:
 	var buckets := []
 	for i in 64:
 		buckets.append([])
-	var sx := p.x - mm.x0
-	var sy := p.y - mm.y0
-	mm.cells[sy * mm.w + sx] = 0xFF
+	mm.cells[k] = 0xFF
 	_expand(w, mm, st, buckets, sx, sy, 0)
 	var level := 0
 	var empty := 0
@@ -153,7 +160,7 @@ static func move_map(w: Pd2World, u: int, mode: int) -> MoveMap:
 	for i in mm.cells.size():
 		if mm.cells[i] == 0:
 			mm.cells[i] = 0xFF
-	mm.cells[sy * mm.w + sx] = 0
+	mm.cells[k] = 0
 	return mm
 
 
@@ -173,7 +180,11 @@ static func _expand(w: Pd2World, mm: MoveMap, st: Dictionary, buckets: Array, lx
 		var h := w.H[g]
 		var occ := w.O[g] - 1
 		var existing := W.s8(mm.cells[ny * mm.w + nx])
-		var cost := w.terrain[S_MOVE_ROWS + 16 * st.cat + w.terrain[w.T[g]]] if h else 0
+		var cost := 0
+		if h and w.pc98:            # TACTICS 7E4:157C: the class and the cost signed bytes
+			cost = W.s8(w.terrain[S_MOVE_ROWS + 16 * st.cat + W.s8(w.terrain[w.T[g]])])
+		elif h:
+			cost = w.terrain[S_MOVE_ROWS + 16 * st.cat + w.terrain[w.T[g]]]
 		if existing == -1 or cost == 0:
 			continue
 		if mtype == 0:

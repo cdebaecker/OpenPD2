@@ -653,6 +653,9 @@ class SessionHooks:
 	func view(_x: int, _y: int) -> void:
 		pass
 
+	func draw(_u: int) -> void:              # res CAE:A7F (u, &mm): the map drawn with its marks
+		pass
+
 	func walk(_x: int, _y: int, _c: int) -> void:
 		pass
 
@@ -720,6 +723,34 @@ static func session_menu_pc98(w: Pd2World, u: int, hooks: SessionHooks) -> Array
 	var digits := {8: "4" if sk & 1 else "8", 6: " 6" if sk & 4 else "12", 9: "3" if sk & 8 else "6"}
 	digits[10] = ("4" if sk & 2 else "8") if w.ub(u, 0x34) == 0xFF else null
 	return [(W.s16(a & 0xFFFF) + 0xB) & 0xFFFF, digits]
+
+
+## TACTICS ovseg 0 0x751 (rules.player_move_map_pc98): the move entry's map. The marks cleared,
+## the move map for mode c built, its destinations (7E4:1600, the occupancy read off the map
+## too) marked with F bit 1; with one or more the view (0, 0) and the map drawn, 1; else 0.
+## [result, MoveMap]. A negative AP (the start outside the block) is a fault; play safe P15: 0.
+static func player_move_map_pc98(w: Pd2World, u: int, c: int, hooks: SessionHooks = null) -> Array:
+	MissionScripts.clear_target_marks(w)
+	var mm := Move.move_map(w, u, c)
+	if w.fault != "":
+		if not w.safe_hit("P15", "move map: the start outside its block (negative AP)"):
+			return [0, mm]
+		w.fault = ""
+		return [0, mm]
+	var dests := Action.move_destinations(w, u, mm, true)
+	for p in dests:
+		MissionScripts.set_target_mark(w, p.x, p.y)
+	if dests.is_empty():
+		return [0, mm]
+	if hooks != null:
+		hooks.view(0, 0)
+		hooks.draw(u)
+	return [1, mm]
+
+
+## TACTICS ovseg 0 0x7B0 (rules.player_move_free_pc98): a map held: the marks cleared.
+static func player_move_free_pc98(w: Pd2World) -> void:
+	MissionScripts.clear_target_marks(w)
 
 
 ## TACTICS ovseg 1 0x38B (rules.command_session_pc98): unit u's command session. mode 0 or

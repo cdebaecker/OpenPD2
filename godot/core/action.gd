@@ -1100,7 +1100,8 @@ static func can_move(w: Pd2World, u: int) -> bool:
 
 ## 0x47CED0(map, 1): the hexes that take a click: reachable, and (except for wheeled /
 ## tracked machines, category 2-5) not held by a unit of u's side.
-static func move_destinations(w: Pd2World, u: int, mm: Move.MoveMap) -> Array:
+## pc98 (TACTICS 7E4:1600(mm, 1)): the occupancy read on every hex of the box, off the map too.
+static func move_destinations(w: Pd2World, u: int, mm: Move.MoveMap, pc98 := false) -> Array:
 	var cat := w.machine(w.ub(u, 0xC), 0) & 15
 	var kind := 2 if cat == 9 else (1 if cat >= 2 and cat <= 5 else 0)
 	if w.ub(u, 0xC) == 12:
@@ -1114,7 +1115,7 @@ static func move_destinations(w: Pd2World, u: int, mm: Move.MoveMap) -> Array:
 			var x := mm.x0 + lx
 			var y := mm.y0 + ly
 			if kind != 1:
-				var o := w.O[x + MAP * y] - 1 if w.on_map(x, y) else -1
+				var o := w.O[x + MAP * y] - 1 if pc98 or w.on_map(x, y) else -1
 				if o != -1 and w.is_enemy(o) == side:
 					continue
 			out.append(Vector2i(x, y))

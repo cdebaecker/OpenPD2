@@ -2,8 +2,9 @@ extends SceneTree
 ## Advanced part 3, a new campaign: BRIEFn's hand-over into TACTICSn's battle in the battle
 ## scene (battle._adv_battle_scene): the turn loop on its worker thread, the player's turn
 ## (ovseg 1 0x913) fed by scripted commands: the unit list (cancelled), a map click on the
-## first player unit's hex (its command session, ovseg 1 0x38B: high-speed move, whose move
-## map is not read yet, then a right click), the briefing, the turn's end (yes); next turn
+## first player unit's hex (its command session, ovseg 1 0x38B: high-speed move, its move
+## map (ovseg 0 0x751) marked, a hex picked on it (its step not ported yet), the map again and
+## a right click, the menu's right click), the briefing, the turn's end (yes); next turn
 ## quit (yes): 0x81.
 ## godot --headless --path engine/godot -s tests/adv_battle_loop.gd
 
@@ -47,6 +48,9 @@ func _init() -> void:
 				tw.units[u * Pd2World.UNIT + 0xD] = maxi(tw.ub(u, 0xD), 50)
 				tw.units[u * Pd2World.UNIT + 0xE] = 20
 				tw.O[k] = u + 1
+				if placed.is_empty() and Action.move_destinations(tw, u, Move.move_map(tw, u, 0), true).is_empty():
+					tw.O[k] = 0                 # (the first one where it can move)
+					continue
 				placed.append(u)
 				break
 	if placed.is_empty():
@@ -54,18 +58,39 @@ func _init() -> void:
 		quit(1)
 		return
 	b.adv_script[1] = [9, tw.ub(placed[0], 9), tw.ub(placed[0], 10)]
-	b.scripted = [-2, 0, -2, 0, true, true]     # the list cancelled; the session: high speed, a right click; the briefing's OK; both boxes yes
+	# the session: high speed, a marked hex (one hex away: the step; farther: its box, yes),
+	# not ported; the move map again, a right click; the menu's right click
+	var u0: int = placed[0]
+	var p0 := tw.pos(u0)
+	var dests := Action.move_destinations(tw, u0, Move.move_map(tw, u0, 0), true)
+	if dests.is_empty():
+		print("adv_battle_loop: no move destination")
+		quit(1)
+		return
+	var dest: Vector2i = dests[0]
+	for d in dests:
+		if Pd2World.hexdist(p0.x, p0.y, d.x, d.y) == 1 and not tw.O[d.x + 72 * d.y]:
+			dest = d
+			break
+	var far := Pd2World.hexdist(p0.x, p0.y, dest.x, dest.y) != 1
+	b.scripted = [-2, 0, dest] + ([true] if far else []) + [-2, -2, 0, true, true]
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
 	while b.adv_loop_on and Time.get_ticks_msec() - t0 < 60000:
 		await process_frame
 	var end: int = b.adv_battle_end
+	for u in placed:
+		print("  unit %d at %s +0 %02X +D %d +E %d +36 %d" % [u, tw.pos(u), tw.ub(u, 0), tw.ub(u, 0xD), tw.sb(u, 0xE), tw.sb(u, 0x36)])
 	print("adv_battle_loop: end 0x%X, loop on %s, scripts left %d / %d, fault '%s', log %s" % [
 			end, b.adv_loop_on, b.adv_script.size(), b.scripted.size(), tw.fault if tw else "", lines])
 	# the scripts run out with quit (0x81); the command session on the clicked unit logged
 	var said := lines.any(func(t): return str(t).contains("not ported"))
-	print("adv_battle_loop: placed %s, the move's not-ported line %s" % [placed, said])
-	var ok: bool = not b.adv_loop_on and tw.fault == "" and end == 0x81 and b.adv_script.is_empty() \
-			and b.scripted.is_empty() and said
+	print("adv_battle_loop: placed %s, the hex %s (far %s), the step's not-ported line %s, marks left %s" % [
+			placed, dest, far, said, tw.F.count(2) + tw.F.count(3)])
+	# (or the computer's turn destroys the placed units: 0x82, the next turn's quit left)
+	var lost := placed.all(func(u): return tw.ub(u, 0xD) == 0)
+	var ended: bool = (end == 0x81 and b.adv_script.is_empty() and b.scripted.is_empty()) \
+			or (end == 0x82 and lost and b.adv_script == [[0x11, 0, 0]] and b.scripted == [true])
+	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and said
 	print("adv_battle_loop ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)

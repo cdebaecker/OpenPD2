@@ -943,9 +943,12 @@ func _adv_panel(k: int) -> void:
 class AdvSessionHooks extends Turn.SessionHooks:
 	## ovseg 1 0x38B's calls in the battle scene (worker thread): the menu in Plus Dash's
 	## command-menu window, the boxes, the notes, the mission's menu and command hooks
-	## (AdvScripts); the move map (ovseg 0) and the handlers not read yet say so.
+	## (AdvScripts); the move map (ovseg 0 0x751) with its marks and the hex picked on them;
+	## the steps and the handlers not read yet say so.
 	var battle
 	var w: Pd2World
+	var mmap: Move.MoveMap = null
+	var dests: Array = []
 
 	func _not_read() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
@@ -965,12 +968,51 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func ask(mes: int, args: Array) -> int:
 		return 0 if battle.ask_box(battle.msg(mes, args), true, 1) else 1
 
-	func move_range(_u: int, _c: int) -> int:
-		_not_read()                         # (ovseg 0 0x751: the move map, not read yet)
-		return 0
+	func move_range(u: int, c: int) -> int:
+		var r := Turn.player_move_map_pc98(w, u, c, self)
+		mmap = r[1]
+		dests = []
+		if mmap != null:
+			for p in Action.move_destinations(w, u, mmap, true):
+				if w.F[p.x + Pd2World.MAP * p.y] & 2:
+					dests.append(p)
+		return r[0]
+
+	func draw(_u: int) -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func input() -> Array:
+		## 7E4:4D8 mode 1 (not read yet, A8): a marked hex clicked, its unit (-1 none), or -2
+		var v: Variant = battle.ask_map_click(dests)
+		if v is Vector2i:
+			return [w.O[v.x + Pd2World.MAP * v.y] - 1, v.x, v.y]
+		return [-2, 0, 0]
+
+	func cost(x: int, y: int) -> int:
+		return mmap.cell(x, y) & 0xFF if mmap != null else 0
+
+	func clear_marks() -> void:
+		MissionScripts.clear_target_marks(w)
+		battle.call_deferred("_adv_redraw")
+
+	func range_free() -> void:
+		Turn.player_move_free_pc98(w)
+		mmap = null
+		dests = []
+		battle.call_deferred("_adv_redraw")
+
+	func walk(_x: int, _y: int, _c: int) -> void:
+		_not_read()                         # (ovseg 0 0x21FC: the step)
+
+	func path(_x: int, _y: int, _c: int) -> void:
+		_not_read()                         # (ovseg 0 0x1DDD: the path)
+
+	func melee(_u: int, _k: int) -> int:
+		_not_read()                         # (ovseg 8 0x77A: the melee)
+		return 4
 
 	func view(x: int, y: int) -> void:
-		battle.call_deferred("set_view_origin", maxi(1, x), maxi(1, y))
+		battle.call_deferred("_adv_view", x, y)
 
 	func hex(_x: int, _y: int) -> void:
 		battle.call_deferred("_adv_redraw")
@@ -1054,6 +1096,14 @@ func _adv_open_menu(labels: Array) -> void:
 		react_sem.post())
 
 
+func _adv_view(x: int, y: int) -> void:
+	## res CAE:678(x, y): the map redrawn from origin (x, y); 0 keeps the view's own (DS:0x9ABA /
+	## 0x9ABC), a negative one is 1
+	var v := map_view_cells()
+	set_view_origin(v.position.x if x == 0 else maxi(1, x), v.position.y if y == 0 else maxi(1, y))
+	_adv_redraw()
+
+
 func _adv_redraw() -> void:
 	if overlay:
 		overlay.queue_redraw()
@@ -1087,7 +1137,7 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		battle.call_deferred("scroll_to_hex", x, y)
 
 	func view(x: int, y: int) -> void:
-		battle.call_deferred("set_view_origin", maxi(1, x), maxi(1, y))
+		battle.call_deferred("_adv_view", x, y)
 
 	func confirm(mes: int, default: int) -> int:
 		return 1 if battle.ask_box(battle.msg(mes), default == 1, 1 if mes == 0x1E0 else 0) else 0

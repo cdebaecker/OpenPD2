@@ -3634,6 +3634,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P12 | the support request's unit list (ovseg 22 0x734) | as C2: more than 92 rows (members of groups 0–22 of types 3–5); the 93rd overwrites its own state array and runs past its 92‑pointer heap block | not counted per mission | the first 92 are listed |
 | P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 | P14 | the battle end (TACTICS 1420:339) | the sensor clear runs 42 entries; the last five bytes are the block's +0..+4 (the free pilots) | N (every end but 0xC0) | the clear stops at the list's end |
+| P15 | the move entries' map (TACTICS ovseg 0 0x41A via 0x751) | a negative AP: the box no longer holds the unit; its start cell is written outside the block | R (a negative AP) | no map: the move entry does nothing |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
 return them), ids past the tables, `MAP_CHG.PCK` entries past its index, sites past the
@@ -4837,6 +4838,30 @@ taken as the first entry, once) and its entry.
   mission's two hooks scripted; 300 cases: 289 agree, 0 differ, 11 skipped where a test
   unit's machine is past the table). Fixtures `adv_start` "session" (150 cases): 10 of 10
   planted bugs caught.
+
+**The move entries' map** (TACTICS3 ovseg 0 0x751(u, c, &mm), from the session's moves; the
+free 0x7B0(&mm)):
+- A map still held (the struct's far pointer not null) is freed first (0x7B0: the marks
+  cleared by 7E4:1727 = `clear_target_marks`, the block freed, the pointer zeroed). Then the
+  marks cleared again and the move map built for mode c (0x41A: Plus Dash's `move_map`, its
+  result always 0), and its destinations marked (7E4:1600(mm, 1) = `move_destinations`, each
+  with F bit 1: 10B2:15D = `set_target_mark`). One or more: the view redrawn (CAE:678(0, 0))
+  and the map drawn with its marks (CAE:A7F(u, &mm)), 1; none: 0 (the session frees it).
+- Two PC-98 readings differ from Plus Dash's: the class of a tile and its move cost are read
+  as signed bytes (7E4:157C, cwde), so a cost of 0x80 or more is negative and passes the AP
+  bound; and 7E4:1600 reads the occupancy on every hex of the box (10B2:49, no bounds check),
+  so an own unit on the map's edge off the map (x 70, odd rows) hides its hex too.
+- The start is written by its offset in the block (sx + width × sy). With a negative AP the
+  box no longer holds the unit and that write falls outside the block: the model raises (play
+  safe **P15**: no map, 0).
+- CAE:678(x, y) redraws the map from origin (x, y); a 0 keeps the view's own (DS:0x9ABA /
+  0x9ABC), a negative one is 1.
+- Emulated: `verify_pc98_p3 movemap` (0x751, 0x41A, 0x3A, 7E4:1600, 1727, 157C, 15F0 real;
+  the view and draw logged; 300 cases: 251 agree, 0 differ, 49 skipped: 38 with a negative
+  AP, 11 a test machine past the table); the map's box and cells, the result, the calls and
+  every layer compared. `verify_pc98 move` / `steps` (the AI on the same map, now with the
+  signed costs) still agree (150 / 0, 112 / 0). Fixtures `adv_start` "movemap" (150 cases): 6 of
+  6 planted bugs caught.
 
 ## 7. Next steps
 
