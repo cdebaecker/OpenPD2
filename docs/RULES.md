@@ -3947,7 +3947,7 @@ opening's music_start(12) and the exit's music_stop play at their places
 | Applying a hit (spotting, criticals, part table, movement gear) | **Identical**, plus the **PC‑98‑only EMP effect** of warhead 15 (§4.5). With no shooter (a mine) both read "unit −1"'s crew byte for the ace test; it lands in the combat records in both, at byte 302 of the records from their kills in both (Plus Dash DS:0x506C67, PC‑98 DS:0x7ED) |
 | Max AP | **Same formula**. PC‑98 uses 16‑bit arithmetic, which differs only for impossible pocket counts |
 | Movement step costs and blocking | **Identical** (instruction by instruction). The PC‑98 outer search loop has not been compared |
-| Reaction fire: computer roll percentages, order, stop rule, position memory | **Identical** (PC‑98 ovseg 0 0x163D), except the start value used for a searching target: PC‑98 reads an uninitialised local ([bp − 0x10]), Plus Dash the target's index (R15). `ai_reactions(pc98=True, p0)`, **emulated** 300 / 300 with the real weapon choice (`verify_pc98 reactions`) |
+| Reaction fire: computer roll percentages, order, stop rule, position memory | **Identical** (PC‑98 ovseg 0 0x163D; the reactors 0xF77, the shot 0x1538, the player's menu and the picker ovseg 6 0x0 too, emulated: §6.4 "The reaction fire"), except the start value used for a searching target: PC‑98 reads an uninitialised local ([bp − 0x10]), Plus Dash the target's index (R15). `ai_reactions(pc98=True, p0)`, **emulated** 300 / 300 with the real weapon choice (`verify_pc98 reactions`) |
 | Reaction weapon choice | **Identical** (PC‑98 ovseg 0 0xDEA), emulated through the reaction fire above |
 | Line of sight, short‑range trace, reaction candidates | **Identical** (PC‑98 res DDF:A, ovseg 0 0xF77), including the x‑parity quirk |
 | Reinforcements (PC‑98 ovseg 20 0x704; Plus Dash 0x44F2E0, §5) | **Same steps** (entry roll ovseg 20 0x477, step 0x86, walk 0x2C8, seen test 0x0), with: the player's groups **0–22**; side 3's entry sets b before reading it (Plus Dash reads the previous b); one pair of locals holds the edge hex for arriving and leaving members; the path (res 7DC:388B) has **no stop at the target**: an edge target is clamped onto the map like any point, so a member walking out ends beside the edge, still on the map, and PC‑98's take_off_map sets down a unit it carries there; the reaction call is ovseg 0 0xF77 + 0x163D (flag 10); a member that stays in its slot loops forever (P11). The path's points are words (line ovseg 4 0x0): a member walking out along its own row to the right edge gets every further point clamped onto the edge hex until the doubled x wraps past 32,767 (some 32,000 steps, a pause on the machine), then (−16384, y) completes the list (and (−16383, y) on an odd row); the member steps there (x byte 0) and its writes to the occupancy layer land outside it (the port skips them, as row 72). **Emulated** (`verify_pc98 reinforcements`) |
@@ -4896,8 +4896,8 @@ the computer's same routines, §5): what the player's phase (DS:0x9AC1 = 0) adds
   as Plus Dash's.
 - The AP spends are PC-98's unsigned one (7E4:1551) throughout.
 - A spotted mover that has not reacted draws the computer's reaction fire: 0xF77(u) lists the
-  reactors, 0x163D(list, u, 0) fires (§5, R15), the list freed. 0xF77 and the shot 0x1538 are
-  not read yet (audit A9).
+  reactors, 0x163D(list, u, 0) fires (§5, R15), the list freed. 0xF77 and the shot 0x1538: "The
+  reaction fire" below.
 - After the path, a result and a player's mover: the view (0, 0); with DS:0x9ABE set and a
   player's mover, ovseg 3 0xD3 (the panel's redraw).
 - Emulated: `verify_pc98_p3 steps` (0x21FC, 0x1DDD, 0x1AF3, the path 0x7DC, the map 0x41A,
@@ -4913,7 +4913,7 @@ the computer's same routines, §5): what the player's phase (DS:0x9AC1 = 0) adds
   60 built for it with AP 127 and costs 1-60, came near 256 nodes, so P16 may never be met).
 - In the battle scene (`battle.AdvSessionHooks.walk` / `path`, `AdvStepHooks`): the step runs
   on the session's thread with the boxes and notes in Plus Dash's frames; the weapon picker and
-  the computer's reaction fire are not read yet (audit A9, A10).
+  the player's side of the reaction fire are not drawn yet (audit A9, A10).
 
 **The melee** (TACTICS3 ovseg 8 0x77A(a, b), one strike 0x4D6(x, y, window); `rules.melee` /
 `melee_strike` with pc98, `Melee.melee` on a PC-98 world). §3's sequence and strike, read
@@ -4938,6 +4938,39 @@ Emulated (`verify_pc98_p3 melee`): 256 / 300 agree, 0 differ (44 skipped: a mele
 In the battle scene (`battle.adv_melee`): the session's melee (0x1E4's "yes") and the
 computer's charges (`AdvAiHooks.melee`) fight it on the worker thread, 0x1A7 asked in a Plus
 Dash box; the window is a log line (audit A11).
+
+**The reaction fire** (TACTICS3 ovseg 0 0xF77(t) the reactors, 0x163D(list, t, flag) the loop,
+0x1538(b, slot, t, flag) the shot; ovseg 6 0x0(u, mode, dist) the weapon picker). The step
+(0x21FC / 0x1DDD) builds the list and, when there is one, runs the loop with flag 0.
+- **The reactors** (`reaction_candidates(w, t, alert, 254)`): Plus Dash's 0x472410 over units
+  0-253: the other side, its order nibble (by the alert, a player unit's taken as 0) not 0xF,
+  active (ovseg 2 0x928), a reaction weapon (0xDEA), t's hex less than 30 above, then an
+  aircraft t, near sight within 2 hexes (the line_point traces), else the two lines of sight
+  (DE7:B, summed). A near-malloc'd list ended by −1; none: freed, NULL. Emulated 800 / 0.
+- **The loop** (`reactions_pc98`): a player's t (status < 3), the computer reacts as §5
+  (`ai_reactions` pc98, R15's uninitialised chance). A computer t, the player: the menu of the
+  reactors not yet reacted (0x12A1 lists them after "ignore" and "wait", 0x145A asks): −2 looks
+  at the map (7E4:4D8) and asks again, 0 marks t as reacted and ends, 1 ends, k ≥ 2 the reactor
+  menu[k − 2] (past the list: −1, its distance from "unit −1", the bytes before the unit
+  table); the picker for it (mode 5, 10 at an aircraft, at its distance): a slot 0-3 fires,
+  a magazine item 4-7 asks it again (nothing is swapped), −2 back to the menu. The menu again
+  after each, until empty, ended, or t destroyed (result ≥ 4). No AI memory on this side.
+- **The shot** (`reaction_shot(pc98=True)`): Plus Dash's 0x4731F0 with the PC-98 fire
+  resolution (ovseg 5 0x1781, one hex) and AP spend (unsigned).
+- **The picker** (`weapon_choices`): Plus Dash's 0x4E7EE0 rules, check for check (range,
+  hands, AA / ground values, smoke, radius, AP, kind, rounds, pockets, the slot's state; the
+  magazine items); the menu (5AC:A61) is asked again until −2 or an enabled item. Mode 3
+  (the mine) has no rules of its own: its items 4-7 are the magazines too (0x1AF3's ovseg 7
+  0xDFE on slot k − 4). Emulated 400 / 0.
+- **An empty pocket** (round id −1) reads the 11 bytes before the round table, the last of
+  launcher 95 as TACTICS holds it (`rules._Pc98AmmoTable`, `Pd2World.ammo` on a PC-98 world),
+  not Plus Dash's 12 (they agree on +0-+8 here; Plus Dash's +9 is launcher 95's +16).
+Emulated (`verify_pc98_p3 reactions`): 342 / 0 (165 with the computer reacting, 177 the
+player; the fire resolution logged, emulated on its own); 16 skipped for R15. Fixtures
+`adv_start` "picker", "reactors", "reactions"; every PC-98 suite regenerated for the empty
+pocket's reading. In the battle scene, a player's step draws the computer's reaction fire
+(`AdvStepHooks.react`; R15 ends it, logged). The player's side (the menu and the picker's
+window, during the computer's turn and for a mine) is not drawn yet (audit A9, A10).
 
 ## 7. Next steps
 

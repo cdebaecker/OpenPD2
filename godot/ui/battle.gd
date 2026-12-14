@@ -1111,16 +1111,31 @@ func adv_melee(a: int, b: int, ask: Callable) -> int:
 class AdvStepHooks extends AiHooks:
 	## The PC-98 steps' calls in the battle scene (the session's worker thread): the boxes
 	## (5AC:492, default no) and notes (5AC:5F5), MES 0x1C7's window at a spotted unit
-	## (7E4:2589), the redraws. Not read yet, saying so: the weapon picker (ovseg 6 0x0: the
-	## mine is not shot) and the computer's reaction fire (0xF77 / 0x163D / 0x1538: none; A9).
+	## (7E4:2589), the redraws, the computer's reaction fire (0xF77 / 0x163D / 0x1538). The
+	## weapon picker's window (ovseg 6 0x0) is not drawn yet: the mine is not shot (A10).
 	var battle
 	var w: Pd2World
 
 	func _not_read() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 
-	func react(_u: int) -> int:
-		return 0                            # (A9: the reactors' list 0xF77 and the shot 0x1538)
+	func react(u: int) -> int:
+		## ovseg 0 0xF77 (the reactors: units 0-253) and 0x163D(list, u, 0): the computer's
+		## reaction fire at the stepping unit (the shot 0x1538 with the fire resolution); its
+		## chance left uninitialised (R15, a searching unit) ends it there, logged
+		var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1), 254)
+		if cands.is_empty():
+			return 0
+		var rh := Action.ReactionHooks.new()
+		rh.fire = self
+		var r := Action.reactions_pc98(w, battle.adv_tactics_rng, cands, u, 0, rh, w.adv_easy)
+		if w.fault.begins_with("undefined"):
+			print("reaction fire at unit %d: %s" % [u, w.fault])
+			w.fault = ""
+		if r:
+			battle.call_deferred("say", "reaction fire at unit %d%s" % [u, ": destroyed" if r >= 4 else ""])
+			battle.call_deferred("_adv_redraw")
+		return r
 
 	func destroy(k: int) -> void:
 		Action.destroy_pc98(w, k)

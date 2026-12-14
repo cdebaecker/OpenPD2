@@ -973,6 +973,74 @@ static func player_reactions(w: Pd2World, rng: Pd2Random, reactors: Array, t: in
 	return result
 
 
+## The player's side of TACTICS' reaction loop (rules.ReactionHooks): menu(units, t) the
+## reactors' menu (-2 look at the map, 0 end with t marked, 1 end, k >= 2 menu[k - 2]),
+## look() (7E4:4D8), pick(b, mode, dist) the weapon picker (ovseg 6 0x0); fire: the fire's.
+class ReactionHooks:
+	var fire: AiHooks = null
+
+	func menu(_units: Array, _t: int) -> int:
+		return 1
+
+	func look() -> void:
+		pass
+
+	func pick(_b: int, _mode: int, _dist: int) -> int:
+		return -2
+
+
+## TACTICS ovseg 0 0x163D(list, t, flag) (rules.reactions_pc98): a computer t draws the
+## player's reactions (the menu and picker), a player's t the computer's (ai_reactions, p0
+## the uninitialised chance). Returns the OR of the shots' results.
+static func reactions_pc98(w: Pd2World, rng: Pd2Random, reactors: Array, t: int, flag: int,
+		hooks: ReactionHooks = null, easy := false, p0: Variant = null) -> int:
+	if hooks == null:
+		hooks = ReactionHooks.new()
+	if w.sb(t, 0x36) < 3:
+		var shot := func(b: int, s: int) -> int:
+			return reaction_shot(w, rng, b, s, t, flag, hooks.fire, easy)
+		return Move.ai_reactions(w, rng, reactors, t, flag, shot, p0)
+	var mode := 10 if w.unit_class(t) >= 2 else 5
+	var result := 0
+	while true:
+		var menu := []
+		for b in reactors:
+			if not (w.ub(b, 0) & 0x40):
+				menu.append(b)
+		if menu.is_empty():
+			break
+		var k := Pd2World.s16(hooks.menu(menu, t) & 0xFFFF)
+		if k == -2:
+			hooks.look()
+			continue
+		if k == 0:
+			w.setb(t, 0, w.ub(t, 0) | 0x40)
+			break
+		if k == 1:
+			break
+		var b: int = menu[k - 2] if k >= 2 and k < menu.size() + 2 else -1   # (past the list: -1)
+		var bp: Vector2i
+		if b != -1:
+			bp = w.pos(b)
+		else:                               # (unit -1: the bytes before the unit table)
+			bp = Vector2i(W.s8(w.combat[291 + 9]), W.s8(w.combat[291 + 10]))
+		var tp := w.pos(t)
+		var end := false
+		while true:
+			var slot := Pd2World.s16(hooks.pick(b, mode, Pd2World.hexdist(bp.x, bp.y, tp.x, tp.y)) & 0xFFFF)
+			if b != -1 and slot != -2 and slot < 4:
+				result |= reaction_shot(w, rng, b, slot, t, flag, hooks.fire, easy)
+				if w.fault != "":
+					return result
+				if result >= 4:
+					end = true
+			if not (slot > 3 and slot < 8):
+				break
+		if end:
+			break
+	return result
+
+
 # --- the player's search, conceal, carry and release (0x426B10 ... 0x427150) --------
 
 static func search_cost(w: Pd2World, u: int) -> int:

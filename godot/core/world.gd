@@ -270,8 +270,23 @@ func launcher(l: int, f: int) -> int:
 
 ## Ammo record byte; a negative id reads the bytes before the table (launcher 95's tail).
 func ammo(a: int, f: int) -> int:
+	if pc98 and a < 0:              # TACTICS: 11-byte rounds after the raw launchers (rules._Pc98AmmoTable)
+		return _pc98_ammo_before(a, f)
 	var o := AMMO_BASE + a * AMMO + f
 	return records[o] if o >= LAUN_BASE and o < records.size() and f < AMMO else 0
+
+
+func _pc98_ammo_before(a: int, f: int) -> int:
+	var at := Item.PC98_AMMO + 11 * a
+	var rd := func(k: int) -> int:
+		return Item._pc98_table_byte(self, at + k) if at + k >= Item.PC98_MACHINES else 0
+	if f < 7:
+		return rd.call(f)
+	if f == 7:
+		return ((rd.call(6) | rd.call(7) << 8) >> 5) & 0x1F
+	if f == 8:
+		return (rd.call(7) >> 2) & 15
+	return 0
 
 
 func umachine(u: int, f: int) -> int:

@@ -46,7 +46,7 @@ func _init() -> void:
 				tw.units[u * Pd2World.UNIT + 10] = y
 				tw.units[u * Pd2World.UNIT + 0] = (tw.ub(u, 0) | 0x0C) & 0xFE
 				tw.units[u * Pd2World.UNIT + 0xD] = maxi(tw.ub(u, 0xD), 50)
-				tw.units[u * Pd2World.UNIT + 0xE] = 20
+				tw.units[u * Pd2World.UNIT + 0xE] = 60        # (AP left after a reaction's evasion)
 				tw.O[k] = u + 1
 				if placed.is_empty() and Action.move_destinations(tw, u, Move.move_map(tw, u, 0), true).is_empty():
 					tw.O[k] = 0                 # (the first one where it can move)
