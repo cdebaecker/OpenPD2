@@ -940,6 +940,126 @@ func _adv_panel(k: int) -> void:
 		say(ui("UI_ADV_NOT_READ"))
 
 
+class AdvSessionHooks extends Turn.SessionHooks:
+	## ovseg 1 0x38B's calls in the battle scene (worker thread): the menu in Plus Dash's
+	## command-menu window, the boxes, the notes, the mission's menu and command hooks
+	## (AdvScripts); the move map (ovseg 0) and the handlers not read yet say so.
+	var battle
+	var w: Pd2World
+
+	func _not_read() -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func panel(u: int) -> void:
+		battle.call_deferred("_select", u)
+
+	func menu(u: int, n: int, digits: Dictionary) -> int:
+		return battle.adv_session_menu(u, n, digits)
+
+	func confirm(mes: int, default: int) -> int:
+		return 1 if battle.ask_box(battle.msg(mes), default == 1) else 0
+
+	func note(mes: int) -> void:
+		battle.call_deferred("note_box", battle.msg(mes))
+
+	func ask(mes: int, args: Array) -> int:
+		return 0 if battle.ask_box(battle.msg(mes, args), true, 1) else 1
+
+	func move_range(_u: int, _c: int) -> int:
+		_not_read()                         # (ovseg 0 0x751: the move map, not read yet)
+		return 0
+
+	func view(x: int, y: int) -> void:
+		battle.call_deferred("set_view_origin", maxi(1, x), maxi(1, y))
+
+	func hex(_x: int, _y: int) -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func redraw() -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func destroy(k: int) -> void:
+		Action.destroy_pc98(w, k)
+
+	func fire(_u: int, _kind: int) -> void:
+		_not_read()
+
+	func support(_u: int) -> void:
+		_not_read()
+
+	func status(_u: int) -> void:
+		_not_read()
+
+	func search(_u: int) -> void:
+		_not_read()
+
+	func conceal(_u: int) -> void:
+		_not_read()
+
+	func carry(_u: int) -> void:
+		_not_read()
+
+	func release(_u: int) -> void:
+		_not_read()
+
+	func debug_cmd(_u: int) -> void:
+		_not_read()
+
+	func mission_menu(u: int) -> int:
+		var m: int = battle.adv_tactics_hooks.m
+		if m == 0:
+			return 0
+		var r: Variant = AdvScripts.run(w, battle.adv_tactics_rng, m, "menu", AdvScripts.Hooks.new(), u)
+		return 1 if (r is Array or int(r)) else 0
+
+	func mission_command(u: int) -> int:
+		var m: int = battle.adv_tactics_hooks.m
+		if m == 0:
+			return 0
+		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "command", AdvScripts.Hooks.new(), u))
+
+
+func adv_session_menu(u: int, n: int, digits: Dictionary) -> int:
+	## 5AC:A61 for the session (worker thread): Plus Dash's command-menu window with the n
+	## entries (the 12th, the mission's own, by its engine label); the entry or -2
+	if not scripted.is_empty():
+		return scripted.pop_front()
+	if auto_react:
+		return -2
+	var sk := w.crew[u * Pd2World.CREW + 8] if u < 64 else 0
+	var labels := menu_labels("pd2", sk, digits.get(10) != null)
+	if n > 11:
+		labels.append(ui("UI_MISSION_COMMAND"))
+	labels = labels.slice(0, n)
+	call_deferred("_adv_open_menu", labels)
+	waiting_on = "_adv_open_menu"
+	react_sem.wait()
+	waiting_on = ""
+	return react_answer
+
+
+func _adv_open_menu(labels: Array) -> void:
+	var n := labels.size()
+	var ww := (13 + (3 if n > GameWindow.SCROLL_SHOWN else 0)) * 8 + 16
+	var hh := (mini(n, GameWindow.SCROLL_SHOWN) + 1) * 16
+	var m := _mouse_main()
+	var x := mini((int(m.x) & 0xFFF8) - 0x10, MAIN_W - ww)
+	var y := mini(int(m.y), MAIN_H - hh)
+	var gw := GameWindow.select_window(maxi(x, 0), maxi(y, 0), 13, 0, 0, labels, 13, [], true)
+	gw.role = "command"
+	_hold([gw])
+	gw.chosen.connect(func(v: int):
+		_close_window(gw)
+		react_answer = v if v >= 0 else -2
+		react_sem.post())
+
+
+func _adv_redraw() -> void:
+	if overlay:
+		overlay.queue_redraw()
+	panel_refresh()
+
+
 class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 	## ovseg 1 0x913's screen in the battle scene (worker thread). The command session
 	## (0x38B) and the handlers not read yet say so in the log.
@@ -949,8 +1069,11 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 	func input() -> Array:
 		return battle.adv_input()
 
-	func command(u: int, _mode: int) -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NO_COMMAND") % u)
+	func command(u: int, mode: int) -> void:
+		var sh := AdvSessionHooks.new()
+		sh.battle = battle
+		sh.w = w
+		Turn.command_session_pc98(w, u, mode, sh, battle.adv_tactics_debug)
 
 	func unit_list(units: Array) -> int:
 		## ovseg 1 0x0's window: its WMES 0x1BC lines are not read yet (a stand-in row:
@@ -5481,23 +5604,31 @@ func command_menu_labels(u: int) -> Array:
 	## digits written into them by the crew's skills (bit 1 search 4 / 8, bit 4 support 6 /
 	## 12, bit 8 conceal 3 / 6, bit 2 carry 4 / 8), entry 10 carry (0x517F20) or release
 	## (0x517F2E) by +0x34; the mission's own entry 11 (the menu hook of table 0x51EF18)
-	var adds: Array = GameData.tables(campaign).get("script_choices", {}).get("517EF0", [])
-	var sk := w.ucrew(u, 8)
+	# (the crew record at the unit's number, as 0x4DDF70 reads it: crews[(unit - 0x506C93) / 0x37])
+	var sk := w.crew[u * Pd2World.CREW + 8] if u < 64 else 0
+	var out := menu_labels(campaign, sk, w.ub(u, 0x34) == 0xFF)
+	var e11 := MissionScripts.run_menu(w, u)
+	if e11[0] == 1:
+		out.append(mission_label(e11[1]))
+	return out
+
+
+func menu_labels(src: String, sk: int, carry: bool) -> Array:
+	## the command menu's entries 0-10 (Plus Dash's DS:0x517EF0, the same bytes as TACTICS'
+	## DS:0x602A) with the AP digits by the crew's skill bits sk (+8)
+	var adds: Array = GameData.tables(src).get("script_choices", {}).get("517EF0", [])
 	var digits := {6: (" 6" if sk & 4 else "12"), 8: (" 4" if sk & 1 else " 8"), 9: (" 3" if sk & 8 else " 6"),
 		10: (" 4" if sk & 2 else " 8")}
 	var out := []
 	for i in 11:
-		var va: int = (0x517F20 if w.ub(u, 0x34) == 0xFF else 0x517F2E) if i == 10 else str(adds[i]).hex_to_int() if i < adds.size() else 0
-		var raw := GameData.exe_raw(campaign, va)
+		var va: int = (0x517F20 if carry else 0x517F2E) if i == 10 else str(adds[i]).hex_to_int() if i < adds.size() else 0
+		var raw := GameData.exe_raw(src, va)
 		if digits.has(i) and not (i == 10 and va == 0x517F2E):
 			if raw.find("%") != -1 and raw.find("%a") == -1:
 				raw = raw.replace("%2d", digits[i])            # (a translation: the number's place)
 			else:
 				raw = _patch_bytes(raw, 9, digits[i])         # bytes 9-10 (Shift-JIS) as the game writes them
 		out.append(_codes(raw))
-	var e11 := MissionScripts.run_menu(w, u)
-	if e11[0] == 1:
-		out.append(mission_label(e11[1]))
 	return out
 
 

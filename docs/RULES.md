@@ -4790,14 +4790,53 @@ buttons; it scrolls the view itself and turns a map click into a hex). Its jump 
   cycle* (0x344): each unit picked is centred (res CAE:A4A) and gets its command session,
   until a right click or the end code. A line whose copy fails (res 0:3767, out of memory)
   ends the list with res 5AC:2 and unit 0 (not reached in the tests).
-- Not read yet: the command session 0x38B (the unit's moves and actions), ovseg 6 0x1544,
-  ovseg 7 0x2235 (WMES 0x1B0: required / current AP, terrain defence, conceal or cancel),
-  ovseg 7 0x1FF7 (WMES 0x1B9: both arms broken), ovseg 18 0x186.
+- Not read yet: ovseg 6 0x1544, ovseg 7 0x2235 (WMES 0x1B0: required / current AP, terrain
+  defence, conceal or cancel), ovseg 7 0x1FF7 (WMES 0x1B9: both arms broken), ovseg 18 0x186.
 - Emulated: `verify_pc98_p3 player` (0x913, 0x344 and 0x0 real; the screen's command, the
   pick, the command session and the other handlers scripted, each able to set the end
   code; 300 cases: 290 agree, 0 differ, 10 skipped where a scripted list answer points past
   the list and the game reads the heap). Fixtures `adv_start` "player" (150 cases): 10 of
   10 planted bugs caught.
+
+**The unit's command session** (TACTICS3 ovseg 1 0x38B(u, mode), from the player's turn;
+`rules.command_session_pc98`, `Turn.command_session_pc98`). Plus Dash's `unit_command_menu`
+(0x4EE8D0) on PC‑98. Mode 0 or −1 draws the unit's panel first (ovseg 10 0x64A); then, until
+the session ends: the menu (res 3A4:F, then 5AC:A61 at the cursor; a mode other than 0 is
+taken as the first entry, once) and its entry.
+- *The menu* (3A4:F, as Plus Dash's 0x4DDF70): its texts (DS:0x602A, byte for byte Plus
+  Dash's 0x517EF0: 高速 / 通常 / 警戒移動, 通常 / 精密 / 対空射撃, 支援要請, 機体状況, 索敵,
+  隠蔽, 搬送 or 放棄 when carrying) get their AP digits from the skills (+8) of the crew record
+  **at the unit's number** (DS:0x23A + 16 u), not of the unit's crew (+0xB): bit 0 search 4 /
+  8, bit 2 support 6 / 12, bit 3 conceal 3 / 6, bit 1 carry 4 / 8. The entries are 11 plus
+  the mission's menu hook's answer (DS:0x9A table). Plus Dash's port read the unit's own crew
+  for these digits; corrected (its labels only).
+- −2 (a right click): with the debug word's 0x20 or 0x800 and the unit on tile 0xFE, WMES
+  0x1FD (default no), yes: ovseg 7 0x249D. The session ends.
+- 0–2, the moves: manipulators broken (7E4:14EF = 2) while carrying: note 0x1DA; movement
+  gear broken: note 0x1DB (both as Plus Dash's `move_refusal`). Else the move map (ovseg 0
+  0x751) and a hex (7E4:4D8 in its map mode; a right click clears the marks and the view).
+  One hex away (7E4:19AE) and not, for class 0 / 1 (7E4:1538), two or more heights apart:
+  no unit there, one without +0 bit 4, or class 3: the step (ovseg 0 0x21FC); else WMES
+  0x1E4 with the hex's cost and the melee (ovseg 8 0x77A): 0 the other destroyed (7E4:2EE1)
+  and the step, 1 the cost paid (7E4:1551, unsigned: a unit below 0 AP pays in full), 2 the
+  unit destroyed, 3 both. Farther (or the heights): a unit there with bit 4 nothing; else
+  WMES 0x1DC (cost, AP, the cover of the unit's class on that tile) and the path (ovseg 0
+  0x1DDD). Again from the gear check while the unit can move (7E4:186E = `can_move`) unless
+  the hex was a right click; the map freed (0x7B0); a destroyed unit (+0xD = 0) ends the
+  session.
+- 3 / 4 / 5 fire normal / aimed / anti‑air (ovseg 7 0x7AF / 0x7C0 / 0x7D1), 6 the support
+  request (ovseg 22 0x12D5), 7 the machine status (ovseg 7 0x1FF7(u, 1)) then the view (0,
+  0), 8 search (0x807), 9 conceal (0x8B0(u, 0)), 10 carry (0xBC0; manipulators broken:
+  note 0x1DD) or release (0x98F) by +0x34, 11 the mission's command (DS:0xAA table): −1 ends
+  the session, 1 returns at once (no redraw, no view).
+- After each entry: the unit's hex and panel redrawn; the session goes on unless it was −2,
+  the unit is out (+0 bit 0) or is not side 0 (+0x36); then the view to (0, 0).
+- Emulated: `verify_pc98_p3 session` (0x38B, 3A4:F, the class, manipulators, distance,
+  heights, tiles, cover, 7E4:1020's move-map read, the AP spend and 186E real; the menu
+  window, the move map, the hex, the boxes, melee, walk, path, the handlers and the
+  mission's two hooks scripted; 300 cases: 289 agree, 0 differ, 11 skipped where a test
+  unit's machine is past the table). Fixtures `adv_start` "session" (150 cases): 10 of 10
+  planted bugs caught.
 
 ## 7. Next steps
 

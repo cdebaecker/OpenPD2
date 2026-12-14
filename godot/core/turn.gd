@@ -607,6 +607,250 @@ static func player_turn_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> int:
 	return 0
 
 
+## What TACTICS' unit command session (ovseg 1 0x38B) leaves to other code
+## (rules.SessionHooks): panel(u) ovseg 10 0x64A; idle() res 5AC:7D9; menu(u, n, digits) res
+## 5AC:A61 on the entries (3A4:F's AP digits): the entry, -2 a right click; confirm(mes,
+## default) res 5AC:492 (1 yes); note(mes) res 5AC:5F5; ask(mes, args) res 7E4:2672 (0: go
+## on); move_range(u, c) ovseg 0 0x751 (1: the move map built); cost(x, y) 7E4:1020, its byte
+## at a hex; input() res 7E4:4D8(.., 1): [code, x, y]; clear_marks() res 7E4:1727; view(x, y)
+## res CAE:678; walk / path(x, y, c) ovseg 0 0x21FC / 0x1DDD; range_free() ovseg 0 0x7B0;
+## melee(u, k) ovseg 8 0x77A; destroy(k) res 7E4:2EE1; redraw() ovseg 3 0xD3; hex(x, y) res
+## CAE:48B; fire(u, kind) ovseg 7 0x7AF / 0x7C0 / 0x7D1; support(u) ovseg 22 0x12D5; status(u)
+## ovseg 7 0x1FF7(u, 1); search(u) 0x807; conceal(u) 0x8B0(u, 0); carry(u) 0xBC0; release(u)
+## 0x98F; debug_cmd(u) 0x249D; mission_menu(u) / mission_command(u) the mission's hooks DS:0x9A
+## / 0xAA (their AX); after_mission() res 144E:21D.
+class SessionHooks:
+	func panel(_u: int) -> void:
+		pass
+
+	func idle() -> void:
+		pass
+
+	func menu(_u: int, _n: int, _digits: Dictionary) -> int:
+		return -2
+
+	func confirm(_mes: int, _default: int) -> int:
+		return 0
+
+	func note(_mes: int) -> void:
+		pass
+
+	func ask(_mes: int, _args: Array) -> int:
+		return 1
+
+	func move_range(_u: int, _c: int) -> int:
+		return 0
+
+	func cost(_x: int, _y: int) -> int:
+		return 0
+
+	func input() -> Array:
+		return [-2, 0, 0]
+
+	func clear_marks() -> void:
+		pass
+
+	func view(_x: int, _y: int) -> void:
+		pass
+
+	func walk(_x: int, _y: int, _c: int) -> void:
+		pass
+
+	func path(_x: int, _y: int, _c: int) -> void:
+		pass
+
+	func range_free() -> void:
+		pass
+
+	func melee(_u: int, _k: int) -> int:
+		return 4
+
+	func destroy(_k: int) -> void:
+		pass
+
+	func redraw() -> void:
+		pass
+
+	func hex(_x: int, _y: int) -> void:
+		pass
+
+	func fire(_u: int, _kind: int) -> void:
+		pass
+
+	func support(_u: int) -> void:
+		pass
+
+	func status(_u: int) -> void:
+		pass
+
+	func search(_u: int) -> void:
+		pass
+
+	func conceal(_u: int) -> void:
+		pass
+
+	func carry(_u: int) -> void:
+		pass
+
+	func release(_u: int) -> void:
+		pass
+
+	func debug_cmd(_u: int) -> void:
+		pass
+
+	func mission_menu(_u: int) -> int:
+		return 0
+
+	func mission_command(_u: int) -> int:
+		return 0
+
+	func after_mission() -> void:
+		pass
+
+
+## res 3A4:F (rules.session_menu_pc98): [the entry count 0xB + the mission's menu hook, the AP
+## digits written into the entries' texts {entry: text, 10: null for release}] from the crew
+## record at the unit's number (DS:0x23A + 16 u, +8; as Plus Dash's 0x4DDF70)
+static func session_menu_pc98(w: Pd2World, u: int, hooks: SessionHooks) -> Array:
+	if u < 0 or u >= 64:
+		w.fault = "the session menu: unit past the crew table"
+		return [0xB, {}]
+	var a := hooks.mission_menu(u)
+	var sk := w.crew[u * W.CREW + 8]
+	var digits := {8: "4" if sk & 1 else "8", 6: " 6" if sk & 4 else "12", 9: "3" if sk & 8 else "6"}
+	digits[10] = ("4" if sk & 2 else "8") if w.ub(u, 0x34) == 0xFF else null
+	return [(W.s16(a & 0xFFFF) + 0xB) & 0xFFFF, digits]
+
+
+## TACTICS ovseg 1 0x38B (rules.command_session_pc98): unit u's command session. mode 0 or
+## -1: the panel first; the menu (or the mode as the entry, once) and the entry: -2 the debug
+## command on tile 0xFE, 0-2 the moves (_session_move_pc98), 3-5 fire, 6 support, 7 the status
+## and the view (0, 0), 8 search, 9 conceal, 10 carry (note 0x1DD with the manipulators
+## broken) / release, 11 the mission's command (-1 ends, 1 returns at once). After each the
+## hex and panel; again unless -2, out (+0 bit 0) or not side 0; then the view (0, 0).
+static func command_session_pc98(w: Pd2World, u: int, mode: int, hooks: SessionHooks, debug := 0) -> void:
+	var cls := AdvScripts.unit_class(w, u)
+	mode = W.s16(mode & 0xFFFF)
+	if mode == 0 or mode == -1:
+		hooks.panel(u)
+	if mode == -1:
+		mode = 0
+	while true:
+		var mn := session_menu_pc98(w, u, hooks)
+		if w.fault != "":
+			return
+		hooks.idle()
+		var c: int
+		if mode == 0:
+			c = W.s16(hooks.menu(u, mn[0], mn[1]) & 0xFFFF)
+		else:
+			c = mode
+			mode = 0
+		match c:
+			-2:
+				if debug & 0x820 and w.layer(w.T, w.sb(u, 9), w.sb(u, 10)) == 0xFE:
+					if hooks.confirm(0x1FD, 0) == 1:
+						hooks.debug_cmd(u)
+			0, 1, 2:
+				c = _session_move_pc98(w, u, c, cls, hooks)
+				if w.fault != "":
+					return
+			3, 4, 5:
+				hooks.fire(u, c - 3)
+			6:
+				hooks.support(u)
+			7:
+				hooks.status(u)
+				hooks.view(0, 0)
+			8:
+				hooks.search(u)
+			9:
+				hooks.conceal(u)
+			10:
+				if w.ub(u, 0x34) == 0xFF:
+					if Ai.manipulator_state(w, u) == 2:
+						hooks.note(0x1DD)
+					else:
+						hooks.carry(u)
+				else:
+					hooks.release(u)
+			11:
+				var a := W.s16(hooks.mission_command(u) & 0xFFFF)
+				if a == 1:
+					return
+				if a == -1:
+					c = -2
+				hooks.after_mission()
+		hooks.hex(w.sb(u, 9), w.sb(u, 10))
+		hooks.panel(u)
+		if c == -2 or w.ub(u, 0) & 1 or w.sb(u, 0x36) != 0:
+			hooks.view(0, 0)
+			return
+
+
+## ovseg 1 0x521 .. 0x7E2 (rules._session_move_pc98): the move entries; the entry, or -2 once
+## the unit is destroyed (+0xD 0)
+static func _session_move_pc98(w: Pd2World, u: int, c: int, cls: int, hooks: SessionHooks) -> int:
+	if Ai.manipulator_state(w, u) == 2 and w.ub(u, 0x34) != 0xFF:
+		hooks.note(0x1DA)
+		return c
+	while true:
+		var r1 := w.ub(u, 1)
+		if (r1 >> 2) & 3 == 2 or (r1 >> 4) & 3 == 2:
+			hooks.note(0x1DB)
+			return c
+		var a := W.s16(hooks.move_range(u, c) & 0xFFFF)
+		var k := 0
+		if a == 1:
+			var inp: Array = hooks.input()
+			k = W.s16(int(inp[0]) & 0xFFFF)
+			var x: int = int(inp[1])
+			var y: int = int(inp[2])
+			if k == -2:
+				hooks.clear_marks()
+				hooks.view(0, 0)
+			else:
+				var sx := w.sb(u, 9)
+				var sy := w.sb(u, 10)
+				var near := W.hexdist(x, y, sx, sy) == 1
+				if near and absi(w.layer(w.H, sx, sy) - w.layer(w.H, x, y)) >= 2 and cls < 2:
+					near = false
+				if k != -1 and (k < 0 or k >= w.n_units):
+					w.fault = "the session: a unit past the records"
+					return c
+				var held := k != -1 and w.ub(k, 0) & 0x10 != 0
+				if near:
+					if not held or cls == 3:
+						hooks.walk(x, y, c)
+					else:
+						var t := hooks.cost(x, y) & 0x7F
+						if hooks.ask(0x1E4, [t]) == 0:
+							match hooks.melee(u, k):
+								0:
+									hooks.destroy(k)
+									hooks.walk(x, y, c)
+									hooks.redraw()
+								1:
+									Ai.spend_ap(w, u, t)
+								2:
+									hooks.destroy(u)
+									hooks.redraw()
+								3:
+									hooks.destroy(u)
+									hooks.destroy(k)
+									hooks.redraw()
+				elif not held:
+					var cov := w.cover_at(cls, x, y)
+					var t := hooks.cost(x, y) & 0x7F
+					if hooks.ask(0x1DC, [t, w.sb(u, 0xE), cov]) == 0:
+						hooks.path(x, y, c)
+		if a == 1 and k != -2 and Action.can_move(w, u):
+			continue
+		hooks.range_free()
+		return -2 if w.ub(u, 0xD) == 0 else c
+	return c
+
+
 const TACTICS_AUTOSAVE := "PD2REC_0.bin"     # DS:0x8806
 
 
