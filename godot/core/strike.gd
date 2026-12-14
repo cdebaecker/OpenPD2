@@ -537,7 +537,7 @@ static func move(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int, mode: int,
 			w.strike_saved = [prev, x, y]
 		w.setb(u, 0, (w.ub(u, 0) | 0x10) & 0xDF)
 		if w.ub(u, 0) & 0x10 and not w.ub(u, 0) & 0x40:
-			var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1))
+			var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1), 254 if w.pc98 else 64)   # (PC-98 0xF77: units 0-253)
 			if not cands.is_empty():
 				res = hooks.react(u, cands, false)
 				if res in ABORT:
@@ -811,7 +811,7 @@ static func reinf_move(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int, mode
 		reinf_seen(w, u)
 	var res := 0
 	if w.ub(u, 0) & 0x10 and not w.ub(u, 0) & 0x40:
-		var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1))
+		var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1), 254 if w.pc98 else 64)   # (PC-98 0xF77: units 0-253)
 		if not cands.is_empty():
 			res = hooks.react(u, cands, easy)
 			if res in ABORT:

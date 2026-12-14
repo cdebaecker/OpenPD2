@@ -76,8 +76,16 @@ func _init() -> void:
 	b.scripted = [-2, 0, dest] + ([true] if far else []) + [-2, -2, 0, true, true]
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
+	var waited := 0
 	while b.adv_loop_on and Time.get_ticks_msec() - t0 < 60000:
 		await process_frame
+		# the computer's turn: the player's reaction menu (ovseg 0 0x145A) answered "wait and see"
+		if b.waiting_on == "_adv_open_reaction_menu":
+			for gw in b._win_root().find_children("*", "", true, false):
+				if gw.has_method("answer") and gw.get("role") == "reaction" and not gw.is_queued_for_deletion():
+					gw.answer(1)
+					waited += 1
+					break
 	var moved: bool = b.adv_steps.size() == 1 and b.adv_steps[0][0] == u0 and b.adv_steps[0][1] == dest
 	var end: int = b.adv_battle_end
 	for u in placed:
@@ -85,12 +93,13 @@ func _init() -> void:
 	print("adv_battle_loop: end 0x%X, loop on %s, scripts left %d / %d, fault '%s', log %s" % [
 			end, b.adv_loop_on, b.adv_script.size(), b.scripted.size(), tw.fault if tw else "", lines])
 	# the scripts run out with quit (0x81); the command session on the clicked unit logged
-	print("adv_battle_loop: placed %s, the hex %s (far %s), the steps %s, marks left %s" % [
-			placed, dest, far, b.adv_steps, tw.F.count(2) + tw.F.count(3)])
+	print("adv_battle_loop: placed %s, the hex %s (far %s), the steps %s, marks left %s, reaction menus %d" % [
+			placed, dest, far, b.adv_steps, tw.F.count(2) + tw.F.count(3), waited])
 	# (or the computer's turn destroys the placed units: 0x82, the next turn's quit left)
 	var lost := placed.all(func(u): return tw.ub(u, 0xD) == 0)
 	var ended: bool = (end == 0x81 and b.adv_script.is_empty() and b.scripted.is_empty()) \
-			or (end == 0x82 and lost and b.adv_script == [[0x11, 0, 0]] and b.scripted == [true])
+			or (end == 0x82 and lost and b.adv_script == [[0x11, 0, 0]] and (b.scripted == [true]
+			or (b.scripted.is_empty() and waited > 0)))     # (or the reaction menu took it: wait and see)
 	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved
 	print("adv_battle_loop ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)

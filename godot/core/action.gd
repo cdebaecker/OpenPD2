@@ -394,7 +394,9 @@ static func ai_fire(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: i
 	Ai.spend_ap(w, s, cost)
 	w.set_slot_count(s, slot, w.slot_count(s, slot) - 1)
 	if w.ub(s, 0) & 0x10 and not (w.ub(s, 0) & 0x40):
+		hooks.react_flag = 1                # (PC-98 ovseg 5 0x1E5A: 0x163D(list, s, 1))
 		var res := hooks.react(s)
+		hooks.react_flag = 0
 		if res in Ai.AI_ABORT and not w.pc98:     # PC-98 (ovseg 5 0x1D6D): not looked at
 			return res
 	return 0

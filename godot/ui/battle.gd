@@ -1095,6 +1095,22 @@ class AdvAiHooks extends AiTurnHooks:
 			return Melee.melee(w, rng, u, o, w.ds8(0x50ADF1), easy)
 		return battle.adv_melee(u, o, Callable())
 
+	func react(u: int) -> int:
+		## a computer unit's step (flag 0), shot or search (1): the player's reactions
+		if battle == null:
+			return 0
+		return battle.adv_react(u, react_flag, self, easy)
+
+
+class AdvStrikeHooks extends Strike.Hooks:
+	## the strikes' and reinforcements' reaction fire (ovseg 19 / 20 / 22: 0x163D(list, u, 10));
+	## easy: a leaving reinforcement's (ovseg 20 sets DS:0x9ABF bit 1 around it)
+	var battle
+	var ai: AiHooks
+
+	func react(u: int, cands: Array, easy := false) -> int:
+		return battle.adv_react(u, 10, ai, easy or battle.adv_tactics_w.adv_easy, cands)
+
 
 func adv_melee(a: int, b: int, ask: Callable) -> int:
 	## TACTICS3's melee (ovseg 8 0x77A) on the session's or the computer's turn (the worker
@@ -1111,31 +1127,13 @@ func adv_melee(a: int, b: int, ask: Callable) -> int:
 class AdvStepHooks extends AiHooks:
 	## The PC-98 steps' calls in the battle scene (the session's worker thread): the boxes
 	## (5AC:492, default no) and notes (5AC:5F5), MES 0x1C7's window at a spotted unit
-	## (7E4:2589), the redraws, the computer's reaction fire (0xF77 / 0x163D / 0x1538). The
-	## weapon picker's window (ovseg 6 0x0) is not drawn yet: the mine is not shot (A10).
+	## (7E4:2589), the redraws, the computer's reaction fire (0xF77 / 0x163D / 0x1538) and the
+	## weapon picker (ovseg 6 0x0) for the mine.
 	var battle
 	var w: Pd2World
 
-	func _not_read() -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
-
 	func react(u: int) -> int:
-		## ovseg 0 0xF77 (the reactors: units 0-253) and 0x163D(list, u, 0): the computer's
-		## reaction fire at the stepping unit (the shot 0x1538 with the fire resolution); its
-		## chance left uninitialised (R15, a searching unit) ends it there, logged
-		var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1), 254)
-		if cands.is_empty():
-			return 0
-		var rh := Action.ReactionHooks.new()
-		rh.fire = self
-		var r := Action.reactions_pc98(w, battle.adv_tactics_rng, cands, u, 0, rh, w.adv_easy)
-		if w.fault.begins_with("undefined"):
-			print("reaction fire at unit %d: %s" % [u, w.fault])
-			w.fault = ""
-		if r:
-			battle.call_deferred("say", "reaction fire at unit %d%s" % [u, ": destroyed" if r >= 4 else ""])
-			battle.call_deferred("_adv_redraw")
-		return r
+		return battle.adv_react(u, 0, self, w.adv_easy)
 
 	func destroy(k: int) -> void:
 		Action.destroy_pc98(w, k)
@@ -1155,9 +1153,8 @@ class AdvStepHooks extends AiHooks:
 	func mine_shoot_ask(_u: int) -> int:
 		return 1 if battle.ask_box(battle.msg(0x1A4), false) else 0
 
-	func pick(_u: int) -> int:
-		_not_read()                         # (ovseg 6 0x0: the weapon picker, mode 3)
-		return -2
+	func pick(u: int) -> int:
+		return battle.ask_weapon(u, 3, 0)   # (ovseg 6 0x0(u, 3, 0): the mine's picker)
 
 	func note(mes: int) -> void:
 		battle.call_deferred("note_box", battle.msg(mes))
@@ -1166,6 +1163,115 @@ class AdvStepHooks extends AiHooks:
 		var p := w.pos(k)
 		battle.call_deferred("scroll_to_hex", p.x, p.y)
 		battle.call_deferred("note_box", battle.msg(0x1C7))
+
+
+class AdvReactionHooks extends Action.ReactionHooks:
+	## ovseg 0 0x163D's player side in the battle scene (worker thread): the reactors' menu
+	## (0x145A), the look at the map (7E4:4D8 mode 6), the weapon picker (ovseg 6 0x0)
+	var battle
+
+	func menu(units: Array, t: int) -> int:
+		return battle.adv_reaction_menu(units, t)
+
+	func look() -> void:
+		battle.adv_reaction_look()
+
+	func pick(b: int, mode: int, dist: int) -> int:
+		return battle.ask_weapon(b, mode, dist)
+
+
+func adv_react(u: int, flag: int, fire: AiHooks, easy: bool, cands: Variant = null) -> int:
+	## TACTICS3 ovseg 0 0xF77(u) (the reactors: units 0-253; a strike's or reinforcement's
+	## list is its caller's) and 0x163D(list, u, flag): a player's u draws the computer's fire,
+	## a computer's u the player's menu and picker; the fire resolution through `fire`. The
+	## uninitialised chance (R15, a searching unit) ends it there, logged.
+	var tw := adv_tactics_w
+	var list: Array = cands if cands != null else Sight.reaction_candidates(tw, u, tw.ds8(0x50ADF1), 254)
+	if list.is_empty():
+		return 0
+	var rh := AdvReactionHooks.new()
+	rh.battle = self
+	rh.fire = fire
+	var r := Action.reactions_pc98(tw, adv_tactics_rng, list, u, flag, rh, easy)
+	call_deferred("_adv_reaction_close")
+	if tw.fault.begins_with("undefined"):
+		print("reaction fire at unit %d: %s" % [u, tw.fault])
+		tw.fault = ""
+	if r:
+		call_deferred("say", "reaction fire at unit %d%s" % [u, ": destroyed" if r >= 4 else ""])
+	call_deferred("_adv_redraw")
+	return r
+
+
+var adv_look_wait := false      # 7E4:4D8 mode 6: the reaction menu's look at the map, until a click
+
+
+func adv_reaction_menu(units: Array, t: int) -> int:
+	## ovseg 0 0x145A (worker thread): the reactors' menu; -2 look, 0 ignore t, 1 wait, k >= 2
+	## units[k - 2]. auto_react / the main thread: 1 (wait); scripted: its answer.
+	if not scripted.is_empty():
+		return scripted.pop_front()
+	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return 1
+	call_deferred("_adv_open_reaction_menu", units, t)
+	waiting_on = "_adv_open_reaction_menu"
+	react_sem.wait()
+	waiting_on = ""
+	return react_answer
+
+
+func _adv_open_reaction_menu(units: Array, t: int) -> void:
+	## 0x163D marks t (10B2:15D) and centres it (CAE:A4A; 115C:19A's beep before the first
+	## menu: no sounds yet); 0x12A1 marks the reactors and lists them after "ignore this unit"
+	## (DS:0x88C2) and "wait and see" (0x88C4), each "%b%12s　%8s %8s" (DS:0x88EC: 0x7F, the
+	## machine's code, the pilot's names by 7E4:EE6); 0x145A puts the 32-column window at the
+	## mouse: x & ~7 - 0x50, y - 0x30, neither below 0; y + 16 min(n, 12) + 16 past 400 comes
+	## up to it; x + 0x128 past 640 is 0x158
+	react_target = t
+	react_menu = units
+	var tp := w.pos(t)
+	scroll_to_hex(tp.x, tp.y)
+	var labels := [GameData.exe_text(campaign, 0x517838), GameData.exe_text(campaign, 0x517850)]
+	var codes: Array = GameData.tables(campaign).get("machine_codes", [])
+	for b in units:
+		var nm := intercept_names(b)
+		var m := Pd2World.s8(w.ub(b, 0xC))
+		labels.append(GameWindow.coded(text_cells(GameData.exe_raw(campaign, 0x517860),
+				[0x7F, str(codes[m]) if m >= 0 and m < codes.size() else "", _name_part(nm[0], 8, true), _name_part(nm[1], 8, false)])))
+	var hh := mini(labels.size(), 12) * 16
+	var mp := _mouse_main()
+	var x := maxi((int(mp.x) & 0xFFF8) - 0x50, 0)
+	var y := maxi(int(mp.y) - 0x30, 0)
+	if y + hh + 16 > MAIN_H:
+		y = MAIN_H - hh - 16
+	if x + 0x128 > MAIN_W:
+		x = 0x158
+	var gw := GameWindow.select_window(x, y, 0x20, 0, 0, labels, 0x20, [], true)
+	gw.role = "reaction"
+	_hold([gw])
+	overlay.queue_redraw()
+	gw.chosen.connect(func(v: int):
+		_close_window(gw)
+		react_answer = v if v >= 0 else -2
+		react_sem.post())
+
+
+func adv_reaction_look() -> void:
+	## 7E4:4D8(&x, &y, 6): the map until a click (the menu then comes back)
+	if not scripted.is_empty() or auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return
+	call_deferred("set", "adv_look_wait", true)
+	waiting_on = "adv_reaction_look"
+	react_sem.wait()
+	waiting_on = ""
+
+
+func _adv_reaction_close() -> void:
+	## 0x13E1: the marks taken off (10B2:18C) and the view redrawn (CAE:678(0, 0))
+	react_target = -1
+	react_menu = []
+	if overlay:
+		overlay.queue_redraw()
 
 
 func adv_session_menu(u: int, n: int, digits: Dictionary) -> int:
@@ -1304,10 +1410,17 @@ class AdvStartHooks extends Turn.LoopHooks:
 		Drop.airdrop(w, rng)
 
 	func strikes(side: int) -> void:
-		Strike.executor(w, rng, side, null, bool(debug & 2))
+		Strike.executor(w, rng, side, _strike_hooks(), bool(debug & 2))
 
 	func reinforcements() -> void:
-		Strike.reinforcements(w, rng)
+		Strike.reinforcements(w, rng, _strike_hooks())
+
+	func _strike_hooks() -> AdvStrikeHooks:
+		var sh := AdvStrikeHooks.new()
+		sh.battle = battle
+		sh.ai = AdvAiHooks.new(w, bool(debug & 2), rng)
+		sh.ai.battle = battle
+		return sh
 
 	func sensors() -> void:
 		Item.sensors_tick(w)
@@ -5709,6 +5822,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			var h := hex_at(view_tl() + ev.position / cam.zoom)
 			if h in hex_pick or hex_pick == ["any"]:
 				_answer_hex(h)
+		elif ev.button_index == MOUSE_BUTTON_LEFT and adv_look_wait:
+			adv_look_wait = false
+			react_sem.post()
 		elif ev.button_index == MOUSE_BUTTON_LEFT and not busy and adv_loop_on:
 			var h := hex_at(view_tl() + ev.position / cam.zoom)
 			if w.on_map(h.x, h.y):

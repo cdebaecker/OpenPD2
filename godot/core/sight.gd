@@ -327,7 +327,7 @@ static func reaction_candidates(w: Pd2World, t: int, alert := 0, units := 64) ->
 	var out := []
 	var st_t := w.sb(t, 0x36)
 	var tp := w.pos(t)
-	for b in units:
+	for b in mini(units, w.n_units):
 		var st := w.sb(b, 0x36)
 		if st == 1 or st == st_t or (st < 3 and st_t < 3):
 			continue

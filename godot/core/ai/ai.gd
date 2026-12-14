@@ -1140,7 +1140,9 @@ static func ai_search(w: Pd2World, u: int, force := 0, hooks: AiHooks = null) ->
 			spend_ap(w, u, cost)
 			w.setb(u, 4, w.ub(u, 4) | 0x30)
 			if climb and w.ub(u, 0) & 0x10 and not (w.ub(u, 0) & 0x40):
+				hooks.react_flag = 1            # (PC-98 ovseg 11 0xE74: 0x163D(list, u, 1))
 				var res := hooks.react(u)
+				hooks.react_flag = 0
 				if res in AI_ABORT:
 					return res
 	if climb:

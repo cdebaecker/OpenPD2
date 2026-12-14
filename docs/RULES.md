@@ -4912,8 +4912,8 @@ the computer's same routines, §5): what the player's phase (DS:0x9AC1 = 0) adds
   caught; the eighth, a pool of 300 nodes, is met by no case (no map in the emulations, nor in
   60 built for it with AP 127 and costs 1-60, came near 256 nodes, so P16 may never be met).
 - In the battle scene (`battle.AdvSessionHooks.walk` / `path`, `AdvStepHooks`): the step runs
-  on the session's thread with the boxes and notes in Plus Dash's frames; the weapon picker and
-  the player's side of the reaction fire are not drawn yet (audit A9, A10).
+  on the session's thread with the boxes and notes in Plus Dash's frames, the weapon picker and
+  the reaction fire ("The reaction fire" below).
 
 **The melee** (TACTICS3 ovseg 8 0x77A(a, b), one strike 0x4D6(x, y, window); `rules.melee` /
 `melee_strike` with pc98, `Melee.melee` on a PC-98 world). §3's sequence and strike, read
@@ -4968,9 +4968,20 @@ Dash box; the window is a log line (audit A11).
 Emulated (`verify_pc98_p3 reactions`): 342 / 0 (165 with the computer reacting, 177 the
 player; the fire resolution logged, emulated on its own); 16 skipped for R15. Fixtures
 `adv_start` "picker", "reactors", "reactions"; every PC-98 suite regenerated for the empty
-pocket's reading. In the battle scene, a player's step draws the computer's reaction fire
-(`AdvStepHooks.react`; R15 ends it, logged). The player's side (the menu and the picker's
-window, during the computer's turn and for a mine) is not drawn yet (audit A9, A10).
+pocket's reading.
+- **The callers and their flags**: the steps (ovseg 0 0x21FC, the player's and the computer's
+  walk: 0x2187 / 0x2413) 0; the shot (ovseg 5 0x1E5A), a search's climb (ovseg 11 0xE74) and
+  ovseg 7 0x709 1; the strikes and reinforcements (ovseg 19 0x7B2, 20 0x295, 22 0x196E) 10,
+  their lists also 0xF77's (units 0-253: `Strike` and `rules.strike_move` / `reinf_move` on a
+  PC-98 world). `AiHooks.react_flag` carries 1 at the shot and the search.
+- **In the battle scene** (`battle.adv_react`): every caller above but ovseg 7 (its commands
+  are not ported). The menu (0x145A) is Plus Dash's reaction window with TACTICSn's texts
+  (DS:0x88C2 / 0x88C4 / 0x88EC, the same as Pd2.exe's 0x517838 / 0x517850 / 0x517860: the
+  import's exe_text), placed as 0x145A places it, t marked and centred (10B2:15D, CAE:A4A; the
+  beep 115C:19A not played: no sounds yet); a right click looks at the map until a click
+  (7E4:4D8 mode 6); the picker is Plus Dash's window (its messages WMES 0x1CD-0x1D3 are
+  TACTICS3's own, the same), its answers `weapon_choices`; the mine's picker is mode 3 at
+  distance 0. R15 ends a loop there, logged.
 
 ## 7. Next steps
 

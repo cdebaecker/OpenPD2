@@ -184,6 +184,12 @@ BRIEF_TEXTS = {0x510444: 0x81FA, 0x51044C: 0x81FF, 0x510454: 0x8204, 0x51045C: 0
                0x50E029: 0x62A8, 0x50E032: 0x62AE, 0x50E03B: 0x62B4, 0x50E046: 0x62BC, 0x50E053: 0x62C6,
                0x50E060: 0x62D0,
                0x514A98: 0x849D, 0x514AA4: 0x84A7}   # XMS : USE / unUSE (button 9)
+# TACTICSn's texts Pd2.exe holds the same (compared 2026-12-14, byte for byte), by Pd2.exe's
+# address: the reaction menu's two items (ovseg 0 0x12A1: a pointer pair, TACTICS3 DS:0x88C2)
+# and its rows' format (TACTICS3 DS:0x88EC); each part's own addresses.
+TACTICS_TEXTS = {1: {0x517860: 0x8982}, 2: {0x517860: 0x88E4}, 3: {0x517860: 0x88EC}}
+TACTICS_TEXT_PTRS = {1: {0x517838: 0x8958, 0x517850: 0x895A}, 2: {0x517838: 0x88BA, 0x517850: 0x88BC},
+                     3: {0x517838: 0x88C2, 0x517850: 0x88C4}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,
                0x5104D4, 0x5104E0, 0x5104EC, 0x5104F8, 0x510504, 0x510510, 0x51051C)
 
@@ -194,6 +200,14 @@ def brief_texts(files):
     out = {'%X' % va: _str(ds, a) for va, a in BRIEF_TEXTS.items()}
     for i, va in enumerate(BRIEF_LISTS):
         out['%X' % va] = _str(ds, struct.unpack_from('<H', ds, 0x88C2 + 2 * i)[0])
+    return out
+
+
+def tactics_texts(ds, part):
+    """TACTICSn's texts by the Pd2.exe address holding the same text."""
+    out = {'%X' % va: _str(ds, a) for va, a in TACTICS_TEXTS[part].items()}
+    for va, a in TACTICS_TEXT_PTRS[part].items():
+        out['%X' % va] = _str(ds, struct.unpack_from('<H', ds, a)[0])
     return out
 
 
@@ -330,7 +344,7 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         # the name table's parts by those indices, keyed as pd2_import's
         **named_lists([_str(ds, q) for q in ptrs]),
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
-        'exe_text': texts or {},
+        'exe_text': {**(texts or {}), **tactics_texts(ds, part)},
         'brief_names': bnames or [],
         'brief_data': bdata or [],
         'brief_ranks': branks or [],

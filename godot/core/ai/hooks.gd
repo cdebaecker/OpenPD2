@@ -29,6 +29,11 @@ func react(u: int) -> int:                # 0x472410 / 0x472920
 	return 0
 
 
+## The PC-98 reaction loop's flag (ovseg 0 0x163D's third argument) at react's caller: 0 a step
+## (ovseg 0 0x21FC), 1 a shot (ovseg 5 0x1E5A) or a search (ovseg 11 0xE74); set around the call.
+var react_flag := 0
+
+
 ## The attacks' animations play (option DS:0x551D29 bit 0x10 clear, the map window up).
 var anims := false
 
