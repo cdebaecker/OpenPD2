@@ -1407,6 +1407,229 @@ static func player_release(w: Pd2World, u: int, x: int, y: int) -> void:
 	Ai.spend_ap(w, u, 2)
 
 
+# --- TACTICS3's search, conceal, release and carry (ovseg 7 0x807 / 0x8B0 / 0x98F / 0xBC0) --
+
+## What the PC-98 commands ask and show (rules.CmdHooks): note(mes) (5AC:5F5), short_ap(ap)
+## (ovseg 7 0x7E2: MES 0x1AE), confirm(mes, args) (7E4:2672: 0 yes, -2 cancel, else look
+## again), ask(mes) (5AC:492 default yes: 1 yes), click() a marked hex (7E4:4D8 mode 2) or
+## null, look() (4D8 mode 5), scroll(x, y) (CAE:A4A), view() (CAE:678(0, 0)), map_done()
+## (ovseg 3 0xD3), spotted(k) (7E4:2589: MES 0x1C7's window at k's hex).
+class CmdHooks:
+	func note(_mes: int) -> void:
+		pass
+
+	func short_ap(_ap: int) -> void:
+		pass
+
+	func confirm(_mes: int, _args: Array) -> int:
+		return -2
+
+	func ask(_mes: int) -> int:
+		return 0
+
+	func click() -> Variant:
+		return null
+
+	func look() -> void:
+		pass
+
+	func scroll(_x: int, _y: int) -> void:
+		pass
+
+	func view() -> void:
+		pass
+
+	func map_done() -> void:
+		pass
+
+	func spotted(_k: int) -> void:
+		pass
+
+
+## 10B2:E4's height write: refused past 0x80.
+static func _climb_pc98(w: Pd2World, g: int, h: int) -> void:
+	if h >= 0 and h <= 0x80:
+		w.H[g] = h
+
+
+## 7E4:2BFA(u, 8, 0, &f), the search command's search (rules.search_cmd_pc98): the spotted
+## units, or null (no map, cancelled).
+static func search_cmd_pc98(w: Pd2World, u: int, hooks: CmdHooks) -> Variant:
+	var up := w.pos(u)
+	var g := up.x + MAP * up.y
+	var h0 := w.H[g]
+	var climb := w.unit_class(u) >= 2
+	if climb:
+		_climb_pc98(w, g, h0 + 6)
+	var out: Variant = null
+	var rp := Sight.recon_range(w, u)
+	var smap := Sight.search_map(w, up.x, up.y, rp.x, rp.y)
+	if smap != null:
+		var hexes := []
+		for ly in smap.h:
+			for lx in smap.w:
+				if smap.at(lx, ly) != 0xFF:
+					hexes.append(Vector2i(smap.x0 + lx, smap.y0 + ly))
+		for p in hexes:
+			MissionScripts.set_target_mark(w, p.x, p.y)
+		hooks.view()
+		while true:
+			var a := Pd2World.s16(hooks.confirm(0x1C8, []))
+			if a == 0:
+				MissionScripts.clear_target_marks(w)
+				var side := 3 if w.is_enemy(u) else 0
+				for p in hexes:
+					Ai.set_view(w, p.x, p.y, side)
+				out = Sight.spot_in_map(w, u, smap, 8)
+				Ai.spend_ap(w, u, search_cost(w, u))
+				w.setb(u, 4, (w.ub(u, 4) & 0xCF) | 0x30)
+				hooks.map_done()
+				break
+			if a == -2:
+				MissionScripts.clear_target_marks(w)
+				break
+			hooks.look()
+		hooks.view()
+	if climb:
+		_climb_pc98(w, g, h0)
+	return out
+
+
+## TACTICS3 ovseg 7 0x807 (rules.search_command_pc98).
+static func search_command_pc98(w: Pd2World, u: int, hooks: CmdHooks = null) -> void:
+	if hooks == null:
+		hooks = CmdHooks.new()
+	var cost := search_cost(w, u)
+	if w.sb(u, 0xE) < cost:
+		hooks.short_ap(cost)
+		return
+	var found: Variant = search_cmd_pc98(w, u, hooks)
+	if found == null or (found as Array).is_empty():     # (7E4:2875 gives no list when none)
+		return
+	for k in found:
+		if w.is_enemy(k):
+			hooks.spotted(k)
+	hooks.view()
+
+
+## TACTICS3 ovseg 7 0x8B0 (rules.conceal_command_pc98).
+static func conceal_command_pc98(w: Pd2World, u: int, quiet := 0, hooks: CmdHooks = null) -> void:
+	if hooks == null:
+		hooks = CmdHooks.new()
+	if w.ub(u, 0) & 0x20:
+		if not quiet:
+			hooks.note(0x1AF)
+		return
+	var cost := 3 if (w.ucrew(u, 8) >> 3) & 1 else 6
+	if w.sb(u, 0xE) < cost:
+		hooks.short_ap(cost)
+		return
+	var up := w.pos(u)
+	var cover := Pd2World.s8(w.cover_at(w.unit_class(u), up.x, up.y))
+	if Pd2World.s16(hooks.confirm(0x1B0, [cost, w.sb(u, 0xE), cover])) == 0:
+		w.setb(u, 0, w.ub(u, 0) | 0x20)
+		Ai.spend_ap(w, u, cost)
+
+
+## TACTICS3 ovseg 7 0x98F (rules.release_command_pc98).
+static func release_command_pc98(w: Pd2World, u: int, hooks: CmdHooks = null) -> void:
+	if hooks == null:
+		hooks = CmdHooks.new()
+	if w.sb(u, 0xE) < 2:
+		hooks.short_ap(2)
+		return
+	var up := w.pos(u)
+	var cat := w.umachine(u, 0) & 15
+	var h0 := w.H[up.x + MAP * up.y]
+	var n := 0
+	for d in 6:
+		var o2: Vector2i = NB[up.y & 1][d]
+		var x := up.x + o2.x
+		var y := up.y + o2.y
+		if (w.terrain[Move.S_MOVE_ROWS + 16 * cat + w.terrain[w.T[x + MAP * y]]] != 0
+				and w.O[x + MAP * y] == 0 and absi(h0 - w.H[x + MAP * y]) <= 1):
+			MissionScripts.set_target_mark(w, x, y)
+			n += 1
+	if n == 0:
+		hooks.note(0x1B1)
+		return
+	hooks.scroll(up.x, up.y)
+	while true:
+		var c: Variant = hooks.click()
+		if c == null:
+			MissionScripts.clear_target_marks(w)
+			break
+		var p: Vector2i = c
+		if w.O[p.x + MAP * p.y] != 0:
+			continue
+		if Pd2World.s16(hooks.ask(0x1B2)) != 1:
+			continue
+		var o := w.ub(u, 0x34)
+		w.setb(o, 9, p.x & 0xFF)
+		w.setb(o, 10, p.y & 0xFF)
+		if Ai.in_view(w, p.x, p.y, 3):
+			w.setb(o, 0, w.ub(o, 0) | 0x10)
+		else:
+			w.setb(o, 0, w.ub(o, 0) & 0xEF)
+		w.setb(o, 0, w.ub(o, 0) & 0xDF)
+		w.setb(u, 0x34, 0xFF)
+		w.O[p.x + MAP * p.y] = (o + 1) & 0xFF
+		MissionScripts.clear_target_marks(w)
+		Ai.spend_ap(w, u, 2)
+		break
+	hooks.view()
+
+
+## TACTICS3 ovseg 7 0xBC0 (rules.carry_command_pc98).
+static func carry_command_pc98(w: Pd2World, u: int, hooks: CmdHooks = null) -> void:
+	if hooks == null:
+		hooks = CmdHooks.new()
+	var cost := carry_cost(w, u)
+	if w.sb(u, 0xE) < cost:
+		hooks.short_ap(cost)
+		return
+	if w.unit_class(u) >= 2:
+		hooks.note(0x212)
+		return
+	var up := w.pos(u)
+	var h0 := w.H[up.x + MAP * up.y]
+	var n := 0
+	for d in 6:
+		var o2: Vector2i = NB[up.y & 1][d]
+		var x := up.x + o2.x
+		var y := up.y + o2.y
+		var o := w.O[x + MAP * y] - 1
+		if o != -1 and w.unit_class(o) == 0 and w.sb(o, 0x36) == 0 and absi(h0 - w.H[x + MAP * y]) <= 1:
+			MissionScripts.set_target_mark(w, x, y)
+			n += 1
+	if n == 0:
+		hooks.note(0x1B3)
+		return
+	hooks.scroll(up.x, up.y)
+	while true:
+		var c: Variant = hooks.click()
+		if c == null or not w.F[(c as Vector2i).x + MAP * (c as Vector2i).y] & 2:
+			MissionScripts.clear_target_marks(w)
+			break
+		var p: Vector2i = c
+		var o := w.O[p.x + MAP * p.y] - 1
+		if o == -1:
+			continue
+		if w.ub(o, 0x34) != 0xFF:
+			hooks.note(0x1B4)
+			continue
+		if Pd2World.s16(hooks.ask(0x1B5)) != 1:
+			continue
+		w.setb(u, 0x34, o)
+		w.O[p.x + MAP * p.y] = 0
+		w.setb(o, 9, 0xFF)
+		w.setb(o, 10, 0xFF)
+		MissionScripts.clear_target_marks(w)
+		Ai.spend_ap(w, u, cost)
+		break
+	hooks.view()
+
+
 # --- the player's move command (unit_command_menu 0x4EE8D0, entries 0-2) ---------------
 
 ## Why u cannot move: 0x1DA (manipulators broken while carrying), 0x1DB (movement gear

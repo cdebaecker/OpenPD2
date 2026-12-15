@@ -1056,17 +1056,17 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func status(_u: int) -> void:
 		_not_read()
 
-	func search(_u: int) -> void:
-		_not_read()
+	func search(u: int) -> void:
+		Action.search_command_pc98(w, u, battle.adv_cmd_hooks())
 
-	func conceal(_u: int) -> void:
-		_not_read()
+	func conceal(u: int) -> void:
+		Action.conceal_command_pc98(w, u, 0, battle.adv_cmd_hooks())
 
-	func carry(_u: int) -> void:
-		_not_read()
+	func carry(u: int) -> void:
+		Action.carry_command_pc98(w, u, battle.adv_cmd_hooks())
 
-	func release(_u: int) -> void:
-		_not_read()
+	func release(u: int) -> void:
+		Action.release_command_pc98(w, u, battle.adv_cmd_hooks())
 
 	func debug_cmd(_u: int) -> void:
 		_not_read()
@@ -1172,6 +1172,65 @@ class AdvStepHooks extends AiHooks:
 		var p := w.pos(k)
 		battle.call_deferred("scroll_to_hex", p.x, p.y)
 		battle.call_deferred("note_box", battle.msg(0x1C7))
+
+
+class AdvCmdHooks extends Action.CmdHooks:
+	## ovseg 7 0x807 / 0x8B0 / 0x98F / 0xBC0's windows in the battle scene (the session's
+	## worker thread): the notes (5AC:5F5; 0x7E2: MES 0x1AE), the prompt 7E4:2672 (its first
+	## choice 0, the second looks at the map and asks again, a right click -2, as Plus Dash's
+	## 0x47EBE0), the box 5AC:492 (default yes), the click on the marked hexes (7E4:4D8 mode 2),
+	## the look at the map (mode 5: any hex, a right click ends), MES 0x1C7 at a spotted unit,
+	## the redraws.
+	var battle
+	var w: Pd2World
+
+	func note(mes: int) -> void:
+		battle.call_deferred("note_box", battle.msg(mes))
+
+	func short_ap(ap: int) -> void:
+		battle.call_deferred("note_box", battle.msg(0x1AE, [ap]))
+
+	func confirm(mes: int, args: Array) -> int:
+		var parts := GameData.prompt_parts(battle.msg(mes, args))
+		var labels: Array = parts[1] if parts[1].size() >= 2 else [battle.ui("UI_YES"), battle.ui("UI_NO")]
+		var a: Variant = battle.ask_choice(parts[0], [[labels[0], 0], [labels[1], 1], [battle.ui("UI_CANCEL"), -2]], 0, "prompt")
+		return int(a) if a is int else -2
+
+	func ask(mes: int) -> int:
+		return 1 if battle.ask_box(battle.msg(mes), true) else 0
+
+	func click() -> Variant:
+		var hexes := []
+		for y in Pd2World.MAP:
+			for x in Pd2World.MAP:
+				if w.F[x + Pd2World.MAP * y] & 2:
+					hexes.append(Vector2i(x, y))
+		var v: Variant = battle.ask_map_click(hexes)
+		return v if v is Vector2i else null
+
+	func look() -> void:
+		battle.ask_map_click([])
+
+	func scroll(x: int, y: int) -> void:
+		battle.call_deferred("scroll_to_hex", x, y)
+
+	func view() -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func map_done() -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func spotted(k: int) -> void:
+		var p := w.pos(k)
+		battle.call_deferred("scroll_to_hex", p.x, p.y)
+		battle.call_deferred("note_box", battle.msg(0x1C7))
+
+
+func adv_cmd_hooks() -> AdvCmdHooks:
+	var hk := AdvCmdHooks.new()
+	hk.battle = self
+	hk.w = adv_tactics_w
+	return hk
 
 
 class AdvFireHooks extends Action.FireCmdHooks:

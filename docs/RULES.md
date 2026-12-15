@@ -5030,6 +5030,39 @@ limit (it changes a map only on ground near 0x80), a missile's hex taken off the
 the click on the marked hexes, the debug line, the magazine items (`adv_item_check` /
 `adv_item_use`, the mine's picker too); the list is Plus Dash's in-range list (A13).
 
+**The search, conceal, carry and release commands** (TACTICS3 ovseg 7 0x807 / 0x8B0 /
+0x98F / 0xBC0; the session's entries 8, 9 (0x8B0(u, 0)) and 10; `search_command_pc98`,
+`conceal_command_pc98`, `release_command_pc98`, `carry_command_pc98`, Action's): Plus Dash's
+cmd_search / cmd_conceal / cmd_release / cmd_carry, with:
+- **Search**: short of search_cost (signed), ovseg 7 0x7E2 (MES 0x1AE with the AP). Else
+  7E4:2BFA(u, 8): an aircraft (class 2+) climbs 6 levels through 10B2:E4, **refused past
+  0x80** (as the fire command's map); the search map's hexes marked, the view, MES 0x1C8 by
+  7E4:2672 until 0 (the marks cleared, the hexes into the side's view, spot_in_map mode 8,
+  the AP unsigned, +4 bits 4-5 = 3, ovseg 3 0xD3) or −2 (the marks cleared); the second
+  choice looks at the map (7E4:4D8 mode 5) and asks again; the view, the height back. With
+  units spotted (7E4:2875 gives no list for none) each at status 3+ gets MES 0x1C7's window
+  (7E4:2589), then the view.
+- **Conceal**: concealed already, MES 0x1AF (none with the second argument set); the cost 6,
+  3 with crew +8 bit 3; short, 0x7E2; MES 0x1B0 (cost, AP, the hex's cover 7E4:15B6) by
+  7E4:2672: 0 conceals and pays (unsigned).
+- **Release**: below 2 AP, 0x7E2(2); the empty, enterable neighbours at most a level away
+  marked (none: MES 0x1B1, no view); the view scrolled to u (CAE:A4A); the click (4D8 mode 2
+  answers only marked hexes) until a right click (marks cleared) or MES 0x1B2 (5AC:492,
+  default yes) answered 1: Plus Dash's player_release (in side 3's view 10B2:261), the marks
+  cleared, 2 AP (unsigned); the view.
+- **Carry**: short of carry_cost, 0x7E2; class 2+, MES 0x212; the neighbours holding a class-0
+  status-0 unit at most a level away marked (none: MES 0x1B3); the manipulators' check (MES
+  0x1DD) is the session's. The click until a right click or a hex off the marks (both clear
+  the marks; the second cannot happen, the click answers only marked hexes); a unit carrying
+  one, MES 0x1B4; MES 0x1B5 answered 1: carried (its hex cleared, x = y = −1), the marks
+  cleared, carry_cost (unsigned); the view.
+Emulated (`verify_pc98_p3 cmds`, the boxes and clicks scripted, the marks at each view):
+1500 / 0 (search, conceal, release), 800 / 0 with carry; without the 0x80 limit 1 of 800
+searches differs. Fixtures `adv_start` "cmds" (a state digest at the end: the fixtures keep
+no world); 7 of 8 planted bugs caught (the climb limit is left to the emulation). In the
+battle scene (`battle.AdvCmdHooks`): the prompt with its three answers as Plus Dash's
+0x47EBE0, the box, the click on the marks, the look (any hex until a right click).
+
 ## 7. Next steps
 
 1. Still to name:
