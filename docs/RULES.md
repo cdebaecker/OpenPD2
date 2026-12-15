@@ -5063,6 +5063,36 @@ no world); 7 of 8 planted bugs caught (the climb limit is left to the emulation)
 battle scene (`battle.AdvCmdHooks`): the prompt with its three answers as Plus Dash's
 0x47EBE0, the box, the click on the marks, the look (any hex until a right click).
 
+**The machine status window** (TACTICS3 ovseg 7 0x1FF7(u, arg): the session's entry 7 with
+arg 1, the player turn's own-unit pick 0x1D with 0; `status_window_pc98`, Action's): Plus
+Dash's 0x4279F0 with its menus, until the window (ovseg 6 0x924) closes (−2):
+- **A slot** (0-3): both manipulators broken (+1 bits 6-7 and +2 bits 0-1 at 2), MES 0x1B9;
+  else the slot menu (0xDFE, not the picker) in a select window (5AC:A61).
+- **A pocket** (10+): the manipulators at 2 (7E4:14EF), MES 0x1B9; else the pocket menu
+  (0x1102).
+- **The entry**: short of its AP (signed), 0x7E2; else 0 swap / 1 reload (0x1430 / 0x1469,
+  the pocket picker), 3 discard / 4 unequip (0x14BB / 0x1575: MES 0x1B6 / 0x1B7 with the
+  launcher's name (DS:0x57EE) or the round's (DS:0x5AAE), 5AC:492 default no; a slot loses
+  the pocket it fed from and its launcher), 2 hand over (0x1715: Plus Dash's 0x4287A0 marks,
+  none MES 0x1E7 with no view; the click until a right click or MES 0x1E8 (AP, default yes)
+  answered 1; u and the receiver both pay), 5 use (0x16A9: a broken pocket MES 0x1B8, else
+  the item command ovseg 9 0x91B, then a pocket left empty is cleared; no payment here), 6
+  recon (0x162F: 7E4:2BFA mode 12 with the pocket's round's range and penetration (ammo +4 /
+  +5), no climb and no AP inside; answered 0, the AP and a round), 7 set (0x1CCF: Plus Dash's
+  lay_explosive: MES 0x1E9 short; a mine round MES 0x1BD by 7E4:2672 and 10B2:48E; else the
+  mission's bomb rule through the far table DS:0xDA: −1 MES 0x1EA and the fuse list ovseg 7
+  0x1BC1(0x1EB, 1), −2 nothing, above 0x14 no fuse; the bomb list DS:0x4722). Each done pays
+  its AP (unsigned).
+- **The usable / mine flag** is PC-98 round byte +7 bit 7 (0x1102 / 0x1CCF read DS:0x533D):
+  `pc98_ammo_rec` now carries it to +8 bit 5, where Plus Dash keeps it (the pocket menu's
+  use / set rows).
+Emulated (`verify_pc98_p3 status`, the window, menus, boxes, clicks, fuse list, item command
+and bomb rule scripted): 383 / 0. Fixtures `adv_start` "status" (the state digest and the
+bomb list at the end); 7 of 9 planted bugs caught (the recon's range / penetration order and
+the loader's flag are left to the emulation: the marks rarely differ, the fixtures carry
+converted tables). In the battle scene (`battle.AdvStatusHooks`): Plus Dash's status window
+and menus, the pocket picker, the fuse list; the item command is not read (A15).
+
 ## 7. Next steps
 
 1. Still to name:

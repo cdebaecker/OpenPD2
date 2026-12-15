@@ -285,7 +285,7 @@ func _pc98_ammo_before(a: int, f: int) -> int:
 	if f == 7:
 		return ((rd.call(6) | rd.call(7) << 8) >> 5) & 0x1F
 	if f == 8:
-		return (rd.call(7) >> 2) & 15
+		return ((rd.call(7) >> 2) & 15) | (0x20 if rd.call(7) & 0x80 else 0)
 	return 0
 
 

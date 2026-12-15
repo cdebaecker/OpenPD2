@@ -1454,15 +1454,18 @@ static func _climb_pc98(w: Pd2World, g: int, h: int) -> void:
 
 ## 7E4:2BFA(u, 8, 0, &f), the search command's search (rules.search_cmd_pc98): the spotted
 ## units, or null (no map, cancelled).
-static func search_cmd_pc98(w: Pd2World, u: int, hooks: CmdHooks) -> Variant:
+static func search_cmd_pc98(w: Pd2World, u: int, hooks: CmdHooks, mode := 8, p := 0, flag: Array = []) -> Variant:
 	var up := w.pos(u)
 	var g := up.x + MAP * up.y
 	var h0 := w.H[g]
-	var climb := w.unit_class(u) >= 2
+	var climb := mode == 8 and w.unit_class(u) >= 2
 	if climb:
 		_climb_pc98(w, g, h0 + 6)
 	var out: Variant = null
 	var rp := Sight.recon_range(w, u)
+	if mode != 8:                                # (mode 12: the pocket's round, ammo +4 / +5)
+		var a := w.pocket_ammo(u, p)
+		rp = Vector2i(0, 0) if a == -1 else Vector2i(w.ammo(a, 4), w.ammo(a, 5))
 	var smap := Sight.search_map(w, up.x, up.y, rp.x, rp.y)
 	if smap != null:
 		var hexes := []
@@ -1470,19 +1473,22 @@ static func search_cmd_pc98(w: Pd2World, u: int, hooks: CmdHooks) -> Variant:
 			for lx in smap.w:
 				if smap.at(lx, ly) != 0xFF:
 					hexes.append(Vector2i(smap.x0 + lx, smap.y0 + ly))
-		for p in hexes:
-			MissionScripts.set_target_mark(w, p.x, p.y)
+		for q in hexes:
+			MissionScripts.set_target_mark(w, q.x, q.y)
 		hooks.view()
 		while true:
 			var a := Pd2World.s16(hooks.confirm(0x1C8, []))
 			if a == 0:
+				if not flag.is_empty():
+					flag[0] = 1
 				MissionScripts.clear_target_marks(w)
 				var side := 3 if w.is_enemy(u) else 0
-				for p in hexes:
-					Ai.set_view(w, p.x, p.y, side)
+				for q in hexes:
+					Ai.set_view(w, q.x, q.y, side)
 				out = Sight.spot_in_map(w, u, smap, 8)
-				Ai.spend_ap(w, u, search_cost(w, u))
-				w.setb(u, 4, (w.ub(u, 4) & 0xCF) | 0x30)
+				if mode == 8:
+					Ai.spend_ap(w, u, search_cost(w, u))
+					w.setb(u, 4, (w.ub(u, 4) & 0xCF) | 0x30)
 				hooks.map_done()
 				break
 			if a == -2:
@@ -1628,6 +1634,218 @@ static func carry_command_pc98(w: Pd2World, u: int, hooks: CmdHooks = null) -> v
 		Ai.spend_ap(w, u, cost)
 		break
 	hooks.view()
+
+
+# --- TACTICS3's machine status window (ovseg 7 0x1FF7) ------------------------------------
+
+## rules.StatusHooks: window(u, arg) (ovseg 6 0x924: a slot 0-3, a pocket 10+, -2), menu(rows)
+## a select window (5AC:A61; the rows [action, AP] or pockets; a row or -2), note_args /
+## ask_args (with the message's format arguments; a name as ["launcher" / "ammo", id]),
+## fuse() (ovseg 7 0x1BC1: a row or -2), use(u, p, ap) (ovseg 9 0x91B), place(u) (the
+## mission's bomb rule, DS:0xDA).
+class StatusHooks extends CmdHooks:
+	func window(_u: int, _arg: int) -> int:
+		return -2
+
+	func menu(_rows: Array) -> int:
+		return -2
+
+	func note_args(mes: int, _args: Array) -> void:
+		note(mes)
+
+	func ask_args(mes: int, _args: Array) -> int:
+		return ask(mes)
+
+	func fuse() -> int:
+		return -2
+
+	func use(_u: int, _p: int, _ap: int) -> void:
+		pass
+
+	func place(_u: int) -> int:
+		return -1
+
+
+static func _pocket_take(w: Pd2World, u: int, p: int) -> void:
+	w.setb(u, 0x1C + 2 * p, (w.ub(u, 0x1C + 2 * p) & 0xC0) | ((w.pocket_count(u, p) - 1) & 0x3F))
+	if w.pocket_count(u, p) == 0:
+		w.setb(u, 0x1B + 2 * p, 0xFF)
+
+
+## ovseg 7 0x1430 / 0x1469 (rules.magazine_pick_pc98)
+static func magazine_pick_pc98(w: Pd2World, u: int, s: int, kind: int, hooks: StatusHooks) -> int:
+	var pk := Ai.reload_pockets(w, u, s)
+	if pk.is_empty():
+		hooks.note_args(0x1D9, [])
+		return 0
+	var i := Pd2World.s16(hooks.menu(pk))
+	return Pockets.pick_magazine(w, u, s, -2 if i == -2 else int(pk[i]), kind == 1)
+
+
+## ovseg 7 0x14BB / 0x1575 (rules.drop_item_pc98)
+static func drop_item_pc98(w: Pd2World, u: int, item: int, mes: int, hooks: StatusHooks) -> int:
+	var nm := ["launcher", w.launcher_id(u, item)] if item < 10 else ["ammo", w.pocket_ammo(u, item - 10)]
+	if Pd2World.s16(hooks.ask_args(mes, nm)) != 1:
+		return 0
+	if item < 10:
+		w.setb(u, 0x1B + 2 * (w.ub(u, 0x10 + 2 * item) & 15), 0xFF)
+		w.setb(u, 0xF + 2 * item, 0xFF)
+	else:
+		w.setb(u, 0x1B + 2 * (item - 10), 0xFF)
+	return 1
+
+
+## ovseg 7 0x1715 (rules.hand_over_pc98): the receiver or -1
+static func hand_over_pc98(w: Pd2World, u: int, item: int, ap: int, hooks: StatusHooks) -> int:
+	if Pockets.hand_over_marks(w, u, item, ap).is_empty():
+		hooks.note_args(0x1E7, [])
+		return -1
+	hooks.view()
+	var got := -1
+	while true:
+		var c: Variant = hooks.click()
+		if c == null or not MissionScripts.target_mark_at(w, (c as Vector2i).x, (c as Vector2i).y):
+			MissionScripts.clear_target_marks(w)
+			break
+		var o := MissionScripts.occupant_raw(w, (c as Vector2i).x, (c as Vector2i).y)
+		if o == -1:
+			continue
+		if Pd2World.s16(hooks.ask_args(0x1E8, [ap])) == 1:
+			got = Pockets.hand_over_transfer(w, u, item, o)
+			MissionScripts.clear_target_marks(w)
+			break
+	hooks.view()
+	return got
+
+
+## ovseg 7 0x162F (rules.pocket_search_pc98): 1 once searched
+static func pocket_search_pc98(w: Pd2World, u: int, p: int, hooks: StatusHooks) -> int:
+	var flag := [0]
+	var found: Variant = search_cmd_pc98(w, u, hooks, 12, p, flag)
+	if found != null and not (found as Array).is_empty():
+		for k in found:
+			if w.is_enemy(k):
+				hooks.spotted(k)
+		hooks.view()
+	return flag[0]
+
+
+## ovseg 7 0x16A9 (rules.pocket_use_pc98)
+static func pocket_use_pc98(w: Pd2World, u: int, p: int, ap: int, hooks: StatusHooks) -> void:
+	if w.pocket_state(u, p) == 2:
+		hooks.note_args(0x1B8, [])
+		return
+	hooks.use(u, p, ap)
+	if w.pocket_count(u, p) == 0:
+		w.setb(u, 0x1B + 2 * p, 0xFF)
+
+
+## ovseg 7 0x1CCF (rules.lay_explosive_pc98): 1 when laid
+static func lay_explosive_pc98(w: Pd2World, u: int, p: int, ap: int, hooks: StatusHooks) -> int:
+	if w.sb(u, 0xE) < ap:
+		hooks.note_args(0x1E9, [ap])
+		return 0
+	var a := w.pocket_ammo(u, p)
+	if w.ammo(a, 8) & 0x20:
+		if Pd2World.s16(hooks.confirm(0x1BD, [ap])) != 0:
+			return 0
+		_pocket_take(w, u, p)
+		var up := w.pos(u)
+		w.F[up.x + MAP * up.y] |= (2 if w.sb(u, 0x36) > 2 else 1) << 6
+		return 1
+	var v := Pd2World.s16(hooks.place(u))
+	var b := w.bombs
+	if v == -1:
+		if Pd2World.s16(hooks.confirm(0x1EA, [ap])) != 0:
+			return 0
+		var f := Pd2World.s16(hooks.fuse())
+		if f == -2:
+			return 0
+		_pocket_take(w, u, p)
+		for i in 15:
+			if not w.on_map(Pd2World.s8(b[4 * i]), Pd2World.s8(b[4 * i + 1])):
+				b[4 * i] = w.ub(u, 9)
+				b[4 * i + 1] = w.ub(u, 10)
+				b[4 * i + 2] = (f + 1) & 0xFF
+				b[4 * i + 3] = 0xFF
+				break
+		w.bombs = b
+		return 1
+	if v == -2:
+		return 0
+	var f := -1
+	var flag := v - 0x14
+	if v <= 0x14:
+		f = Pd2World.s16(hooks.fuse())
+		flag = v
+	if f == -2:
+		return 0
+	_pocket_take(w, u, p)
+	for i in 15:
+		var x := Pd2World.s8(b[4 * i])
+		var y := Pd2World.s8(b[4 * i + 1])
+		if x == -1 or x < 0 or x > 0x47 - (y & 1) or y < 0 or y > 0x47:
+			b[4 * i] = w.ub(u, 9)
+			b[4 * i + 1] = w.ub(u, 10)
+			b[4 * i + 2] = 0xFF if f == -1 else (f + 1) & 0xFF
+			b[4 * i + 3] = flag & 0xFF
+			break
+	w.bombs = b
+	return 1
+
+
+## TACTICS3 ovseg 7 0x1FF7 (u, arg): the machine status window (rules.status_window_pc98)
+static func status_window_pc98(w: Pd2World, u: int, arg := 0, hooks: StatusHooks = null) -> void:
+	if hooks == null:
+		hooks = StatusHooks.new()
+	while true:
+		var k := Pd2World.s16(hooks.window(u, arg))
+		if k == -2:
+			return
+		var rows: Array
+		if k < 4:
+			if (w.ub(u, 1) >> 6) & 3 == 2 and w.ub(u, 2) & 3 == 2:
+				hooks.note_args(0x1B9, [])
+				continue
+			rows = Pockets.slot_menu(w, u, k, false)
+		else:
+			if Ai.manipulator_state(w, u) == 2:
+				hooks.note_args(0x1B9, [])
+				continue
+			rows = Pockets.pocket_menu(w, u, k - 10)
+		if w.fault != "" or rows.is_empty():
+			if w.fault != "":
+				return
+			continue
+		var i := Pd2World.s16(hooks.menu(rows))
+		if i == -2:
+			continue
+		var act: int = rows[i][0]
+		var ap: int = rows[i][1]
+		if w.sb(u, 0xE) < ap:
+			hooks.short_ap(ap)
+			continue
+		var paid := 0
+		match act:
+			0, 1:
+				paid = magazine_pick_pc98(w, u, k, act, hooks)
+			2:
+				var o := hand_over_pc98(w, u, k, ap, hooks)
+				if o != -1:
+					Ai.spend_ap(w, u, ap)
+					Ai.spend_ap(w, o, ap)
+			3, 4:
+				paid = drop_item_pc98(w, u, k, 0x1B6 if act == 3 else 0x1B7, hooks)
+			5:
+				pocket_use_pc98(w, u, k - 10, ap, hooks)
+			6:
+				if pocket_search_pc98(w, u, k - 10, hooks):
+					Ai.spend_ap(w, u, ap)
+					_pocket_take(w, u, k - 10)
+			7:
+				paid = lay_explosive_pc98(w, u, k - 10, ap, hooks)
+		if paid:
+			Ai.spend_ap(w, u, ap)
 
 
 # --- the player's move command (unit_command_menu 0x4EE8D0, entries 0-2) ---------------

@@ -1053,8 +1053,8 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func support(_u: int) -> void:
 		_not_read()
 
-	func status(_u: int) -> void:
-		_not_read()
+	func status(u: int) -> void:
+		Action.status_window_pc98(w, u, 1, battle.adv_status_hooks())
 
 	func search(u: int) -> void:
 		Action.search_command_pc98(w, u, battle.adv_cmd_hooks())
@@ -1230,6 +1230,96 @@ func adv_cmd_hooks() -> AdvCmdHooks:
 	var hk := AdvCmdHooks.new()
 	hk.battle = self
 	hk.w = adv_tactics_w
+	return hk
+
+
+class AdvStatusHooks extends Action.StatusHooks:
+	## ovseg 7 0x1FF7's windows in the battle scene (the session's worker thread): the status
+	## window (ovseg 6 0x924, as Plus Dash's), the select windows (5AC:A61: the slot / pocket
+	## menus, the pocket picker), the boxes with their names and AP, the fuse list (ovseg 7
+	## 0x1BC1, as Plus Dash's 0x429200), the mission's bomb rule (DS:0xDA: AdvScripts "place");
+	## the item command (ovseg 9 0x91B) not read yet. The rest as AdvCmdHooks.
+	var battle
+	var w: Pd2World
+	var cmd
+	var u := -1
+	var slot := 0
+
+	func window(uu: int, _arg: int) -> int:
+		u = uu
+		var rs: Array = MachineStatus.rows(battle, uu)
+		if rs.is_empty():
+			return -2
+		var v: int = battle.ask_status(uu, rs)
+		if v >= 0:
+			slot = v
+		return v
+
+	func menu(rows: Array) -> int:
+		if not rows.is_empty() and rows[0] is Array:
+			var t: String = battle.uif("UI_SLOT", [slot + 1]) if slot < 4 else battle.uif("UI_POCKET", [slot - 9])
+			var i: int = battle._menu_pick(t, rows)
+			return -2 if i < 0 else i
+		var p: int = battle.magazine_table(u, slot)
+		var i2 := rows.find(p)
+		return -2 if i2 < 0 else i2
+
+	func note_args(mes: int, args: Array) -> void:
+		battle.call_deferred("note_box", battle.msg(mes, args))
+
+	func ask_args(mes: int, args: Array) -> int:
+		if args.size() == 2 and args[0] is String:
+			var t: Dictionary = GameData.tables(battle.campaign).get("launcher_names" if args[0] == "launcher" else "ammo_names", {})
+			return 1 if battle.ask_box(battle.msg(mes, [str(t.get(str(args[1]), ""))]), false) else 0
+		return 1 if battle.ask_box(battle.msg(mes, args), mes == 0x1E8) else 0
+
+	func fuse() -> int:
+		var opts := []
+		for i in 24:
+			opts.append([GameData.exe_text(battle.campaign, 0x514240, [(1 + i) * 5]), i])
+		opts.append(["", -2])
+		var a: Variant = battle.ask_choice(battle.msg(0x1EB), opts, 0, "fuse")
+		return int(a) if a is int else -2
+
+	func use(_u: int, _p: int, _ap: int) -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+	func place(uu: int) -> int:
+		var m: int = battle.adv_tactics_hooks.m
+		if m == 0:
+			return -1
+		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "place", AdvScripts.Hooks.new(), uu))
+
+	func short_ap(ap: int) -> void:
+		cmd.short_ap(ap)
+
+	func confirm(mes: int, args: Array) -> int:
+		return cmd.confirm(mes, args)
+
+	func click() -> Variant:
+		return cmd.click()
+
+	func look() -> void:
+		cmd.look()
+
+	func scroll(x: int, y: int) -> void:
+		cmd.scroll(x, y)
+
+	func view() -> void:
+		cmd.view()
+
+	func map_done() -> void:
+		cmd.map_done()
+
+	func spotted(k: int) -> void:
+		cmd.spotted(k)
+
+
+func adv_status_hooks() -> AdvStatusHooks:
+	var hk := AdvStatusHooks.new()
+	hk.battle = self
+	hk.w = adv_tactics_w
+	hk.cmd = adv_cmd_hooks()
 	return hk
 
 
@@ -1579,8 +1669,8 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 	func ov7_2235() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 
-	func ov7_1ff7(_u: int, _mode: int) -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+	func ov7_1ff7(u: int, mode: int) -> void:
+		Action.status_window_pc98(battle.adv_tactics_w, u, mode, battle.adv_status_hooks())
 
 	func ov18_186() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))

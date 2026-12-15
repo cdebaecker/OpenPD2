@@ -2543,12 +2543,12 @@ static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launch
 
 
 ## A PC-98 round record (11 B) in the 12-byte layout the battle rules read (rules.pc98_ammo_rec):
-## +0..+7 as they are, the warhead (+7 bits 2-5) also at +8 bits 0-3, the reload AP (word +6
-## bits 5-9) at +7 bits 0-4.
+## +0..+7 as they are, the warhead (+7 bits 2-5) also at +8 bits 0-3 and the usable / mine flag
+## (+7 bit 7) at +8 bit 5, the reload AP (word +6 bits 5-9) at +7 bits 0-4.
 static func pc98_ammo_rec(rec: PackedByteArray) -> PackedByteArray:
 	var r := rec.slice(0, 8)
 	r.resize(12)
-	r[8] = (rec[7] >> 2) & 15
+	r[8] = ((rec[7] >> 2) & 15) | (0x20 if rec[7] & 0x80 else 0)   # (+7 bit 7: usable / mine)
 	r[7] = ((rec[6] | rec[7] << 8) >> 5) & 0x1F
 	return r
 
