@@ -225,7 +225,10 @@ func _adv_name(k: String, ja: String) -> String:
 			d = d[0 if parts[2] == "given" else 1] if d is Array and d.size() > 1 else ""
 		if d is String and d == ja:
 			var key := "%s.%s" % [parts[0], str(j)] + ("." + parts[2] if parts[0] == "crew" else "")
-			var t2 := _translated("names", key)
+			# as _named looks Plus Dash's names up: its own row first, then the shared one
+			var t2 := _translated("names", "dash." + key)
+			if t2 == "":
+				t2 = _translated("names", key)
 			return t2 if t2 != "" else ja
 	return ja
 
