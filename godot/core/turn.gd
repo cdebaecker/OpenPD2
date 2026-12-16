@@ -449,7 +449,8 @@ class LoopHooks extends StartHooks:
 ## window (MES 0x1BC lines): the line picked or -2; center(x, y) res CAE:A4A; view(x, y) res
 ## CAE:678; confirm(mes, default) 5AC:492: 1 for yes; briefing() MES 0x1A2 in ovseg 18
 ## 0xDFC's window; system_menu() ovseg 2 0x165E; info(u) ovseg 10 0x957 (MES 0x1E2);
-## ov6_1544(), ov7_2235(), ov7_1ff7(u, mode), ov18_186() not read yet; idle() res 5AC:7D9.
+## ov7_2235() the search / conceal all (Action.all_command_pc98), ov7_1ff7(u, mode) the
+## status window; ov6_1544(), ov18_186() not read yet; idle() res 5AC:7D9.
 class PlayerTurnHooks:
 	func input() -> Array:
 		return [0x13, 0, 0]

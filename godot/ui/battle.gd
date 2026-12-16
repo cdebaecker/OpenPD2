@@ -1174,7 +1174,7 @@ class AdvStepHooks extends AiHooks:
 		battle.call_deferred("note_box", battle.msg(0x1C7))
 
 
-class AdvCmdHooks extends Action.CmdHooks:
+class AdvCmdHooks extends Action.AllHooks:
 	## ovseg 7 0x807 / 0x8B0 / 0x98F / 0xBC0's windows in the battle scene (the session's
 	## worker thread): the notes (5AC:5F5; 0x7E2: MES 0x1AE), the prompt 7E4:2672 (its first
 	## choice 0, the second looks at the map and asks again, a right click -2, as Plus Dash's
@@ -1183,6 +1183,12 @@ class AdvCmdHooks extends Action.CmdHooks:
 	## the redraws.
 	var battle
 	var w: Pd2World
+
+	func menu() -> int:
+		## ovseg 7 0x2235's window at the mouse (5AC:A61 on DS:0x8BCE's two rows, search and
+		## conceal): the row, a right click -2
+		var a: Variant = battle.ask_choice("", [[battle.ui("UI_SEARCH"), 0], [battle.ui("UI_CONCEAL"), 1]], -2)
+		return int(a) if a is int else -2
 
 	func note(mes: int) -> void:
 		battle.call_deferred("note_box", battle.msg(mes))
@@ -1667,7 +1673,7 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 
 	func ov7_2235() -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+		Action.all_command_pc98(battle.adv_tactics_w, battle.adv_cmd_hooks())
 
 	func ov7_1ff7(u: int, mode: int) -> void:
 		Action.status_window_pc98(battle.adv_tactics_w, u, mode, battle.adv_status_hooks())

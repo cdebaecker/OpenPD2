@@ -4774,7 +4774,7 @@ buttons; it scrolls the view itself and turns a map click into a hex). Its jump 
   0: its command session. **No in‑play test** here, unlike −2.
 - 0xD: the unit list (ovseg 1 0x344, below); 0xE: ovseg 6 0x1544. These four return 0 when
   the end code (DS:0x48F3, the block's +0xF2) is set after them; no other command looks.
-- 0xF: ovseg 18 0x186, then res 144E:21D. 0x12: ovseg 7 0x2235. 0x14: the operation's
+- 0xF: ovseg 18 0x186, then res 144E:21D. 0x12: ovseg 7 0x2235 (search / conceal all, below). 0x14: the operation's
   briefing (WMES 0x1A2) in ovseg 18 0xDFC's text window.
 - 0x10 / 0x11 / 0x13: a yes / no box (5AC:492) on WMES 0x1DE "withdraw from the
   battlefield", 0x1DF "quit the game" (default no) and 0x1E0 "end the turn" (default yes);
@@ -4792,8 +4792,7 @@ buttons; it scrolls the view itself and turns a map click into a hex). Its jump 
   cycle* (0x344): each unit picked is centred (res CAE:A4A) and gets its command session,
   until a right click or the end code. A line whose copy fails (res 0:3767, out of memory)
   ends the list with res 5AC:2 and unit 0 (not reached in the tests).
-- Not read yet: ovseg 6 0x1544, ovseg 7 0x2235 (WMES 0x1B0: required / current AP, terrain
-  defence, conceal or cancel), ovseg 7 0x1FF7 (WMES 0x1B9: both arms broken), ovseg 18 0x186.
+- Not read yet: ovseg 6 0x1544, ovseg 18 0x186.
 - Emulated: `verify_pc98_p3 player` (0x913, 0x344 and 0x0 real; the screen's command, the
   pick, the command session and the other handlers scripted, each able to set the end
   code; 300 cases: 290 agree, 0 differ, 10 skipped where a scripted list answer points past
@@ -5062,6 +5061,29 @@ searches differs. Fixtures `adv_start` "cmds" (a state digest at the end: the fi
 no world); 7 of 8 planted bugs caught (the climb limit is left to the emulation). In the
 battle scene (`battle.AdvCmdHooks`): the prompt with its three answers as Plus Dash's
 0x47EBE0, the box, the click on the marks, the look (any hex until a right click).
+
+**Search all and conceal all** (TACTICS3 ovseg 7 0x2235, the player turn's code 0x12;
+`all_command_pc98`, `search_all_pc98`, `conceal_all_pc98`, Action's): a two-row window at the
+mouse (5AC:A61 on DS:0x8BCE's rows "search" and "conceal"); row 0 runs ovseg 2 0xBFE(2), row 1
+the conceal pass, any other answer nothing.
+- **Search all** (ovseg 2 0xBFE with mode 1 or 2; mode 0 is the turn's recon pass): units
+  0–253 in order whose side equals the phase byte DS:0x9AC1 — mode 2 takes the status +0x36
+  (signed) with 3 and up as 3, so sides 1–2 never match a phase of 0 or 3; mode 1 takes 0 or
+  3 — in play (ovseg 2 0x928) with search_cost AP (signed, 7E4:FA8): the hex flashed
+  (10B2:15D mark, CAE:A4A centre, 10B2:18C clear: a mark already on that hex is gone too),
+  then 7E4:2BFA mode 8, the search command's own search with its MES 0x1C8 box; when it spots
+  units, each of status 3+ gets MES 0x1C7's window (7E4:2589) and the view is redrawn. No
+  0x7E2 for a short unit: it is passed over.
+- **Conceal all**: units 0–39 of status 0 exactly (7E4:15F0), in play, with the cost (6, 3 with
+  crew +8 bit 3) in AP (signed) and not concealed: the hex flashed, MES 0x1B0 (cost, AP, cover)
+  by 7E4:2672, 0 conceals (C67:8E) and pays (unsigned). Short or concealed units are passed
+  over without MES 0x1AE / 0x1AF. Then the view (CAE:678(0, 0)).
+Emulated (`verify_pc98_p3 all`, the window and boxes scripted, the marks at each view):
+300 cases, 252 agree, 0 differ, 48 skipped (the random worlds' pockets past the 12 slots stop
+the model's recon range). Fixtures `adv_start` "all"; 6 of 7 planted bugs caught (a friend in
+the spotted list cannot happen: the spotting lists the other side). In the battle scene
+(`battle.AdvCmdHooks.menu`, the turn's `ov7_2235`): the two rows as UI_SEARCH / UI_CONCEAL, a
+right click nothing.
 
 **The machine status window** (TACTICS3 ovseg 7 0x1FF7(u, arg): the session's entry 7 with
 arg 1, the player turn's own-unit pick 0x1D with 0; `status_window_pc98`, Action's): Plus

@@ -1537,6 +1537,74 @@ static func conceal_command_pc98(w: Pd2World, u: int, quiet := 0, hooks: CmdHook
 		Ai.spend_ap(w, u, cost)
 
 
+## all_command_pc98's hooks: CmdHooks and the window at the mouse (5AC:A61: 0 search all,
+## 1 conceal all, else nothing).
+class AllHooks extends CmdHooks:
+	func menu() -> int:
+		return -2
+
+
+## 10B2:15D, CAE:A4A, 10B2:18C at a unit's hex: marked, centred, the mark cleared.
+static func _flash_unit_hex(w: Pd2World, x: int, y: int, hooks: CmdHooks) -> void:
+	MissionScripts.set_target_mark(w, x, y)
+	hooks.scroll(x, y)
+	if w.on_map(x, y):
+		w.F[x + MAP * y] &= 0xFD
+
+
+## TACTICS3 ovseg 2 0xBFE(mode), modes 1 / 2 (rules.search_all_pc98): every unit 0-253 of
+## the phase's side, in play, with the search cost, searches (search_cmd_pc98).
+static func search_all_pc98(w: Pd2World, mode: int, phase: int, hooks: CmdHooks) -> void:
+	for u in mini(254, w.n_units):
+		var s := w.sb(u, 0x36)
+		if mode == 2:
+			s = 3 if s >= 3 else s
+		else:
+			s = 3 if s >= 3 else 0
+		if s != phase or not w.active(u):
+			continue
+		if w.sb(u, 0xE) < search_cost(w, u):
+			continue
+		var up := w.pos(u)
+		_flash_unit_hex(w, up.x, up.y, hooks)
+		var found: Variant = search_cmd_pc98(w, u, hooks)
+		if found == null or (found as Array).is_empty():
+			continue
+		for k in found:
+			if w.is_enemy(k):
+				hooks.spotted(k)
+		hooks.view()
+
+
+## TACTICS3 ovseg 7 0x2235's second row (rules.conceal_all_pc98): units 0-39 of status 0,
+## in play, with the cost and not concealed, each asked MES 0x1B0; then the view.
+static func conceal_all_pc98(w: Pd2World, hooks: CmdHooks) -> void:
+	for u in mini(40, w.n_units):
+		if w.ub(u, 0x36) != 0 or not w.active(u):
+			continue
+		var cost := 3 if (w.ucrew(u, 8) >> 3) & 1 else 6
+		if w.sb(u, 0xE) < cost or w.ub(u, 0) & 0x20:
+			continue
+		var up := w.pos(u)
+		_flash_unit_hex(w, up.x, up.y, hooks)
+		var cover := Pd2World.s8(w.cover_at(w.unit_class(u), up.x, up.y))
+		if Pd2World.s16(hooks.confirm(0x1B0, [cost, w.sb(u, 0xE), cover])) == 0:
+			w.setb(u, 0, w.ub(u, 0) | 0x20)
+			Ai.spend_ap(w, u, cost)
+	hooks.view()
+
+
+## TACTICS3 ovseg 7 0x2235, the player turn's code 0x12 (rules.all_command_pc98).
+static func all_command_pc98(w: Pd2World, hooks: AllHooks = null, phase := 0) -> void:
+	if hooks == null:
+		hooks = AllHooks.new()
+	var a := Pd2World.s16(hooks.menu())
+	if a == 0:
+		search_all_pc98(w, 2, phase, hooks)
+	elif a == 1:
+		conceal_all_pc98(w, hooks)
+
+
 ## TACTICS3 ovseg 7 0x98F (rules.release_command_pc98).
 static func release_command_pc98(w: Pd2World, u: int, hooks: CmdHooks = null) -> void:
 	if hooks == null:
