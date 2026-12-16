@@ -780,8 +780,8 @@ var adv_tactics_debug := 0
 
 
 func _adv_battle_start() -> int:
-	## TACTICSn 1476:0 for a new battle up to its turn loop: the debug word (the port has none of
-	## its files: 0), DS:0x48F3 = 0, the map load (the mission's S / M / H: TACTICS' tables pick
+	## TACTICSn 1476:0 for a new battle up to its turn loop: the debug word (its files read on
+	## user://adv, _adv_debug_files), DS:0x48F3 = 0, the map load (the mission's S / M / H: TACTICS' tables pick
 	## the import's chunks, RULES 6.4), then Turn.battle_start_pc98 with the mission's hooks and
 	## the big passes' models. The windows are not drawn yet (the turn loop is not ported).
 	adv_tactics_w = GameData.adv_tactics_world(campaign, adv_tactics_ds)
@@ -794,13 +794,15 @@ func _adv_battle_start() -> int:
 	Turn.map_load_pc98(tw, doc.S, doc.M, doc.H)
 	# TACTICS3's random state is DS:0x4891, the block's +0x90: the save's, carried on
 	var trng := Pd2Random.new(tw.ds[0x90] | tw.ds[0x91] << 8, true)
-	var debug := Turn.tactics_debug()
+	var df := _adv_debug_files()
+	var debug: int = df[0]
 	tw.adv_easy = debug & 2 != 0                  # (the easy option: DS:0x9ABF bit 1)
 	var hk := AdvStartHooks.new()
 	hk.w = tw
 	hk.rng = trng
 	hk.m = m if campaign == "adv3" else 0
 	hk.debug = debug
+	hk.si = df[1]
 	var flight := adv_tactics_ds[0x8FEE]          # a byte (1476:F2: cmp byte [0x8FEE], 1)
 	var sel := adv_tactics_ds[0x8E7D] | adv_tactics_ds[0x8E7E] << 8
 	var ec: int
@@ -1068,8 +1070,15 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func release(u: int) -> void:
 		Action.release_command_pc98(w, u, battle.adv_cmd_hooks())
 
-	func debug_cmd(_u: int) -> void:
-		_not_read()
+	func debug_cmd(u: int) -> void:
+		## ovseg 7 0x249D, the secret shop (Action.shop_pc98): the debug word it returns kept
+		var hk := AdvShopHooks.new()
+		hk.battle = battle
+		var d := Action.shop_pc98(w, u, battle.adv_tactics_debug, battle.adv_tactics_rng,
+				battle.adv_tactics_ds[0x143], hk)
+		battle.adv_tactics_debug = d
+		battle.adv_tactics_hooks.debug = d
+		battle.call_deferred("_adv_redraw")
 
 	func mission_menu(u: int) -> int:
 		var m: int = battle.adv_tactics_hooks.m
@@ -1230,6 +1239,95 @@ class AdvCmdHooks extends Action.AllHooks:
 		var p := w.pos(k)
 		battle.call_deferred("scroll_to_hex", p.x, p.y)
 		battle.call_deferred("note_box", battle.msg(0x1C7))
+
+
+class AdvShopHooks extends Action.ShopHooks:
+	## ovseg 7 0x249D's window in the battle scene (the session's worker thread): a text
+	## ending in "@" waits for a key (a box with OK), the others head the next list; the
+	## lists at the cursor (5AC:A61) with the original rows: AP15 / AP20 / AP 0 / face / AP15 /
+	## AP20 / AP35 / "" (DS:0x8BFE), the tunes (DS:0x8BD2), the mounts (DS:0x8C0E), the skills
+	## (DS:0x8C16), the rounds (%14s), launchers and rounds (%14s %14s), machines (%16s); the
+	## box 5AC:492; MES 0x1AE. The PC-98 music is not played by the port yet (as the battle's).
+	var battle
+	var head := ""
+
+	func _raw_wait(mes: int) -> bool:
+		return GameData.battle_raw(battle.campaign, mes).ends_with("@")
+
+	func _name(key: String, i: int) -> String:
+		var t: Variant = GameData.tables(battle.campaign).get(key, {})
+		if t is Array:
+			return str(t[i]) if i >= 0 and i < t.size() else ""
+		return str(t.get(str(i), ""))
+
+	func say(mes: int, args: Array = []) -> void:
+		var a := args
+		if mes == 0x219 and args.size() == 1:
+			var cn: Array = GameData.tables(battle.campaign).crew_names
+			var k: int = args[0]
+			a = [str(cn[k][0]) if k >= 0 and k < cn.size() and cn[k] is Array else ""]
+		var t: String = battle.msg(mes, a)
+		if _raw_wait(mes):
+			battle.ask_choice(t, [[battle.ui("UI_OK"), 0]], 0)
+		else:
+			head = t
+
+	func clear() -> void:
+		head = ""
+
+	func close() -> void:
+		head = ""
+
+	func menu(kind: String, values: Array) -> int:
+		var opts := []
+		for i in values.size():
+			var v: Variant = values[i]
+			var label := ""
+			match kind:
+				"shop":
+					label = ["AP15", "AP20", "AP 0", battle.ui("UI_SHOP_FACE"), "AP15", "AP20", "AP35", ""][int(v)]
+				"music":
+					label = battle.ui("UI_SHOP_MUSIC_%d" % int(v))
+				"mounts":
+					label = battle.ui("UI_MOUNT_%d" % int(v))
+				"skills":
+					label = battle.ui(["UI_SEARCH", "UI_CONCEAL", "UI_SKILL_ENGINEER", "UI_SKILL_COMMS"][int(v)])
+				"items":
+					label = "%14s" % _name("ammo_names", int(v))
+				"weapons":
+					label = "%14s %14s" % [_name("launcher_names", int(v[0])), _name("ammo_names", int(v[1]))]
+				"machines":
+					label = "%16s" % _name("machine_names", int(v))
+			opts.append([label, i])
+		var a: Variant = battle.ask_choice(head, opts, -2)
+		return int(a) if a is int else -2
+
+	func short_ap(ap: int) -> void:
+		battle.ask_choice(battle.msg(0x1AE, [ap]), [[battle.ui("UI_OK"), 0]], 0)
+
+	func ask(mes: int) -> int:
+		return 1 if battle.ask_box(battle.msg(mes), false) else 0
+
+
+const ADV_SHOP_FILE := "\u304A\u5E97"                                          # DS:0x8829
+const ADV_KANA_FILE := "\uFF7C\uFF99\uFF8A\uFF9E\uFF70\uFF85\uFF72\uFF82"     # DS:0x61FE
+
+
+func _adv_debug_files() -> Array:
+	## 1476:0's three fopen on user://adv (RULES §6.4): tac_sys.bin's first word & 0xE111 (a
+	## file shorter than 2 bytes leaves fread's local as it was: the engine takes its missing
+	## bytes as 0, RULES 5.23), | 8 with DS:0x61FE's half-width kana name, | 0x800 with
+	## DS:0x8829's (the shop, SJIS 82 A8 93 58; the names as Unicode escapes). Each
+	## file is closed again, so the third fopen's FILE pointer, left in SI for the AI turn, is
+	## the first free stream: DS:0x9700 (Turbo C's table DS:0x96B0, 16 B, the five standard
+	## streams before it); 0 without the file. Returns [debug word, SI].
+	var disk := SaveFiles.adv_disk()
+	var ts := -1
+	if disk.has(Brief3.TAC_SYS):
+		var b: PackedByteArray = disk[Brief3.TAC_SYS].data
+		ts = (b[0] if b.size() > 0 else 0) | ((b[1] if b.size() > 1 else 0) << 8)
+	var mark := disk.has(ADV_SHOP_FILE)
+	return [Turn.tactics_debug(ts, disk.has(ADV_KANA_FILE), mark), 0x9700 if mark else 0]
 
 
 func adv_cmd_hooks() -> AdvCmdHooks:
@@ -1689,6 +1787,7 @@ class AdvStartHooks extends Turn.LoopHooks:
 	var rng: Pd2Random
 	var m := 0
 	var debug := 0
+	var si := 0                         # 1476:73's SI, the third debug file's fopen (AiTurn's)
 	var battle = null                   # the scene, once the turn loop runs in it
 
 	## ovseg 1 0x913 with the scene's screen (none: 0xC0, the loop's end)
@@ -1741,7 +1840,7 @@ class AdvStartHooks extends Turn.LoopHooks:
 		var undefined := []
 		var ah := AdvAiHooks.new(w, bool(debug & 2), rng)
 		ah.battle = battle
-		AiTurn.run_pc98(w, rng, ah, w.ds8(0x50ADF1), false, undefined)
+		AiTurn.run_pc98(w, rng, ah, w.ds8(0x50ADF1), false, undefined, si)
 		if undefined.size():
 			print("AI turn: order left undefined for units ", undefined)
 

@@ -3544,8 +3544,9 @@ rolls or unusual play, **N** reachable in normal play. Then:
   thinking bar (0x69) writes them last: the turn's SI and the unit's record pointer
   (watched under emulation, every dispatch). SI is the battle's `mov si, ax` at 1476:73,
   the `fopen` of the third debug file (DS:0x8829): 0 when the file is absent, otherwise
-  a C runtime FILE pointer, so OS‑dependent. The port has no debug files: SI = 0
-  (`rules.AI_TURN_SI_PC98`). DI, read only before the first unit, is the turn window's
+  a C runtime FILE pointer: the first free stream, DS:0x9700 (§6.4 "The debug word"). The
+  port: 0, or 0x9700 when its disk has the file (`rules.AI_TURN_SI_PC98`, the loop hooks'
+  `si`). DI, read only before the first unit, is the turn window's
   near‑heap record (5AC:954 at 1476:1A0), never 0–4; the stand‑in 0xD000 behaves the
   same. On the fire point the words are the previous member's (above); after orders 1–9
   they are those orders' locals, not modelled: the engine ends that unit's order and
@@ -3635,6 +3636,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 | P14 | the battle end (TACTICS 1420:339) | the sensor clear runs 42 entries; the last five bytes are the block's +0..+4 (the free pilots) | N (every end but 0xC0) | the clear stops at the list's end |
 | P15 | the move entries' map (TACTICS ovseg 0 0x41A via 0x751) | a negative AP: the box no longer holds the unit; its start cell is written outside the block | R (a negative AP) | no map: the move entry does nothing |
+| P17 | the secret shop's items row (TACTICS3 ovseg 2 0x1A2F via ovseg 7 0x249D) | a slot with a launcher fed from pocket 13–15 marks its 12‑word table past its end: 13 the unit's record pointer (the machine read from DS:0xD on), 14 the saved BP, 15 the return address (12 is the count, zeroed after: harmless) | N (needs the debug word's 0x20, never set; pocket numbers 0–11) | the mark skipped |
 | P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4626,7 +4628,13 @@ the eighth unreachable):
 - *The debug word* DS:0x9ABF: `tac_sys.bin`'s first word & 0xE111 (no file: 0), | 8 if the
   half-width kana file "ｼﾙﾊﾞｰﾅｲﾂ" opens, | 0x800 if "お店" opens. Plus Dash's bits 1 (easy),
   5 and 7 (the whole map seen) are masked out: **the PC-98 battle never has them**. The port
-  has none of the files (0).
+  reads the three on its disk user://adv (`battle._adv_debug_files`): `TAC_SYS.BIN`, and the
+  files named by DS:0x61FE (half-width kana) and DS:0x8829 (お店, SJIS 82 A8 93 58). A
+  `TAC_SYS.BIN` shorter than 2 bytes leaves fread's local as it was (stack, 5.23): the engine
+  takes the missing bytes as 0. Each file is closed again (0:23B1), so the third fopen's
+  pointer, kept in SI for the AI turn, is the first free stream of Turbo C's table DS:0x96B0
+  (16 B a FILE, slots 0–4 the standard streams): **DS:0x9700 with お店**, 0 without (assuming
+  no stream is left open before 1476:0: TACTICS' start before it is not read for this).
 - *The map load* (ovseg 2 0x134): the chunk k = (DS:0x488F − 1) / 7 · 7 + DS:0x143 picks
   MISSON?D.PCK's chunks through five 19-byte tables (C 0x8929, P 0x893C, M and H 0x894F,
   S 0x8962). S's 0x3D0 bytes are copied over the terrain record, M is the tiles, H the
@@ -4812,7 +4820,7 @@ taken as the first entry, once) and its entry.
   the mission's menu hook's answer (DS:0x9A table). Plus Dash's port read the unit's own crew
   for these digits; corrected (its labels only).
 - −2 (a right click): with the debug word's 0x20 or 0x800 and the unit on tile 0xFE, WMES
-  0x1FD (default no), yes: ovseg 7 0x249D. The session ends.
+  0x1FD (default no), yes: ovseg 7 0x249D (the secret shop, below). The session ends.
 - 0–2, the moves: manipulators broken (7E4:14EF = 2) while carrying: note 0x1DA; movement
   gear broken: note 0x1DB (both as Plus Dash's `move_refusal`). Else the move map (ovseg 0
   0x751) and a hex (7E4:4D8 in its map mode; a right click clears the marks and the view).
@@ -5084,6 +5092,56 @@ the model's recon range). Fixtures `adv_start` "all"; 6 of 7 planted bugs caught
 the spotted list cannot happen: the spotting lists the other side). In the battle scene
 (`battle.AdvCmdHooks.menu`, the turn's `ov7_2235`): the two rows as UI_SEARCH / UI_CONCEAL, a
 right click nothing.
+
+**The secret shop** (秘密の店; TACTICS3 ovseg 7 0x249D(u), from the command session's right
+click on tile 0xFE with the debug word's 0x20 or 0x800; `shop_pc98`, Action's). A window
+(5AC:954) with WMES 0x1BA, then a list at the cursor (5AC:A61) of **8 rows with 0x20, 4 with
+0x800** (0x800 wins): AP15 / AP20 / AP 0 / 顔 / AP15 / AP20 / AP35 / "" (DS:0x8BFE). 0x20 is
+never set (tac_sys.bin's mask, the system menu's toggles), so **rows 4–7 are dead code**. AP
+checks are signed (short: ovseg 7 0x7E2), payments 7E4:1551.
+- **0 refill** (15): every pocket holding a round (not −1) gets the round's +0 as its count
+  (& 0x3F, 7E4:148A); paid; no message.
+- **1 repair** (20): paid, +0xD = 100, the damage cleared (ovseg 7 0x243F: +1 = 0, +2's low
+  nibble, slots' +0x10 + 2k bits 4–5 for k 0–5, pockets' +0x1C + 2p bits 6–7), the window's
+  text cleared (0x2420) and WMES 0x1BE.
+- **2 music** (0): WMES 0x216, then the 11 tunes (DS:0x8BD2, ids DS:0x8BE8: 1–8, 0xB, 0xA, 9)
+  until a right click; a tune other than the one playing stops the music (1029:6CB) and plays
+  it (1029:521). Then the battle's tune (DS:0x879C at (DS:0x488F − 1) / 7) again if it is not
+  the last played. **Slip:** for mission 7 with that index 1 the shop takes index 4 (0) as
+  the one playing when it opens but restores index 3 (the tune the battle plays), so any
+  pick there restarts the music.
+- **3 face**: MES 0x1FB ("loaders", debug bit 0 set) or 0x1FC ("characters") by 5AC:492; 1
+  flips the debug word's bit 0.
+- **4 items** (15): the rounds 0–95 with +7 bit 7, or bit 6 and a kind (bits 2–5) of 10–14,
+  then the rounds (+0xA–0xC, not 0xFF) of the launchers in slots 0–3 that take magazines
+  (+9 bit 0), repeats kept ("%14s" rows). One picked: ovseg 2 0x1A2F(u, round, 1): the
+  pockets fed by a slot with a launcher (7E4:121F) are skipped and the other loaded pockets
+  counted; at the machine's +0x17 or more: 1 (nothing paid); else the first pocket 0–11 with
+  round −1, fed or not, gets the round, its +0 as count and state 0, and it is paid. **P17**
+  for a feed number 13–15.
+- **5 weapons** (20): the mounts 右肩 / 左肩 / 右腕 / 左腕 (DS:0x8C0E), then every launcher whose
+  +0 word shares a bit with the machine's mount word (+0xB + 2k; read for −2 too, before the
+  test) with each of its rounds (+0xA–0xC, not 0xFF, the second not when it equals the
+  first; "%14s %14s"). One picked into an empty slot (7E4:D7A = −1; else nothing): ovseg 2
+  0x1B2F: the slot gets the launcher and state 0, the first pocket with round −1 becomes its
+  feed with the round, state 0 and the round's +0 as count (none: the old feed number stays);
+  paid. A right click or an empty list frees nothing (the rows' strings leak).
+- **6 machines** (35): machines 0–30 of class 0 or 6–9 ("%16s"). One picked: the damage
+  cleared, +0xC = it, +0xD = 100, paid, slots 0–3 emptied (launcher 0xFF, state 0) and every
+  pocket emptied (round 0xFF, byte +0x1C + 2p = 0).
+- **7 skills** (free): WMES 0x217, then 索敵 / 隠蔽 / 工兵 / 通信 (DS:0x8C16) for the crew at
+  +0xB (DS:0x23A + 16c; −1 the stock's last 16 bytes): a skill it lacks (+8 bit 0 / 3 / 1 / 2)
+  is set; then WMES 0x218 and, for a crew whose +0 is 0, 4, 6 or 7 (DS:0x5756's ﾊｰﾃﾞｨ, ﾌｧﾝ,
+  ｱﾘｽ, ｾﾙﾏ), WMES 0x219 with the name and nothing taken; else (crew −1 counts as 1) one of
+  +0xA–0xD by random(4) is halved (C's / 2, toward 0). A skill it has: WMES 0x21A.
+- Every row ends with the text cleared, WMES 0x1BF and the window closed (45d:62D).
+Emulated (`verify_pc98_p3 shop`, the window, lists and box scripted, the rows' numbers read
+from the far blocks, the state, stock, debug word and RNG compared): 300 cases, 291 agree, 0
+differ, 9 skipped (crew numbers past the table, P17's feeds). Fixtures `adv_start` "shop".
+In the battle scene (`battle.AdvShopHooks`): texts ending in "@" in a box with OK, the others
+head the next list; the rows as the original's, the tunes, mounts and skills translated
+(UI_SHOP_MUSIC_n, UI_MOUNT_n, UI_SKILL_*); the shop's music is not played (no PC-98 music in
+the port yet). The debug word it returns is kept for the battle.
 
 **The machine status window** (TACTICS3 ovseg 7 0x1FF7(u, arg): the session's entry 7 with
 arg 1, the player turn's own-unit pick 0x1D with 0; `status_window_pc98`, Action's): Plus

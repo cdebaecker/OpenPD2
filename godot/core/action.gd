@@ -1605,6 +1605,229 @@ static func all_command_pc98(w: Pd2World, hooks: AllHooks = null, phase := 0) ->
 		conceal_all_pc98(w, hooks)
 
 
+## shop_pc98's hooks (rules.ShopHooks): CmdHooks' short_ap and ask, the shop's window
+## (say(mes, args), clear(), close()), menu(kind, values) -> the row or -2, the music.
+class ShopHooks extends CmdHooks:
+	func say(_mes: int, _args: Array = []) -> void:
+		pass
+
+	func clear() -> void:
+		pass
+
+	func close() -> void:
+		pass
+
+	func menu(_kind: String, _values: Array) -> int:
+		return -2
+
+	func music_stop() -> void:
+		pass
+
+	func music(_n: int) -> void:
+		pass
+
+
+const SHOP_MUSIC_IDS := [1, 2, 3, 4, 5, 6, 7, 8, 0xB, 0xA, 9]     # DS:0x8BE8
+const P3_MACHINES := 0x48F6
+const P3_LAUNCHERS := 0x4CD6
+const P3_ROUNDS := 0x5336
+const SHOP_MUSIC := 0x879C
+
+
+## TACTICS3 DS:a as the world holds it (rules._p3_byte).
+static func _p3_byte(w: Pd2World, a: int) -> int:
+	return Item._pc98_table_byte(w, a + Item.PC98_PART3_SHIFT)
+
+
+## ovseg 7 0x243F (rules.shop_repair_pc98): the damage cleared.
+static func shop_repair_pc98(w: Pd2World, u: int) -> void:
+	w.setb(u, 1, 0)
+	w.setb(u, 2, w.ub(u, 2) & 0xF0)
+	for k in 6:
+		w.setb(u, 0x10 + 2 * k, w.ub(u, 0x10 + 2 * k) & 0xCF)
+	for p in 12:
+		w.setb(u, 0x1C + 2 * p, w.ub(u, 0x1C + 2 * p) & 0x3F)
+
+
+## ovseg 2 0x1A2F (rules.shop_give_item_pc98): 0 when the item went in (or put is 0) and
+## the machine has room, else 1. A slot fed from pocket 13-15 writes the stack (P17: the
+## write skipped).
+static func shop_give_item_pc98(w: Pd2World, u: int, item: int, put := 1) -> int:
+	var fed := []
+	fed.resize(12)
+	fed.fill(0)
+	for k in 4:
+		if w.sb(u, 0xF + 2 * k) != -1:
+			var p := w.ub(u, 0x10 + 2 * k) & 0xF
+			if p < 12:
+				fed[p] = 1
+			elif p > 12:
+				push_warning("play safe P17: ovseg 2 0x1A2F, pocket %d writes the stack" % p)
+	var n := 0
+	for p in 12:
+		if not fed[p] and w.sb(u, 0x1B + 2 * p) != -1:
+			n += 1
+	if _p3_byte(w, P3_MACHINES + 0x1F * w.sb(u, 0xC) + 0x17) <= n:
+		return 1
+	if put:
+		for p in 12:
+			if w.sb(u, 0x1B + 2 * p) == -1:
+				w.setb(u, 0x1B + 2 * p, item & 0xFF)
+				w.setb(u, 0x1C + 2 * p, _p3_byte(w, P3_ROUNDS + 11 * item) & 0x3F)
+				break
+	return 0
+
+
+## ovseg 2 0x1B2F (rules.shop_mount_pc98): launcher l into slot k, its pocket the first
+## empty one with round b.
+static func shop_mount_pc98(w: Pd2World, u: int, k: int, l: int, b: int) -> void:
+	w.setb(u, 0xF + 2 * k, l & 0xFF)
+	w.setb(u, 0x10 + 2 * k, w.ub(u, 0x10 + 2 * k) & 0xCF)
+	for p in 12:
+		if w.sb(u, 0x1B + 2 * p) == -1:
+			w.setb(u, 0x10 + 2 * k, (w.ub(u, 0x10 + 2 * k) & 0xF0) | p)
+			w.setb(u, 0x1B + 2 * p, b & 0xFF)
+			w.setb(u, 0x1C + 2 * p, w.ub(u, 0x1C + 2 * p) & 0x3F)
+			var c := Pd2World.s8(_p3_byte(w, P3_ROUNDS + 11 * b))
+			if c >= 0:
+				w.setb(u, 0x1C + 2 * p, (w.ub(u, 0x1C + 2 * p) & 0xC0) | (c & 0x3F))
+			break
+
+
+## The battle's music as the shop reads it (rules._shop_music).
+static func _shop_music(w: Pd2World, mission: int, restore: bool) -> int:
+	var q := int((Pd2World.s16(w.ds[0x8E] | w.ds[0x8F] << 8) - 1) / 7.0)
+	if mission & 0xFF == 7 and q == 1:
+		q = 3 if restore else 4
+	return AdvScripts.word(w, SHOP_MUSIC + 2 * q) & 0xFFFF
+
+
+## TACTICS3 ovseg 7 0x249D (u), the secret shop (rules.shop_pc98). Returns the debug word.
+static func shop_pc98(w: Pd2World, u: int, debug: int, rng: Pd2Random, mission: int, hooks: ShopHooks = null) -> int:
+	if hooks == null:
+		hooks = ShopHooks.new()
+	hooks.say(0x1BA)
+	var rows := []
+	for i in (4 if debug & 0x800 else 8):
+		rows.append(i)
+	var c := Pd2World.s16(hooks.menu("shop", rows))
+	var ap := w.sb(u, 0xE)
+	var price := {0: 15, 4: 15, 1: 20, 5: 20, 6: 35}
+	if price.has(c) and ap < price[c]:
+		hooks.short_ap(price[c])
+	elif c == 0:
+		for p in 12:
+			var k := w.sb(u, 0x1B + 2 * p)
+			if k != -1:
+				w.setb(u, 0x1C + 2 * p, (w.ub(u, 0x1C + 2 * p) & 0xC0) | (_p3_byte(w, P3_ROUNDS + 11 * k) & 0x3F))
+		Ai.spend_ap(w, u, 15)
+	elif c == 1:
+		Ai.spend_ap(w, u, 20)
+		w.setb(u, 0xD, 100)
+		shop_repair_pc98(w, u)
+		hooks.clear()
+		hooks.say(0x1BE)
+	elif c == 2:
+		var cur := _shop_music(w, mission, false)
+		hooks.say(0x216)
+		var tunes := []
+		for i in 11:
+			tunes.append(i)
+		while true:
+			var i := Pd2World.s16(hooks.menu("music", tunes))
+			if i == -2:
+				break
+			if SHOP_MUSIC_IDS[i] != cur:
+				hooks.music_stop()
+				hooks.music(SHOP_MUSIC_IDS[i])
+				cur = SHOP_MUSIC_IDS[i]
+		var m := _shop_music(w, mission, true)
+		if m != cur:
+			hooks.music_stop()
+			hooks.music(m)
+	elif c == 3:
+		if hooks.ask(0x1FB if debug & 1 else 0x1FC) == 1:
+			debug ^= 1
+	elif c == 4:
+		var extra := []
+		for k in 4:
+			var l := w.sb(u, 0xF + 2 * k)
+			if l != -1 and _p3_byte(w, P3_LAUNCHERS + 0x11 * l + 9) & 1:
+				for j in 3:
+					var b := _p3_byte(w, P3_LAUNCHERS + 0x11 * l + 0xA + j)
+					if b != 0xFF:
+						extra.append(b)
+		var vals := []
+		for k in 96:
+			var f := _p3_byte(w, P3_ROUNDS + 11 * k + 7)
+			if f & 0x80 or (f & 0x40 and (f >> 2) & 15 >= 10 and (f >> 2) & 15 <= 14):
+				vals.append(k)
+		vals.append_array(extra)
+		if not vals.is_empty():
+			var i := Pd2World.s16(hooks.menu("items", vals))
+			if i != -2 and shop_give_item_pc98(w, u, vals[i], 1) == 0:
+				Ai.spend_ap(w, u, 15)
+	elif c == 5:
+		var k := Pd2World.s16(hooks.menu("mounts", [0, 1, 2, 3]))
+		var mo := P3_MACHINES + 0x1F * w.sb(u, 0xC) + 0xB + 2 * k
+		var mask := _p3_byte(w, mo) | _p3_byte(w, mo + 1) << 8
+		var vals := []
+		for l in 96:
+			var a := P3_LAUNCHERS + 0x11 * l
+			if (_p3_byte(w, a) | _p3_byte(w, a + 1) << 8) & mask:
+				for j in 3:
+					var b := _p3_byte(w, a + 0xA + j)
+					if b != 0xFF and not (j == 1 and b == _p3_byte(w, a + 0xA)):
+						vals.append([l, b])
+		if k != -2 and not vals.is_empty():
+			var i := Pd2World.s16(hooks.menu("weapons", vals))
+			if i != -2 and w.sb(u, 0xF + 2 * k) == -1:
+				shop_mount_pc98(w, u, k, vals[i][0], vals[i][1])
+				Ai.spend_ap(w, u, 20)
+	elif c == 6:
+		var vals := []
+		for m in 31:
+			if _p3_byte(w, P3_MACHINES + 0x1F * m) & 0xF in [0, 6, 7, 8, 9]:
+				vals.append(m)
+		if not vals.is_empty():
+			var i := Pd2World.s16(hooks.menu("machines", vals))
+			if i != -2:
+				shop_repair_pc98(w, u)
+				w.setb(u, 0xC, vals[i] & 0xFF)
+				w.setb(u, 0xD, 100)
+				Ai.spend_ap(w, u, 35)
+				for k in 4:
+					w.setb(u, 0xF + 2 * k, 0xFF)
+					w.setb(u, 0x10 + 2 * k, w.ub(u, 0x10 + 2 * k) & 0xCF)
+				for p in 12:
+					w.setb(u, 0x1B + 2 * p, 0xFF)
+					w.setb(u, 0x1C + 2 * p, 0)
+	elif c == 7:
+		hooks.say(0x217)
+		var k := Pd2World.s16(hooks.menu("skills", [0, 1, 2, 3]))
+		if k >= 0 and k <= 3:
+			var bit: int = [1, 8, 2, 4][k]
+			if w.ucrew(u, 8) & bit:
+				k = 10
+			else:
+				w.set_ucrew(u, 8, w.ucrew(u, 8) | bit)
+		if k >= 0 and k <= 3:
+			hooks.say(0x218)
+			var kind := 1 if w.sb(u, 0xB) < 0 else Pd2World.s8(w.ucrew(u, 0))
+			if kind in [0, 4, 6, 7]:
+				hooks.say(0x219, [kind])
+			else:
+				var j: int = rng.roll(4) & 0xFFFF
+				if j <= 3:
+					w.set_ucrew(u, 0xA + j, int(Pd2World.s8(w.ucrew(u, 0xA + j)) / 2.0) & 0xFF)
+		elif k == 10:
+			hooks.say(0x21A)
+	hooks.clear()
+	hooks.say(0x1BF)
+	hooks.close()
+	return debug
+
+
 ## TACTICS3 ovseg 7 0x98F (rules.release_command_pc98).
 static func release_command_pc98(w: Pd2World, u: int, hooks: CmdHooks = null) -> void:
 	if hooks == null:
