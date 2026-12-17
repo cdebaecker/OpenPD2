@@ -5130,6 +5130,38 @@ negative range: random() of it, the three rolls summed in 16 bits (as ovseg 5 0x
 battle scene (`battle.AdvStatusHooks.use` with `AdvItemHooks`): the click, the question, the
 redraws and spotted windows as the status window's; the animations are not drawn.
 
+**The support request** (TACTICS3 ovseg 22 0x12D5(u), the command session's entry 6;
+`support_request_pc98`, `Strike.support_request_pc98`): Plus Dash's cmd_support_request
+(5.24) with these differences.
+- Short of the cost (12, 6 with crew +8 bit 2: 7E4:FE2): ovseg 7 0x7E2(cost), MES 0x1AE.
+- The unit list (ovseg 22 0x734: groups 0–22, PC-98's states; none: line 0x1C3) gives the
+  member, its group (7E4:1088) and its state. A refused row opens the list again; state 2
+  asks 0x1C2 by 7E4:2672 (0 = yes: the group's +2 bits 4–7 = 2); a no goes back to the list.
+- The weapon list (ovseg 22 0xD44(k, g, 0): MES 0x1C5's header, a row per slot from MES
+  0x200 / 0x1C6, MES 0x1D0 for an empty slot): its refusals are Plus Dash's 0x4E0450 against
+  the fire point (DS:0x4896 / 0x4898; empty, out of range for a type-5 group or a missile,
+  no accuracy or no ground attack unless warhead 8, no rounds, broken). A refused slot opens
+  it again; a cancel goes back to the unit list.
+- The marks (7E4:1727 clears them): a missile (launcher kind 2) marks the hexes of units at
+  status 3+ (7E4:15F0, signed) that are spotted (+0 bit 4) and of class 0 / 1 (7E4:1538);
+  other weapons mark every hex. The view; the click (7E4:4D8 mode 2) on a marked hex. A
+  right click: the marks cleared, the view, back to the unit list.
+- The marks cleared, the blast area (7E4:1F27: spiral, the launcher's radius) marked and the
+  map scrolled there (CAE:A4A). A missile needs the clicked hex's unit (occupant − 1; an
+  empty hex: unit −1, the bytes before the table) at status 3+ and in play (ovseg 2 0x928),
+  then a yes to 0x201 (5AC:492): +7 = 0xFF, +8 = that unit, the group's +24 / +25 = +22 /
+  +23. Other weapons: a yes to 0x202 sets +7 / +8 = the hex and retargets a type 3 / 4
+  group to the fire point (ovseg 18 0x4D0D). **Unlike Plus Dash, the group keeps its type
+  and +2** (Plus Dash makes it type 3 and sets +2's high nibble to 2).
+- Not ordered: the marks redone and the click again. Ordered: +0x35 = the slot, +6 = 1, u
+  pays the cost (7E4:1551, unsigned), the blast area struck (ovseg 2 0xE4A: F bit 4 on the
+  map), the marks cleared, the view. Back to the unit list while u has the cost.
+Emulated (`verify_pc98_p3 support`; 0x734, 0xD44, the marks, area, retarget, AP and strike
+marks real; the lists, prompt, boxes and clicks scripted and logged with the list states and
+slot refusals): 600 / 600. Fixtures `adv_start` "support" (300). In the battle scene
+(`battle.AdvCmdHooks.support` with `AdvSupportHooks`): Plus Dash's list windows, the session's
+prompt, click, scroll and redraws.
+
 **The secret shop** (秘密の店; TACTICS3 ovseg 7 0x249D(u), from the command session's right
 click on tile 0xFE with the debug word's 0x20 or 0x800; `shop_pc98`, Action's). A window
 (5AC:954) with WMES 0x1BA, then a list at the cursor (5AC:A61) of **8 rows with 0x20, 4 with

@@ -1052,8 +1052,18 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func fire(u: int, kind: int) -> void:
 		battle.adv_fire(u, [0, 1, 6][kind] if kind >= 0 and kind < 3 else 0)    # ovseg 7 0x7AF / 0x7C0 / 0x7D1
 
-	func support(_u: int) -> void:
-		_not_read()
+	func support(u: int) -> void:
+		## ovseg 22 0x12D5 (Strike.support_request_pc98): the lists, the marks, the click
+		## and the boxes on this thread; the orders are said in the log
+		var sh := AdvSupportHooks.new()
+		sh.battle = battle
+		sh.w = w
+		sh.cmd = self
+		var res: Variant = Strike.support_request_pc98(w, u, sh)
+		if res is Array:
+			for o in res:
+				battle.call_deferred("say", "%s calls support: %s, slot %d at (%d, %d)." % [
+						battle.unit_name(u), battle.unit_name(o[0]), o[1] + 1, o[2], o[3]])
 
 	func status(u: int) -> void:
 		Action.status_window_pc98(w, u, 1, battle.adv_status_hooks())
@@ -1449,6 +1459,44 @@ class AdvItemHooks extends Item.CmdHooks:
 	func map_done() -> void:
 		st.map_done()
 
+
+
+class AdvSupportHooks extends Strike.SupportCmdHooks:
+	## TACTICS3's support request (ovseg 22 0x12D5) in the battle scene: the unit list
+	## (0x734, as Plus Dash's picker), the weapon list (0xD44: MES 0x1C5's header, the
+	## refused rows kept open), the 0x1C2 prompt, the boxes 0x201 / 0x202, the click on the
+	## marked hexes, the scroll and the redraws through the session's command hooks.
+	var battle
+	var w: Pd2World
+	var cmd
+
+	func short_ap(cost: int) -> void:
+		cmd.short_ap(cost)
+
+	func line(msg: int) -> void:
+		battle.call_deferred("say_msg", msg)
+
+	func pick(rows: Array) -> int:
+		return battle.ask_table(battle.ui("UI_PICK_SUPPORT"), [], battle.support_unit_rows(rows), -2, battle.pick_table_cols(0x3B))
+
+	func confirm(msg: int) -> int:
+		return cmd.confirm(msg, [])
+
+	func slot(k: int, g: int, _refused: Array) -> int:
+		return battle.ask_table(battle.ui("UI_PICK_WEAPON"), battle.text_cells(battle.msg_raw(0x1C5), []),
+				battle.cb_slot_rows(k, g, -1), -2, 0x31)
+
+	func view() -> void:
+		cmd.view()
+
+	func click() -> Variant:
+		return cmd.click()
+
+	func scroll(x: int, y: int) -> void:
+		cmd.scroll(x, y)
+
+	func box(msg: int) -> int:
+		return 1 if battle.ask_box(battle.msg(msg), false) else 0
 
 func adv_status_hooks() -> AdvStatusHooks:
 	var hk := AdvStatusHooks.new()

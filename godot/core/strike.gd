@@ -230,6 +230,143 @@ static func support_request(w: Pd2World, u: int, hooks: SupportHooks) -> Variant
 	return orders
 
 
+
+## The PC-98 support request's windows (TACTICS3 ovseg 22 0x12D5; rules.SupportCmdHooks).
+class SupportCmdHooks extends RefCounted:
+	## ovseg 7 0x7E2: not enough AP (MES 0x1AE)
+	func short_ap(cost: int) -> void:
+		pass
+
+	## 0x734's line (0x1C3: nobody)
+	func line(msg: int) -> void:
+		pass
+
+	## 0x734's list: a row index or -2 (a refused row opens it again)
+	func pick(rows: Array) -> int:
+		return -2
+
+	## 7E4:2672 (0x1C2): 0 = yes
+	func confirm(msg: int) -> int:
+		return 1
+
+	## 0xD44's list of the six slots: an index or -2 (a refused one opens it again)
+	func slot(k: int, g: int, refused: Array) -> int:
+		return -2
+
+	## the map redrawn (CAE:678(0, 0))
+	func view() -> void:
+		pass
+
+	## 7E4:4D8 mode 2 on a marked hex: Vector2i or null
+	func click() -> Variant:
+		return null
+
+	## CAE:A4A
+	func scroll(x: int, y: int) -> void:
+		pass
+
+	## 5AC:492 (0x201 / 0x202): 1 = yes
+	func box(msg: int) -> int:
+		return 0
+
+
+## TACTICS3 ovseg 22 0x12D5 (u): the PC-98 support request (rules.support_request_pc98;
+## RULES 6.4). Plus Dash's with a refused pick opening the lists again, the weapon picker
+## 0xD44 (cb_slot_refused against the fire point), the marks (missiles: computer units at
+## status 3+, spotted, class 0 / 1; others every hex), and a non-missile order that only
+## retargets a type 3 / 4 group (no type change, no +2 change). "ap" or the orders.
+static func support_request_pc98(w: Pd2World, u: int, hooks: SupportCmdHooks = null) -> Variant:
+	if hooks == null:
+		hooks = SupportCmdHooks.new()
+	var cost := support_cost(w, u)
+	if w.sb(u, 0xE) < cost:
+		hooks.short_ap(cost)
+		return "ap"
+	var orders := []
+	var fp: Vector2i = w.fire_point
+	while true:
+		var rows := support_units(w)
+		if rows.is_empty():
+			hooks.line(0x1C3)
+			return orders
+		var i := -2
+		while true:
+			i = hooks.pick(rows)
+			if i == -2 or rows[i][1] != 1:
+				break
+		if i == -2:
+			return orders
+		var k: int = rows[i][0]
+		var st: int = rows[i][1]
+		var g := Ai.unit_group(w, k)
+		if g < 0:
+			w.fault = "support_request_pc98: a member outside any group"
+			return orders
+		var go := st == 0
+		if st == 2 and Pd2World.s16(hooks.confirm(0x1C2) & 0xFFFF) == 0:
+			setgb(w, g, 2, (gb(w, g, 2) & 0xF) | 0x20)
+			go = true
+		if go:
+			var refused := []
+			for s in 6:
+				refused.append(cb_slot_refused(w, k, g, 0, s))
+			var slot := -2
+			while true:
+				slot = hooks.slot(k, g, refused)
+				if slot == -2 or not refused[slot]:
+					break
+			if slot != -2:
+				var lid := w.launcher_id(k, slot)
+				var kind := w.launcher(lid, 8) >> 5
+				var radius := w.launcher(lid, 9) & 7
+				while true:
+					MissionScripts.clear_target_marks(w)
+					for y in 72:
+						for x in 72:
+							if kind == 2:
+								var o0 := w.O[x + 72 * y] - 1
+								if o0 == -1 or w.sb(o0, 0x36) < 3 or w.ub(o0, 0) & 0x10 == 0 or w.unit_class(o0) > 1:
+									continue
+							MissionScripts.set_target_mark(w, x, y)
+					hooks.view()
+					var c: Variant = hooks.click()
+					if c == null:
+						break
+					var x: int = c.x
+					var y: int = c.y
+					var o := w.O[x + 72 * y] - 1
+					MissionScripts.clear_target_marks(w)
+					for q in Ai.spiral(x, y, radius):
+						MissionScripts.set_target_mark(w, q.x, q.y)
+					hooks.scroll(x, y)
+					var ok := false
+					if kind == 2:
+						if Pd2World.s8(_ubyte(w, o, 0x36)) >= 3 and _active_any(w, o) and hooks.box(0x201) == 1:
+							w.setb(k, 7, 0xFF)
+							w.setb(k, 8, o & 0xFF)
+							setgb(w, g, 24, gb(w, g, 22))
+							setgb(w, g, 25, gb(w, g, 23))
+							ok = true
+					elif hooks.box(0x202) == 1:
+						w.setb(k, 7, x & 0xFF)
+						w.setb(k, 8, y & 0xFF)
+						var gt := gb(w, g, 33) & 0xF0
+						if gt == 0x30 or gt == 0x40:
+							Ai.group_retarget(w, g, fp.x, fp.y, true)
+						ok = true
+					if ok:
+						w.setb(k, 0x35, slot)
+						w.setb(k, 6, 1)
+						Ai.spend_ap(w, u, cost)
+						Ai.mark_strike(w, x, y, k, slot)
+						orders.append([k, slot, x, y])
+						break
+				MissionScripts.clear_target_marks(w)
+				hooks.view()
+		if w.sb(u, 0xE) < cost:
+			return orders
+	return orders
+
 ## 0x4E3230's row for unit k (rules.cb_unit_refused; emulated): refused unless its group
 ## (unit_group; -1 reads the bytes before the table) has +2 bits 6-7 = 0 and k's order (+6)
 ## is not 1 or 2.
