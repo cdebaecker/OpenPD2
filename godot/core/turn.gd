@@ -450,7 +450,8 @@ class LoopHooks extends StartHooks:
 ## CAE:678; confirm(mes, default) 5AC:492: 1 for yes; briefing() MES 0x1A2 in ovseg 18
 ## 0xDFC's window; system_menu() ovseg 2 0x165E; info(u) ovseg 10 0x957 (MES 0x1E2);
 ## ov7_2235() the search / conceal all (Action.all_command_pc98), ov7_1ff7(u, mode) the
-## status window; ov6_1544(), ov18_186() not read yet; idle() res 5AC:7D9.
+## status window; ov6_1544() the 武装 menu (arms_menu_pc98); ov18_186() not read yet; idle()
+## res 5AC:7D9.
 class PlayerTurnHooks:
 	func input() -> Array:
 		return [0x13, 0, 0]
@@ -606,6 +607,156 @@ static func player_turn_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> int:
 						hooks.info(u)
 		hooks.idle()
 	return 0
+
+
+## TACTICS3's 武装 menu (ovseg 6 0x1544, rules.ArmsHooks): mouse() res 11E3:1AF's [x, y];
+## menu(x, y) the three-row window (DS:0x8B5A) at (x, y): its pick (-2 closes); rows(kind,
+## rows) a list's window, rows [[id, count]]: its pick (below 0 closes); who(kind, id, units)
+## the holders' window: its pick (below 0: the list again); center(x, y) res CAE:A4A;
+## command(u) the command session (ovseg 1 0x38B(u, 0)).
+class ArmsHooks:
+	func mouse() -> Array:
+		return [0, 0]
+
+	func menu(_x: int, _y: int) -> int:
+		return -2
+
+	func rows(_kind: int, _rows: Array) -> int:
+		return -2
+
+	func who(_kind: int, _id: int, _units: Array) -> int:
+		return -1
+
+	func center(_x: int, _y: int) -> void:
+		pass
+
+	func command(_u: int) -> void:
+		pass
+
+
+const ARMS_SIZE_PC98 := [0x20, 0x60, 0x60]
+
+
+## rules.arms_units_pc98: crew c (= unit c, c below 64) with +4 at most block +0x92, +2 = 0,
+## +6 bits 0-1 clear, the unit's +0x36 = 0, a machine and in play
+static func arms_units_pc98(w: Pd2World) -> Array:
+	var out := []
+	for c in 64:
+		if w.cb(c, 4) <= w.ds16(0x50AD92) and w.cb(c, 2) == 0 and w.ub(c, 0x36) == 0 \
+				and w.cb(c, 6) & 3 == 0 and w.ub(c, 0xC) != 0xFF and AdvScripts.in_play(w, c):
+			out.append(c)
+	return out
+
+
+## rules._arms_ids_pc98: the ids unit c counts in list kind (with repeats)
+static func _arms_ids_pc98(w: Pd2World, kind: int, c: int) -> Array:
+	if kind == 0:
+		return [w.sb(c, 0xC)]
+	var out := []
+	if kind == 1:
+		for s in 6:
+			if w.sb(c, 0xF + 2 * s) != -1 and (w.ub(c, 0x10 + 2 * s) >> 4) & 3 != 2:
+				out.append(w.sb(c, 0xF + 2 * s))
+	else:
+		for p in 12:
+			var st := w.ub(c, 0x1C + 2 * p)
+			if w.sb(c, 0x1B + 2 * p) != -1 and st >> 6 != 2 and st & 0x3F:
+				out.append(w.sb(c, 0x1B + 2 * p))
+	return out
+
+
+## rules.arms_rows_pc98: [[id, count]] in id order, byte counters (null: an id outside them)
+static func arms_rows_pc98(w: Pd2World, kind: int) -> Variant:
+	var cnt := []
+	cnt.resize(ARMS_SIZE_PC98[kind])
+	cnt.fill(0)
+	for c in arms_units_pc98(w):
+		for i in _arms_ids_pc98(w, kind, c):
+			if i < 0 or i >= cnt.size():
+				push_error("arms: an id outside the counters")
+				return null
+			cnt[i] = (cnt[i] + 1) & 0xFF
+	var out := []
+	for i in cnt.size():
+		if cnt[i]:
+			out.append([i, cnt[i]])
+	return out
+
+
+## rules.arms_holders_pc98 (ovseg 6 0x1D8B by 0x1863 / 0x1ABD / 0x1D3F)
+static func arms_holders_pc98(w: Pd2World, kind: int, id: int) -> Array:
+	var out := []
+	for c in arms_units_pc98(w):
+		var ok := false
+		if kind == 0:
+			ok = w.sb(c, 0xC) == id
+		elif kind == 1:
+			for s in 6:
+				ok = ok or w.sb(c, 0xF + 2 * s) == id
+		else:
+			for p in 12:
+				ok = ok or (w.sb(c, 0x1B + 2 * p) == id and w.ub(c, 0x1C + 2 * p) & 0x3F != 0)
+		if ok:
+			out.append(c)
+	return out
+
+
+## rules.arms_menu_pc98: TACTICS3 ovseg 6 0x1544, the player turn's code 0xE
+static func arms_menu_pc98(w: Pd2World, hooks: ArmsHooks = null) -> void:
+	if hooks == null:
+		hooks = ArmsHooks.new()
+	while true:
+		var m: Array = hooks.mouse()
+		var x := maxi((W.s16(int(m[0])) & ~7) - 0x18, 0)
+		var y := maxi(W.s16(int(m[1])) - 0x18, 0)
+		if x + 0x50 > 0x280:
+			x = 0x230
+		if y + 0x40 > 0x190:
+			y = 0x150
+		var p := W.s16(hooks.menu(x, y))
+		if p == -2:
+			return
+		if p >= 0 and p <= 2:
+			p = _arms_list_pc98(w, p, hooks)
+			if p == -0x10000:
+				return
+		elif p < 0:
+			continue
+		if p >= 0:
+			if p >= 254:
+				push_error("arms: a unit past the table")
+				return
+			hooks.center(w.sb(p, 9), w.sb(p, 10))
+			hooks.command(p)
+			if w.ds8(0x50ADF2):
+				return
+
+
+## ovseg 6 0x1682 / 0x187F / 0x1AF8 (-0x10000: a case the game does not survive)
+static func _arms_list_pc98(w: Pd2World, kind: int, hooks: ArmsHooks) -> int:
+	var rows: Variant = arms_rows_pc98(w, kind)
+	if rows == null:
+		return -0x10000
+	if rows.is_empty():
+		return -2
+	while true:
+		var p := W.s16(hooks.rows(kind, rows))
+		if p < 0:
+			return p
+		if p >= rows.size():
+			push_error("arms: a row past the list")
+			return -0x10000
+		var id: int = rows[p][0]
+		var units := arms_holders_pc98(w, kind, id)
+		if units.is_empty():
+			continue
+		var q := W.s16(hooks.who(kind, id, units))
+		if q >= units.size():
+			push_error("arms: a holder past the list")
+			return -0x10000
+		if q >= 0:
+			return units[q]
+	return -2
 
 
 ## What TACTICS' unit command session (ovseg 1 0x38B) leaves to other code

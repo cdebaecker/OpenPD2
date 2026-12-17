@@ -896,6 +896,9 @@ func _adv_loop_done(code: int) -> void:
 	after_lines(_to_title)
 
 
+var adv_mouse := Vector2.ZERO
+
+
 func adv_input() -> Array:
 	## 7E4:4D8 for the player's turn (worker thread): the next command [code, x, y]
 	if adv_abort:
@@ -928,13 +931,15 @@ func _adv_send(code: int, x := 0, y := 0) -> void:
 	busy = true
 	view_w = w.duplicate_world()
 	adv_cmd = [code, x, y]
+	adv_mouse = _mouse_main()             # (11E3:1AF's cursor for the handler)
 	adv_sem.post()
 
 
 ## The info panel's regions as the PC-98 screen's commands, matched by what they do (the
 ## messages they show): 部隊 the unit list (0xD), 撤退 0x10 (WMES 0x1DE), 作戦中止 0x11
-## (0x1DF), 終了 0x13 (0x1E0), 指令書 the briefing 0x14 (0x1A2), システム the system menu 0x15
-const ADV_PANEL_CODES := {8: 0xD, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15}
+## (0x1DF), 終了 0x13 (0x1E0), 指令書 the briefing 0x14 (0x1A2), システム the system menu 0x15,
+## 武装 0xE (ovseg 6 0x1544's three lists)
+const ADV_PANEL_CODES := {8: 0xD, 9: 0xE, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15}
 
 
 func _adv_panel(k: int) -> void:
@@ -1847,7 +1852,11 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 
 	func ov6_1544() -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+		var hk := AdvArmsHooks.new()
+		hk.battle = battle
+		hk.w = w
+		hk.ph = self
+		Turn.arms_menu_pc98(w, hk)
 
 	func ov7_2235() -> void:
 		Action.all_command_pc98(battle.adv_tactics_w, battle.adv_cmd_hooks())
@@ -1857,6 +1866,52 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 
 	func ov18_186() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+
+
+class AdvArmsHooks extends Turn.ArmsHooks:
+	## ovseg 6 0x1544's windows in the battle scene (worker thread): the menu (DS:0x8B5A, 8
+	## columns at the cursor), the lists ("%-18s%2d", 0x14 columns at (0xE8, 0x60)) and the
+	## holders ("%-14s" of "%s %s", 0xE columns at (0xF8, 0x68)); a right click -2 (the
+	## holders' -1 is any pick below 0). The scroll and the command session are the player
+	## turn's.
+	var battle
+	var w: Pd2World
+	var ph
+
+	func mouse() -> Array:
+		return [int(battle.adv_mouse.x), int(battle.adv_mouse.y)]
+
+	func menu(x: int, y: int) -> int:
+		# (DS:0x8B96 / 0x8B9F / 0x8BA8 are Plus Dash's DS:0x51F8C8 / 0x51F8E0 / 0x51F8F8)
+		var labels := [GameData.exe_text("dash", 0x51F8C8), GameData.exe_text("dash", 0x51F8E0), GameData.exe_text("dash", 0x51F8F8)]
+		return battle.ask_select(x, y, labels, 8)
+
+	func _name(key: String, i: int) -> String:
+		var t: Variant = GameData.tables(battle.campaign).get(key, {})
+		if t is Array:
+			return str(t[i]) if i >= 0 and i < t.size() else ""
+		return str(t.get(str(i), ""))
+
+	func rows(kind: int, rows_: Array) -> int:
+		var key: String = ["machine_names", "launcher_names", "ammo_names"][kind]
+		var labels := []
+		for r in rows_:
+			labels.append(battle.wsp("%-18s%2d", [_name(key, int(r[0])), int(r[1])]))
+		return battle.ask_select(0xE8, 0x60, labels, 0x14)
+
+	func who(_kind: int, _id: int, units: Array) -> int:
+		var labels := []
+		for c in units:
+			var n := w.cb(c, 0)
+			var nm: Array = battle.names.crew[n] if n < battle.names.crew.size() else ["", ""]
+			labels.append(battle.wsp("%-14s", [battle._name_in(nm, 14)]))
+		return battle.ask_select(0xF8, 0x68, labels, 0xE)
+
+	func center(x: int, y: int) -> void:
+		ph.center(x, y)
+
+	func command(u: int) -> void:
+		ph.command(u, 0)
 
 
 class AdvStartHooks extends Turn.LoopHooks:
@@ -7844,6 +7899,33 @@ func _kind_char(kind: int) -> String:
 	## the launcher kind's letter: DS:0x50CBAA[kind]
 	var t := GameData.exe_text(campaign, 0x50CBAA)
 	return t[kind] if kind < t.length() else " "
+
+
+func ask_select(x: int, y: int, labels: Array, cols: int) -> int:
+	## 5AC:A61 on a worker thread: a select window of `cols` columns at (x, y) (kept inside the
+	## main window), the row picked or -2 (a right click). auto_react / the main thread: -2.
+	if not scripted.is_empty():
+		return scripted.pop_front()
+	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return -2
+	call_deferred("_open_select", x, y, labels, cols)
+	waiting_on = "_open_select"
+	react_sem.wait()
+	waiting_on = ""
+	return react_answer
+
+
+func _open_select(x: int, y: int, labels: Array, cols: int) -> void:
+	var n := labels.size()
+	var ww := (cols + (3 if n > GameWindow.SCROLL_SHOWN else 0)) * 8 + 16
+	var hh := (mini(n, GameWindow.SCROLL_SHOWN) + 1) * 16
+	var gw := GameWindow.select_window(clampi(x, 0, maxi(0, MAIN_W - ww)), clampi(y, 0, maxi(0, MAIN_H - hh)),
+			cols, 0, 0, labels, cols, [], true)
+	_hold([gw])
+	react_panel = null
+	gw.chosen.connect(func(v: int):
+		_close_window(gw)
+		_answer_reaction(v if v >= 0 else -2))
 
 
 func ask_table(title: String, header: Array, rows: Array, cancel: int, cols := 0) -> int:

@@ -5162,6 +5162,36 @@ slot refusals): 600 / 600. Fixtures `adv_start` "support" (300). In the battle s
 (`battle.AdvCmdHooks.support` with `AdvSupportHooks`): Plus Dash's list windows, the session's
 prompt, click, scroll and redraws.
 
+**The 武装 menu** (TACTICS3 ovseg 6 0x1544, the player turn's code 0xE; `arms_menu_pc98`,
+`Turn.arms_menu_pc98`): Plus Dash's 武装 (0x4E9D90) with the same lists, but a different loop.
+- The menu: 機体一覧 / 武器一覧 / 備品一覧 (DS:0x8B5A), 8 columns at the cursor (res 11E3:1AF):
+  ((x & ~7) − 0x18, y − 0x18), not below 0; x = 0x230 when x + 0x50 passes 0x280, y = 0x150
+  when y + 0x40 passes 0x190. −2 closes it; −1 (or another negative) opens it again.
+- The units counted: crew c = unit c (c < 64) with +4 at most block +0x92, +2 = 0, +6 bits
+  0–1 clear, the unit's +0x36 = 0, a machine and in play (ovseg 2 0x928): Plus Dash's.
+- The lists (0x1682 / 0x187F / 0x1AF8): the machine (+0xC); each slot's launcher (+0xF + 2s
+  not −1, +0x10 bits 4–5 not 2); each pocket's round (+0x1B + 2p not −1, +0x1C bits 6–7 not
+  2, a count in its low six bits). Byte counters (an item held 256 times drops out: not
+  reachable with 64 units for machines, possible in principle for launchers and rounds);
+  rows "%-18s%2d" in id order, 0x14 columns at (0xE8, 0x60). A name longer than 18 bytes
+  runs into the next row's 0x15 bytes (its NUL overwritten: that row's text shows after it;
+  a display slip, kept). The window keeps its scroll while the list loops.
+- No rows: back to the menu (Plus Dash's 武装 ends). A cancel: back to the menu (Plus
+  Dash's ends).
+- A row: its holders (0x1D8B, by 0x1863 / 0x1ABD / 0x1D3F: the launcher's state is not
+  checked there, the round's count is), "%-14s" of the crew's given and family names, 0xE
+  columns at (0xF8, 0x68). A cancel: the list again.
+- A holder: the map scrolled to it (CAE:A4A), its command session (ovseg 1 0x38B(u, 0)),
+  then **back to the menu** (Plus Dash goes back to the holders), unless the battle has
+  ended (DS:0x48F3).
+- A menu pick of 3 or more (not given by a three-row window) would be taken as a unit.
+- The lists' row texts and the holders' row texts (5AC:18) are never freed (the holders'
+  unit bytes are, 5AC:99): a leak each time one opens.
+Emulated (`verify_pc98_p3 arms`; the lists, holders and their tests real; the cursor, windows
+and session scripted, the windows logged with the ids and the stack's counters): 600 / 600.
+Fixtures `adv_start` "arms" (300). In the battle scene (`battle.AdvArmsHooks` from the panel's
+武装, region 9): the menu at the cursor, the lists and holders at the game's positions.
+
 **The secret shop** (秘密の店; TACTICS3 ovseg 7 0x249D(u), from the command session's right
 click on tile 0xFE with the debug word's 0x20 or 0x800; `shop_pc98`, Action's). A window
 (5AC:954) with WMES 0x1BA, then a list at the cursor (5AC:A61) of **8 rows with 0x20, 4 with
