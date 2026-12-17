@@ -5093,6 +5093,43 @@ the spotted list cannot happen: the spotting lists the other side). In the battl
 (`battle.AdvCmdHooks.menu`, the turn's `ov7_2235`): the two rows as UI_SEARCH / UI_CONCEAL, a
 right click nothing.
 
+**The item command** (TACTICS3 ovseg 9 0x91B(u, p, ap), the status window's "use" entry 0x16A9;
+`item_command_pc98`, `Item.command_pc98`): Plus Dash's 0x4ECC60 with its own target click.
+- The target map fire_target_map(u, 0x80 + p) (res DE7:D6E: the spiral of the round's range
+  with clear arcs); none: nothing. Its hexes marked (7E4:1600(map, 0)), the view; none marked
+  (not seen: the spiral starts at u's own hex) or the click (7E4:4D8 mode 2) cancelled: the
+  end, **no MES** (the fire command says 0x1EF).
+- The distance (7E4:19AE), the marks cleared. A **sensor** round (warhead 9): Plus Dash's list
+  (DS:0x475E: the first free entry, then every free entry from 22 on, 4 turns and the round).
+  The list is 0xA3 bytes, so **entries 40 and 41 write the block DS:0x4801's first five
+  bytes** (the 42nd sensor's x is block +1). Then the search with the announcement (7E4:322E(x,
+  y, round, 1): each spotted unit at status 3+ gets MES 0x1C7's window (7E4:2589), then the
+  view), u pays ap (unsigned, 7E4:1551) and the pocket loses one (7E4:148A).
+- Others: radius 0 for a mine round (13), else 1; the area strike_area (7E4:217C: the hex,
+  then its ring shuffled) or the hex, each marked (10B2:15D), the view; **MES 0x1CB** when the
+  round is warhead 1 and the target within the radius, else **MES 0x1CC (ap, u's AP, the
+  distance)**, by 7E4:2672; 0 throws it (0x613), u pays ap and the pocket loses one. The
+  caller clears an empty pocket.
+- The throw (0x613): Plus Dash's 0x4ED380 (smoke laid; an empty hex gets a mine of u's side
+  from a mine round; the 98 % hit roll 0x0, never on an aircraft, a miss gives DEFENSE +1;
+  the damage 0x19E and hit 0x352 as Plus Dash's 0x4EDA00 / 0x4EDEB0, the class table DS:0x8E32
+  the same; a self-hit destroys u after the hexes). Differences: **no campaign flag** (the
+  mine rules always apply); a mine set off hurts a unit there of **class below 2** (Plus Dash:
+  3), with the PC-98 damage (ovseg 5 0x961) and hit (0xD88); the damage in 16-bit words
+  (class 200's product by 100 − armour, the others' quotient and the condition factors keep
+  their low word); easy mode is the debug word's bit 1. The animations (ovseg 12, with the
+  option 0x10 clear) draw no random number; a kill's (0xA43) empties the hex the removal
+  empties anyway.
+Emulated (`verify_pc98_p3 itemcmd`, the click and question scripted, the animations and
+growth logged, the marks at each view): 600 cases, 592 agree, 0 differ, 8 skipped (kill
+credits for crew records past the test world's 26). Unit −1 off the grid (the sensor search's
+searcher, from the combat records) made the game read a stale heap block; the harness zeroes
+the heaps before each case. A thrower weaker than the target's DEFENSE gives class 200 a
+negative range: random() of it, the three rolls summed in 16 bits (as ovseg 5 0x961). Fixtures
+`adv_start` "itemcmd" (392). In the
+battle scene (`battle.AdvStatusHooks.use` with `AdvItemHooks`): the click, the question, the
+redraws and spotted windows as the status window's; the animations are not drawn.
+
 **The secret shop** (秘密の店; TACTICS3 ovseg 7 0x249D(u), from the command session's right
 click on tile 0xFE with the debug word's 0x20 or 0x800; `shop_pc98`, Action's). A window
 (5AC:954) with WMES 0x1BA, then a list at the cursor (5AC:A61) of **8 rows with 0x20, 4 with

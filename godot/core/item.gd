@@ -11,6 +11,7 @@ const ABORT := [0x10000, 0x20000, 0x40000]
 const UNITS := 0x506C93
 const MACHS := 0x50ADF5
 const M1_AMMO := 0x50ADF5 + 0x3E0 + 0x660   # the working ammunition table
+const PC98_SENSOR_BYTES := 0xA3     # TACTICS3's sensor list DS:0x475E; entries 40 / 41 run into DS:0x4801
 
 ## 0x4EDCC0: damage class by target armour x warhead (14 per row, read on past a row).
 const DAMAGE_CLASS := [
@@ -43,6 +44,33 @@ class Hooks extends RefCounted:
 	func anim_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> bool:
 		return false
 
+	## PC-98: a kill's animation (ovseg 12 0xA43), display only.
+	func kill() -> void:
+		pass
+
+	## PC-98: the map redrawn (CAE:678).
+	func view() -> void:
+		pass
+
+
+## The PC-98 item command's calls (TACTICS3 ovseg 9 0x91B; rules.ItemCmdHooks).
+class CmdHooks extends Hooks:
+	## The target (7E4:4D8 mode 2): a Vector2i or null.
+	func click() -> Variant:
+		return null
+
+	## The throw question by 7E4:2672 (MES 0x1CB, or 0x1CC with ap, u's AP, the distance): 0 = yes.
+	func confirm(_mes: int, _args: Array) -> int:
+		return 1
+
+	## MES 0x1C7's window for a unit a sensor spots (7E4:2589).
+	func spotted(_u: int) -> void:
+		pass
+
+	## ovseg 3 0xD3: the map window redrawn.
+	func map_done() -> void:
+		pass
+
 
 ## The round's AP to use it (the pocket menu's "use" entry: ammo +7 low 5 bits).
 static func use_ap(w: Pd2World, u: int, p: int) -> int:
@@ -58,7 +86,8 @@ static func damage_class(w: Pd2World, u: int, p: int, t: int) -> int:
 	return DAMAGE_CLASS[i]
 
 
-## 0x4EDA00: an item's damage on t.
+## 0x4EDA00: an item's damage on t. PC-98 (w.pc98; TACTICS3 ovseg 9 0x19E): the same in
+## 16-bit words (class 200's product, the others' quotient, the condition factors).
 static func damage(w: Pd2World, rng: Pd2Random, u: int, p: int, t: int, easy := false) -> int:
 	var dclass := damage_class(w, u, p, t)
 	var a_id := w.pocket_ammo(u, p)
@@ -77,25 +106,35 @@ static func damage(w: Pd2World, rng: Pd2Random, u: int, p: int, t: int, easy := 
 	var armour := w.umachine(t, 4 if w.unit_class(u) < 2 else 5)
 	var crew_def := W.s8(w.ucrew(t, 13))
 	var dmg: int
+	var pc := w.pc98
 	if dclass == 200:
-		var n := W.cdiv(W.cdiv(a - crew_def, div) * (100 - armour), 100)
-		dmg = (rng.r16(n) + rng.r16(n) + rng.r16(n)) / 2
+		var n := W.cdiv(_w16(pc, W.cdiv(a - crew_def, div) * (100 - armour)), 100)
+		if pc:          # (random(n) of a negative n; the sum in 16 bits, signed)
+			var n16 := W.s16(n & 0xFFFF)
+			dmg = W.cdiv(W.s16((rng.r16(n16) + rng.r16(n16) + rng.r16(n16)) & 0xFFFF), 2)
+		else:
+			dmg = W.cdiv(rng.r16(n) + rng.r16(n) + rng.r16(n), 2)
 	else:
-		var v := W.cdiv(W.cdiv(a - crew_def, div) * (100 - armour) * dclass, 10000)
+		var v := _w16(pc, W.cdiv(W.cdiv(a - crew_def, div) * dclass * (100 - armour), 10000))
 		var spread := mini(10, maxi(2, W.cdiv(v, 4)))
-		dmg = maxi(1, rng.r16(spread) + 1 + v - W.cdiv(spread, 2))
+		dmg = maxi(1, _w16(pc, rng.r16(spread) + 1 + v - W.cdiv(spread, 2)))
 	var enemy := w.sb(t, 0x36) >= 3
 	var cond := w.ub(t, 0xD)
 	if cond < 11:
-		dmg = dmg * 2 if enemy else W.cdiv(dmg, 2)
+		dmg = _w16(pc, dmg * 2) if enemy else W.cdiv(dmg, 2)
 	elif cond < 21:
-		dmg = W.cdiv(dmg * 3, 2) if enemy else W.cdiv(dmg * 8, 10)
+		dmg = W.cdiv(_w16(pc, dmg * 3), 2) if enemy else W.cdiv(_w16(pc, dmg * 8), 10)
 	if not enemy and easy:
 		dmg >>= 4
 	return dmg if dmg > 0 else 1
 
 
+static func _w16(pc98: bool, v: int) -> int:
+	return Pd2World.s16(v & 0xFFFF) if pc98 else v
+
+
 ## 0x4EDEB0: an item's hit on t (one part-damage roll); 1 when t is the thrower and dies.
+## PC-98 (TACTICS3 ovseg 9 0x352): the same; Action.destroy goes to destroy_pc98.
 static func hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, u: int) -> int:
 	if w.tough and not w.is_enemy(t):
 		dmg = 0                     # (tests only: Pd2World.tough)
@@ -148,11 +187,15 @@ static func hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, u: int) -> int:
 
 
 ## 0x4ED380: u's pocket p round (warhead wh) thrown at (x, y), over pts or the single hex.
+## PC-98 (w.pc98; TACTICS3 ovseg 9 0x613): mines always (no campaign flag), a mine set off
+## hurts class below 2 only, no animations but hooks.kill(), the view after smoke and at the end.
 static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, y: int, pts: Variant, hooks: Hooks, easy := false) -> int:
-	Flight.refresh_panels(w)          # (0x40F590's first call: ui_refresh_panels)
+	var pc := w.pc98
+	if not pc:
+		Flight.refresh_panels(w)      # (0x40F590's first call: ui_refresh_panels)
 	var side := 0 if w.sb(u, 0x36) < 3 else 3
 	var self_hit := false
-	var anims := hooks.anims
+	var anims := hooks.anims and not pc
 	if anims:
 		hooks.anim_rec = [4, w.pos(u).x, w.pos(u).y, x, y, -1]   # (display: 0x40F590(-1, 2))
 		var first: Vector2i = pts[0] if pts != null and not (pts as Array).is_empty() else Vector2i(x, y)
@@ -167,10 +210,12 @@ static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, 
 				Action.anim_hit(w, rng, hooks, 4, tx, ty)
 			if w.on_map(tx, ty):
 				w.F[tx + MAP * ty] |= 1
+			if pc:
+				hooks.view()            # (CAE:678)
 			continue
 		var o := Strike._occupant(w, tx, ty)
 		if o == -1:
-			if not w.campaign and wh == Action.MINE_WARHEAD:
+			if (pc or not w.campaign) and wh == Action.MINE_WARHEAD:
 				Action.lay_mine(w, tx, ty, side)
 				laid = true
 			elif anims:
@@ -186,25 +231,32 @@ static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, 
 				if w.ub(o, 0xD) - dmg < 1:
 					if anims:
 						Action.anim_kill(w, rng, hooks, tx, ty)
+					elif pc:
+						hooks.kill()
 					Melee.kill_credit(w, u, o)
 				if hit(w, rng, o, dmg, u) == 1:
 					self_hit = true
-		if not w.campaign and not laid and (wh < 3 or wh == Action.MINE_WARHEAD) and tx + MAP * ty >= 0 \
+		if (pc or not w.campaign) and not laid and (wh < 3 or wh == Action.MINE_WARHEAD) and tx + MAP * ty >= 0 \
 				and Action.mine_at(w, tx, ty):
 			hooks.mine_blast(tx, ty)
-			if w.on_map(tx, ty):
+			if w.on_map(tx, ty) and not pc:
 				Flight.refresh_panels(w)      # (0x473330 -> 0x40F590's first call: ui_refresh_panels)
 			if anims:
 				Action.anim_bomb(w, rng, hooks, tx, ty)
 			w.F[tx + MAP * ty] &= 0x3F
-			if o != -1 and w.unit_class(o) < 3:
+			if o != -1 and w.unit_class(o) < (2 if pc else 3):
 				var dmg2 := Fire.fire_damage(w, rng, -1, 12, o, 4, easy)
-				if anims and w.ub(o, 0xD) - dmg2 < 1:
-					Action.anim_kill(w, rng, hooks, tx, ty)
-				if Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy) == "destroyed":
+				if w.ub(o, 0xD) - dmg2 < 1:
+					if anims:
+						Action.anim_kill(w, rng, hooks, tx, ty)
+					elif pc:
+						hooks.kill()
+				if Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy, pc) == "destroyed":
 					Action.destroy(w, o)
 	if self_hit:
 		Action.destroy(w, u)
+	if pc:
+		hooks.view()                    # (CAE:678 with two unset words)
 	return 0
 
 
@@ -416,4 +468,72 @@ static func command(w: Pd2World, rng: Pd2Random, u: int, p: int, ap: int, x: int
 	if ans == 0:
 		throw(w, rng, u, p, wh, x, y, pts, hooks, easy)
 		_use(w, u, p, ap)
+	return 1
+
+
+## TACTICS3 ovseg 9 0x91B (u, p, ap): the PC-98 item command with its own target click
+## (rules.item_command_pc98): the target map fire_target_map(u, 0x80 + p) marked, the
+## click; a sensor placed (the list's entries 40 / 41 run into the DS block) and its search
+## announced; or the area (strike_area) marked, MES 0x1CB / 0x1CC (ap, AP, distance), 0
+## throws it; u pays ap and the pocket loses one. Returns 1; the caller clears an empty pocket.
+static func command_pc98(w: Pd2World, rng: Pd2Random, u: int, p: int, ap: int, hooks: CmdHooks = null, debug := 0) -> int:
+	if hooks == null:
+		hooks = CmdHooks.new()
+	var a_id := w.pocket_ammo(u, p)
+	var wh := w.ammo(a_id, 8) & 15
+	var radius := 0 if wh == Action.MINE_WARHEAD else (w.ammo(a_id, 4) if wh == 9 else 1)
+	var mm: Move.MoveMap = Action.fire_target_map(w, u, 0x80 + p, 0, true)
+	if mm == null:
+		return 1
+	var marked := 0
+	for ly in mm.h:
+		for lx in mm.w:
+			if mm.cells[ly * mm.w + lx] != 0xFF:
+				MissionScripts.set_target_mark(w, mm.x0 + lx, mm.y0 + ly)
+				marked += 1
+	hooks.view()
+	var c: Variant = hooks.click() if marked else null
+	if c != null:
+		var x: int = c.x
+		var y: int = c.y
+		var up := w.pos(u)
+		var dist := W.hexdist(up.x, up.y, x, y)
+		MissionScripts.clear_target_marks(w)
+		if wh == 9:
+			var i := 0
+			while i < 42:
+				var sx := W.s8(w.sensors[4 * i])
+				var sy := W.s8(w.sensors[4 * i + 1])
+				if sx == -1 or sx < 1 or 71 - (sy & 1) < sx or sy < 1 or 71 < sy:
+					var vals := [x & 0xFF, y & 0xFF, 4, a_id & 0xFF]
+					for j in 4:
+						w.sensors[4 * i + j] = vals[j]
+						if 4 * i + j >= PC98_SENSOR_BYTES:      # (past DS:0x4801: the block)
+							w.ds[4 * i + j - PC98_SENSOR_BYTES] = vals[j]
+					i = 0x15
+				i += 1
+			var found = sensor_search(w, x, y, a_id, false, hooks)
+			if found is Array and not (found as Array).is_empty():
+				for o in found:
+					if w.sb(o, 0x36) >= 3:
+						hooks.spotted(o)
+				hooks.view()
+			hooks.map_done()
+			_use(w, u, p, ap)
+		else:
+			var pts: Variant = Strike.area(w, rng, x, y, radius) if radius else null
+			for q in (pts if pts != null else [Vector2i(x, y)]):
+				MissionScripts.set_target_mark(w, q.x, q.y)
+			hooks.view()
+			var ans: int
+			if radius >= dist and wh == 1:
+				ans = Pd2World.s16(hooks.confirm(0x1CB, []) & 0xFFFF)
+			else:
+				ans = Pd2World.s16(hooks.confirm(0x1CC, [ap, w.sb(u, 0xE), dist]) & 0xFFFF)
+			if ans == 0:
+				throw(w, rng, u, p, wh, x, y, pts, hooks, bool(debug & 2))
+				_use(w, u, p, ap)
+	MissionScripts.clear_target_marks(w)
+	hooks.view()
+	hooks.map_done()
 	return 1

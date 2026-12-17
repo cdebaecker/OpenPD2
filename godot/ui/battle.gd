@@ -1342,7 +1342,8 @@ class AdvStatusHooks extends Action.StatusHooks:
 	## window (ovseg 6 0x924, as Plus Dash's), the select windows (5AC:A61: the slot / pocket
 	## menus, the pocket picker), the boxes with their names and AP, the fuse list (ovseg 7
 	## 0x1BC1, as Plus Dash's 0x429200), the mission's bomb rule (DS:0xDA: AdvScripts "place");
-	## the item command (ovseg 9 0x91B) not read yet. The rest as AdvCmdHooks.
+	## the item command (ovseg 9 0x91B: Item.command_pc98 through AdvItemHooks). The rest as
+	## AdvCmdHooks.
 	var battle
 	var w: Pd2World
 	var cmd
@@ -1385,8 +1386,16 @@ class AdvStatusHooks extends Action.StatusHooks:
 		var a: Variant = battle.ask_choice(battle.msg(0x1EB), opts, 0, "fuse")
 		return int(a) if a is int else -2
 
-	func use(_u: int, _p: int, _ap: int) -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+	func use(uu: int, p: int, ap: int) -> void:
+		var ih := AdvItemHooks.new()
+		ih.st = self
+		var before := []
+		for k in w.n_units:
+			before.append(w.ub(k, 0) & 1)
+		Item.command_pc98(w, battle.adv_tactics_rng, uu, p, ap, ih, battle.adv_tactics_debug)
+		for k in w.n_units:
+			if w.ub(k, 0) & 1 and not before[k]:
+				battle.call_deferred("say", "unit %d destroyed" % k)
 
 	func place(uu: int) -> int:
 		var m: int = battle.adv_tactics_hooks.m
@@ -1417,6 +1426,28 @@ class AdvStatusHooks extends Action.StatusHooks:
 
 	func spotted(k: int) -> void:
 		cmd.spotted(k)
+
+
+class AdvItemHooks extends Item.CmdHooks:
+	## TACTICS3's item command (ovseg 9 0x91B) in the battle scene: the click on the marked
+	## hexes, the question (7E4:2672), the redraws and the sensor's spotted windows as the
+	## status window's command hooks; the animations (ovseg 12) not drawn.
+	var st
+
+	func click() -> Variant:
+		return st.click()
+
+	func confirm(mes: int, args: Array) -> int:
+		return st.confirm(mes, args)
+
+	func spotted(u: int) -> void:
+		st.spotted(u)
+
+	func view() -> void:
+		st.view()
+
+	func map_done() -> void:
+		st.map_done()
 
 
 func adv_status_hooks() -> AdvStatusHooks:
