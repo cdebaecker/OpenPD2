@@ -938,8 +938,8 @@ func _adv_send(code: int, x := 0, y := 0) -> void:
 ## The info panel's regions as the PC-98 screen's commands, matched by what they do (the
 ## messages they show): 部隊 the unit list (0xD), 撤退 0x10 (WMES 0x1DE), 作戦中止 0x11
 ## (0x1DF), 終了 0x13 (0x1E0), 指令書 the briefing 0x14 (0x1A2), システム the system menu 0x15,
-## 武装 0xE (ovseg 6 0x1544's three lists)
-const ADV_PANEL_CODES := {8: 0xD, 9: 0xE, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15}
+## 武装 0xE (ovseg 6 0x1544's three lists), マップ 0xF (ovseg 18 0x186)
+const ADV_PANEL_CODES := {8: 0xD, 9: 0xE, 10: 0xF, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15}
 
 
 func _adv_panel(k: int) -> void:
@@ -1865,7 +1865,56 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		Action.status_window_pc98(battle.adv_tactics_w, u, mode, battle.adv_status_hooks())
 
 	func ov18_186() -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+		## ovseg 18 0x186 (Flight.map_menu_pc98), then res 144E:21D (refresh_panels: the
+		## radar closed)
+		var hk := AdvAreaMapHooks.new()
+		hk.battle = battle
+		hk.w = w
+		Flight.map_menu_pc98(w, hk)
+		Flight.refresh_panels(w)
+		battle.call_deferred("radar_hide")
+
+
+class AdvAreaMapHooks extends Flight.AreaMapHooks:
+	## ovseg 18 0x186's windows in the battle scene (worker thread): the menu (DS:0x8FD8 =
+	## Plus Dash's 0x510560 / 0x510570, 0xC columns at (0x1D8, 0x110)), the area map in Plus
+	## Dash's flight window (its close region is 23 here; rows 20-22 and region 24, the
+	## grid's group list, are not offered by that window: A16), the question as Plus Dash's,
+	## the height map as Plus Dash's (its direction window, then the relief).
+	var battle
+	var w: Pd2World
+
+	func map_menu() -> int:
+		var labels := Flight.MAP_MENU_LABELS.map(func(a): return GameData.exe_text("dash", a))
+		return battle.ask_select(0x1D8, 0x110, labels, 0xC)
+
+	func height_map() -> void:
+		battle.call_deferred("_height_menu")
+
+	func radar_window(param: int) -> int:
+		battle.call_deferred("radar_show", RadarView.take(w), param)
+		return 0
+
+	func radar_draw() -> int:
+		battle.call_deferred("radar_update", RadarView.take(w))
+		return 0
+
+	func air_report() -> int:
+		battle.call_deferred("radar_update", RadarView.take(w))
+		return 0
+
+	func region() -> int:
+		var r := int(battle.ask_radar("region"))
+		return 23 if r == 20 else r
+
+	func point(_g: int, x: int, y: int) -> Variant:
+		return battle.ask_radar("cell", Vector2i(x, y))
+
+	func confirm(g: int, x: int, y: int) -> int:
+		var text: String = GameData.exe_text("dash", 0x5146F0,
+				[GameData.call_sign(battle.campaign, Flight.gb(w, g, 1)), x, y])
+		return int(battle.ask_order(text, [GameData.exe_text("dash", 0x510454),
+				GameData.exe_text("dash", 0x51045C)], 4))
 
 
 class AdvArmsHooks extends Turn.ArmsHooks:

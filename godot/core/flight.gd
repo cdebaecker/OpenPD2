@@ -177,6 +177,53 @@ class AreaMapHooks extends Hooks:
 	func confirm(g: int, x: int, y: int) -> int:
 		return 1
 
+	## PC-98 region 24: res 1126:232's cell (Vector2i)
+	func grid_click() -> Vector2i:
+		return Vector2i.ZERO
+
+	## PC-98 region 24's window: rows [[g, count]], the air and ground groups counted
+	func cell_info(_x: int, _y: int, _rows: Array, _air: int, _ground: int) -> void:
+		pass
+
+	## PC-98 ovseg 18 0x186's window: 0 the area map, 1 the height map, -2 nothing
+	func map_menu() -> int:
+		return -2
+
+	## PC-98 ovseg 18 0x5A2: the direction window and the relief (display only)
+	func height_map() -> void:
+		pass
+
+
+## rules.area_cell_info_pc98: TACTICS3 ovseg 18 0x1EC's region 24 (display only)
+static func area_cell_info_pc98(w: Pd2World, hooks: AreaMapHooks) -> void:
+	var c := hooks.grid_click()
+	var rows := []
+	var air := 0
+	var ground := 0
+	for g in 64:
+		if s8(gb(w, g, 0x16)) != c.x or s8(gb(w, g, 0x17)) != c.y:
+			continue
+		var n := group_alive(w, g)
+		if n == 0:
+			continue
+		if g < 23 or gb(w, g, 0x21) & 0xF0 <= 0x20:
+			rows.append([g, n])
+		elif (gb(w, g, 2) >> 1) & 7 >= 3:
+			air += 1
+		else:
+			ground += 1
+	hooks.cell_info(c.x, c.y, rows, air, ground)
+
+
+## rules.map_menu_pc98: TACTICS3 ovseg 18 0x186, the player turn's code 0xF (マップ)
+static func map_menu_pc98(w: Pd2World, hooks: AreaMapHooks) -> Array:
+	var p := s16(hooks.map_menu())
+	if p == 0:
+		return area_map(w, hooks)
+	if p == 1:
+		hooks.height_map()
+	return []
+
 
 ## 0x43A570's test for the group row g clicked.
 static func area_map_group_ok(w: Pd2World, g: int) -> bool:
@@ -209,6 +256,9 @@ static func area_map(w: Pd2World, hooks: AreaMapHooks) -> Array:
 		var r := hooks.region()
 		if r == rows:
 			return out
+		if w.pc98 and r == 24:
+			area_cell_info_pc98(w, hooks)
+			continue
 		if r < 0 or r >= rows or not area_map_group_ok(w, r):
 			continue
 		var gx := s8(gb(w, r, 22))

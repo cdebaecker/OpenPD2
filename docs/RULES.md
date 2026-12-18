@@ -5192,6 +5192,37 @@ and session scripted, the windows logged with the ids and the stack's counters):
 Fixtures `adv_start` "arms" (300). In the battle scene (`battle.AdvArmsHooks` from the panel's
 武装, region 9): the menu at the cursor, the lists and holders at the game's positions.
 
+**The マップ menu** (TACTICS3 ovseg 18 0x186, the player turn's code 0xF; `map_menu_pc98`,
+`Flight.map_menu_pc98`): エリアマップ / 高低差マップ (DS:0x8FD8), 0xC columns at (0x1D8,
+0x110); 0 the area map, 1 the height map, anything else nothing. The player turn then calls
+res 144E:21D, PC-98's refresh_panels: with the radar open (DS:0x8FEE = 1) it closes it.
+- The area map (0x1EC) is Plus Dash's (§5.24, `area_map` with pc98): the grid opened
+  (0x3127, grid_init in mode 1: a new 225-byte grid when DS:0x8FEE is 0, then every group
+  but the even ones below 12 still waiting marks its cell when it has members counted by
+  0x5A1F: condition, not destroyed, +0 bit 2; no on-map test there), rows 0–22, close 23.
+  A row's group needs a cell, members, +2 bits 4–5 = 2, bits 6–7 = 0, bits 1–3 ≠ 1 and no
+  member with a support order (+6) other than 0 / 3. The cell picker (0x49C5) keeps the
+  cursor on the grid ((x − 8) / 24, (y − 0x20) / 24); a left click on the fire point
+  (DS:0x4896 / 0x4898) is ignored, a right click gives up (also on the fire point). The
+  group's own cell does nothing; another asks "%sの待機エリアを %d-%d に変更します"
+  (0x90B4, ovseg 18 0xDFC: 0 = yes): the group retargeted (ovseg 18 0x4D0D, words), +2 =
+  +2 & 0xCF | 0x10, the status list drawn again (0x3388).
+- Region 24, a click on the grid (`area_cell_info_pc98`): the cell under the cursor and a
+  window of the groups there with members (0x5A1F): groups 0–22 and computer groups of
+  type 0–2 as rows "%12s %2d " (call sign, count; a lone line break after an odd number),
+  the other computer groups counted as air (+2 bits 1–3 at least 3) or ground groups:
+  "Enemy air group  = %d / Enemy brigade gruop = %d" (the typo is the game's) when
+  anything is there. Display only.
+- The height map (0x5A2): a direction window (南東 / 北東 / 北西 / 南西, DS:0x8FD0; −2 ends
+  it), then the relief drawn from the heights and the units. Display only (it writes no
+  state).
+Emulated (`verify_pc98_p3 areamap`; 0x186, the area map, 0x3127, 0x5A1F, the grid marks,
+the cell picker and the retarget real; windows, regions, cursor, question, drawing and the
+height map stubbed; the formats logged with the call signs by index; the radar flag and
+grid compared): 600 / 600. Fixtures `adv_start` "mapmenu" (300). In the battle scene
+(`battle.AdvAreaMapHooks` from the panel's マップ, region 10): the menu, then Plus Dash's
+flight window, question and height map (rows 20–22 and region 24 not offered there: A16).
+
 **The secret shop** (秘密の店; TACTICS3 ovseg 7 0x249D(u), from the command session's right
 click on tile 0xFE with the debug word's 0x20 or 0x800; `shop_pc98`, Action's). A window
 (5AC:954) with WMES 0x1BA, then a list at the cursor (5AC:A61) of **8 rows with 0x20, 4 with
