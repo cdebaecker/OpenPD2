@@ -637,6 +637,64 @@ class ArmsHooks:
 const ARMS_SIZE_PC98 := [0x20, 0x60, 0x60]
 
 
+const INFO_AP_RANKS3 := 0x5E5D       # TACTICS3's rank tables (Plus Dash 0x50CC11 / 0x50CC4C)
+const INFO_RANKS3 := 0x5E98
+
+
+## rules._info_rank_pc98: res 758:172 .. 4A0 (crew c's field f, record byte k)
+static func _info_rank_pc98(w: Pd2World, c: int, f: int, k: int) -> int:
+	var rec := Pd2World.s8(w.cb(c, 0xF))
+	if rec < 0:
+		return 1
+	var lv := Pd2World.s8(w.cb(c, f))
+	if f != 9 and lv == 10:
+		return 0
+	var t := AdvScripts.static_bytes(w, (INFO_AP_RANKS3 if f == 9 else INFO_RANKS3) + lv, 1)
+	if t.is_empty():
+		return 0
+	return (t[0] - w.mem8(0x506B34 + 13 * rec + k)) & 0xFF
+
+
+## rules.info_window_pc98: ovseg 10 0x957's three windows for unit u: [picture entry, WMES
+## 0x1E2's arguments, 0x1E3's] (names as ["given" / "family" / "machine", index]); null
+## with w.fault where the model stops (no machine, crew out of the table, debug 0x40 on a
+## computer unit)
+static func info_window_pc98(w: Pd2World, u: int, debug := 0) -> Variant:
+	var m := w.sb(u, 0xC)
+	if m < 0:
+		w.fault = "info: a unit without a machine"
+		return null
+	var pic := w.umachine(u, 0x19)
+	if pic >= 8:
+		pic = 0
+	var cn := w.sb(u, 0xB)
+	if cn < 0 or cn >= 64:
+		w.fault = "PC-98: a crew outside the crew table"
+		return null
+	var pilot := []
+	if w.sb(u, 0x36) < 3:
+		var ch := Pd2World.s8(w.cb(cn, 0))
+		pilot = [["given", ch], ["family", ch]]
+	elif debug & 0x40:
+		w.fault = "info: the names of a computer unit under debug 0x40 (locals never set)"
+		return null
+	else:
+		pilot = ["", ""]
+	pilot += [Move.max_ap(w, u) & 0xFF, Pd2World.s8(w.cb(cn, 9)), _info_rank_pc98(w, cn, 9, 0)]
+	for k in 4:
+		pilot += [Pd2World.s8(w.cb(cn, 0xA + k)), _info_rank_pc98(w, cn, 0xA + k, k + 1)]
+	for b in 4:
+		pilot.append("Y" if w.cb(cn, 8) >> b & 1 else "N")
+	var dmg := 100 - w.ub(u, 0xD)
+	var col := 0x70 if dmg < 0x32 else (0xF0 if dmg < 0x4B else 0x40)
+	var rr := Sight.recon_range(w, u)
+	var machine := [["machine", m], col, dmg, w.umachine(u, 4), w.umachine(u, 5), Ai.machine_melee_of(w, u),
+			w.umachine(u, 6), rr.x, w.umachine(u, 7), rr.y, w.umachine(u, 8)]
+	if w.fault != "":
+		return null
+	return [pic, pilot, machine]
+
+
 ## rules.arms_units_pc98: crew c (= unit c, c below 64) with +4 at most block +0x92, +2 = 0,
 ## +6 bits 0-1 clear, the unit's +0x36 = 0, a machine and in play
 static func arms_units_pc98(w: Pd2World) -> Array:

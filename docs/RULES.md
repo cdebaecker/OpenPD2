@@ -5223,6 +5223,31 @@ grid compared): 600 / 600. Fixtures `adv_start` "mapmenu" (300). In the battle s
 (`battle.AdvAreaMapHooks` from the panel's マップ, region 10): the menu, then Plus Dash's
 flight window, question and height map (rows 20–22 and region 24 not offered there: A16).
 
+**The unit information** (TACTICS3 ovseg 10 0x957(u), the player turn's codes 0x1D / 0x1E;
+`info_window_pc98`, `Turn.info_window_pc98`): Plus Dash's 0x467880 with three windows (5AC:954)
+at TACTICS' own places: the picture (0x8A, 0x10; 14 x 10: machine +0x19's face, 0 from 8 up,
+and the damage diagram ovseg 10 0x497), the pilot (0, 0; 15 x 11: WMES 0x1E2) and the machine
+(0x108, 0x40; 16 x 7: WMES 0x1E3); then a click (5AC:159D) and they close. Display only.
+- 0x1E2: the given and family names (DS:0x5756 / 0x57A2 by 7E4:EE6, crew +0 or 1 without a
+  crew) for a unit of status (+0x36) below 3, else empty strings (with the debug word's 0x40
+  the game passes two locals it never sets: not modelled); max AP (res 4F0:5, a byte); crew
+  +9 to +0xD each with the points to its next level (res 758:172 .. 4A0: 1 without a record,
+  0 at level 10 but for AP, else the threshold, DS:0x5E5D for AP and 0x5E98 for the others,
+  less the record's byte, as a byte: shown unsigned where Plus Dash shows it signed); the four
+  skills (crew +8 bits 0–3, DS:0x5E32 / 0x5E35).
+- 0x1E3: the machine's name (DS:0x5A2E), the damage 100 − condition coloured 0x70 below 50,
+  0xF0 below 75, else 0x40; machine +4, +5; the melee value (4F0:49A: Plus Dash's
+  `machine_melee_of`) and +6; the recon range and penetration (4F0:55C / 59D: `recon_range`,
+  2 / 2 with the sensor broken) and +7 / +8.
+- *The pick* (ovseg 10 0x0) only returns DS:0x8E7D, the unit the panel (ovseg 10 0x64A) shows;
+  the panel leaves it unchanged when the new unit would draw the same panel (the same face,
+  0x8E79, and state, 0x8E7B, with no debug change): to be modelled with the input routine
+  (7E4:4D8, A3), which gives the pick codes −2 / 0x1D / 0x1E.
+Emulated (`verify_pc98_p3 info`; 0x957 and its getters real, the windows, picture, diagram and
+format stubbed; the names compared as string pointers, as machines share names): 600 / 600.
+Fixtures `adv_start` "info" (304; planted bugs 12 / 12). In the battle scene `battle.AdvPlayerHooks.info` opens the three
+windows until a click; no input code reaches it yet (A3).
+
 **The secret shop** (秘密の店; TACTICS3 ovseg 7 0x249D(u), from the command session's right
 click on tile 0xFE with the debug word's 0x20 or 0x800; `shop_pc98`, Action's). A window
 (5AC:954) with WMES 0x1BA, then a list at the cursor (5AC:A61) of **8 rows with 0x20, 4 with

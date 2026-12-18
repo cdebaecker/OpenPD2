@@ -1848,8 +1848,14 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 		return 0
 
-	func info(_u: int) -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
+	func info(u: int) -> void:
+		# ovseg 10 0x957's windows, 5AC:159D's wait, then closed
+		var r: Variant = Turn.info_window_pc98(w, u, battle.adv_tactics_debug)
+		if r == null:
+			battle.call_deferred("say", w.fault)
+			w.fault = ""
+			return
+		battle.ask_adv_info(u, r)
 
 	func ov6_1544() -> void:
 		var hk := AdvArmsHooks.new()
@@ -7962,6 +7968,50 @@ func ask_select(x: int, y: int, labels: Array, cols: int) -> int:
 	react_sem.wait()
 	waiting_on = ""
 	return react_answer
+
+
+func ask_adv_info(u: int, info: Array) -> void:
+	## TACTICS3 ovseg 10 0x957 on a worker thread: its three windows (Turn.info_window_pc98's
+	## [picture, 0x1E2's arguments, 0x1E3's]) until a click (5AC:159D), then closed
+	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return
+	call_deferred("_open_adv_info", u, info)
+	waiting_on = "_open_adv_info"
+	react_sem.wait()
+	waiting_on = ""
+
+
+func _adv_info_arg(v: Variant) -> Variant:
+	if not v is Array:
+		return v
+	var i := int(v[1])
+	if str(v[0]) == "machine":
+		var mn: Array = GameData.tables(campaign).machine_names
+		return mn[i] if i >= 0 and i < mn.size() else ""
+	var nm: Array = names.crew[i] if i >= 0 and i < names.crew.size() else ["", ""]
+	return nm[0 if str(v[0]) == "given" else 1]
+
+
+func _open_adv_info(u: int, info: Array) -> void:
+	# 5AC:954 (frame, x, y, columns, rows, ...): the picture (0x8A, 0x10) 14 x 10, the pilot
+	# (0, 0) 15 x 11, the machine (0x108, 0x40) 16 x 7
+	var w0 := GameWindow.text_window(0x8A, 0x10, 14, 10, 0)
+	w0.black = true
+	w0.clear()
+	w0.blit("%s/images/hidan/%02d.bmp" % [GameData.ROOT, int(info[0])], 8, 4)
+	MachineStatus.damage(w0, w, u)
+	var w1 := GameWindow.text_window(0, 0, 15, 11, 0)
+	w1.waits = false
+	var w2 := GameWindow.text_window(0x108, 0x40, 16, 7, 0)
+	w2.waits = false
+	var hold := _hold([w1, w0, w2])
+	react_panel = null
+	w1.print_text(GameWindow.coded(text_cells(msg_raw(0x1E2), (info[1] as Array).map(_adv_info_arg))))
+	w2.print_text(GameWindow.coded(text_cells(msg_raw(0x1E3), (info[2] as Array).map(_adv_info_arg))))
+	hold.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and is_instance_valid(hold):
+			hold.queue_free()
+			_answer_reaction(0))
 
 
 func _open_select(x: int, y: int, labels: Array, cols: int) -> void:
