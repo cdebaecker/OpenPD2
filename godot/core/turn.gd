@@ -637,6 +637,383 @@ class ArmsHooks:
 const ARMS_SIZE_PC98 := [0x20, 0x60, 0x60]
 
 
+## rules.InputHooks: the battle screen input's display (TACTICS3 res 7E4:4D8)
+class InputHooks:
+	func window(_n: int) -> Array:
+		return [-1, 0, 0]
+
+	func mouse() -> Array:
+		return [0, 0]
+
+	func hex(_px: int, _py: int) -> Array:
+		return [0, 0]
+
+	func hover(_x: int, _y: int, _u: int) -> void:
+		pass
+
+	func idle() -> void:
+		pass
+
+	func help() -> void:
+		pass
+
+	func minimap_open() -> void:
+		pass
+
+	func minimap(_x: int, _y: int) -> void:
+		pass
+
+	func weapons(_u: int) -> void:
+		pass
+
+	func view(_x: int, _y: int) -> void:
+		pass
+
+	func marks() -> void:
+		pass
+
+	func radar_close() -> void:
+		pass
+
+	func panel_text(_u: int, _box: int) -> void:
+		pass
+
+	func panel_draw(_which: int, _face: int, _state: int) -> void:
+		pass
+
+	func panel_face(_u: int, _face: int) -> void:
+		pass
+
+	func panel_clear() -> void:
+		pass
+
+
+const INPUT_PIC_BOX := [0x1B8, 0x30, 0x207, 0x8F]
+const PANEL_SLOT_SET := 1
+
+
+## rules.input_state_pc98: the screen state's defaults in st
+static func input_state_pc98(st: Dictionary) -> Dictionary:
+	if not st.has("selected"):
+		st["selected"] = -1
+	if not st.has("panel"):
+		st["panel"] = [0xFF, -1, -1, 0]
+	if not st.has("view"):
+		st["view"] = [1, 1]
+	if not st.has("minimap"):
+		st["minimap"] = 0
+	if not st.has("debug"):
+		st["debug"] = 0
+	return st
+
+
+## rules.panel_clear_pc98: ovseg 10 0x64A(u, -1)
+static func panel_clear_pc98(st: Dictionary, hooks) -> void:
+	var p: Array = st["panel"]
+	p[0] = 0xFF
+	p[1] = -1
+	p[2] = -1
+	st["selected"] = -1
+	hooks.panel_clear()
+
+
+## rules.panel_pc98: ovseg 10 0x64A(u, 0); slot: the unset local [bp-8]'s leftover
+static func panel_pc98(w: Pd2World, st: Dictionary, hooks, u: int, slot: int) -> void:
+	if u < 0 or u >= 0xFE:
+		return
+	var status := w.sb(u, 0x36)
+	var c := w.sb(u, 0xB)
+	var state := 0x24
+	if status < 3:
+		if c < 0:
+			state = 1
+		elif c >= 64:
+			w.fault = "PC-98: a crew outside the crew table"
+			return
+		else:
+			state = Pd2World.s8(w.cb(c, 1))
+	var box := 1 if AdvScripts.unit_class(w, u) == 0 else 2
+	hooks.panel_text(u, box)
+	var p: Array = st["panel"]
+	var p78 := Pd2World.s8(int(p[0]))
+	var p79 := int(p[1])
+	var p7b := int(p[2])
+	var p7f := int(p[3])
+	var dbg := int(st["debug"]) & 0x100
+	var flip := (p7f == 0 and dbg != 0) or (p7f != 0 and dbg == 0)
+	var b8 := 1 if flip else slot & 0xFFFF
+	var face := w.umachine(u, 0x19) & 0xFF
+	if face == p79 and p7b == state and b8 == 0:
+		return
+	b8 = -1 if face == p79 else face
+	var ba := state
+	if p7b == state and p78 == box:
+		ba = 0x24 if state == 0x24 else -1
+	if box == 1:
+		if flip:
+			b8 = face
+		if status < 3 and dbg and face < 7:
+			hooks.panel_draw(0x327, -1, ba)
+			hooks.panel_face(u, face)
+			p7f = 1
+		else:
+			hooks.panel_draw(0x327, b8, ba)
+			p7f = 0
+	else:
+		hooks.panel_draw(0x3DF, b8, ba)
+		p7f = 0
+	st["panel"] = [box, face, state, p7f]
+	st["selected"] = u
+
+
+## rules.view_pc98: res CAE:678
+static func view_pc98(w: Pd2World, st: Dictionary, hooks, x: int, y: int) -> void:
+	if w.radar == 1:
+		return
+	var v: Array = st["view"]
+	var vx := int(v[0])
+	var vy := int(v[1])
+	if x < 0 or (x == 0 and vx == 0):
+		x = 1
+	elif x == 0:
+		x = vx
+	if y < 0 or (y == 0 and vy == 0):
+		y = 1
+	elif y == 0:
+		y = vy
+	if y + 10 >= 0x48:
+		y = 0x3D
+	if x + 8 >= 0x48:
+		x = 0x3F
+	hooks.view(x, y)
+	st["view"] = [x, y]
+	if int(st["minimap"]) == 1:
+		hooks.marks()
+
+
+## rules.refresh_pc98: res 144E:21D
+static func refresh_pc98(w: Pd2World, st: Dictionary, hooks) -> void:
+	if w.radar == 1:
+		hooks.radar_close()
+		panel_clear_pc98(st, hooks)
+		Flight.refresh_panels(w)
+
+
+## rules.center_pc98: res CAE:A4A
+static func center_pc98(w: Pd2World, st: Dictionary, hooks, x: int, y: int) -> void:
+	refresh_pc98(w, st, hooks)
+	view_pc98(w, st, hooks, x - 3 if x - 3 > 0 else 1, y - 4 if y - 4 > 0 else 1)
+
+
+static func _own_in_play(w: Pd2World, u: int) -> bool:
+	return AdvScripts.in_play(w, u) == 1 and w.sb(u, 0x36) == 0
+
+
+## rules.next_own_pc98: res 144E:1CF
+static func next_own_pc98(w: Pd2World, st: Dictionary, hooks) -> int:
+	for u in 0xFE:
+		if _own_in_play(w, u):
+			center_pc98(w, st, hooks, w.sb(u, 9), w.sb(u, 0xA))
+			return u
+	return -1
+
+
+## rules.session_panel_slot_pc98: CAE:48B's local at the session's end; null when not set
+static func session_panel_slot_pc98(w: Pd2World, st: Dictionary, x: int, y: int) -> Variant:
+	if w.radar == 1:
+		return null
+	var v: Array = st["view"]
+	var vx := int(v[0])
+	var vy := int(v[1])
+	if x < vx or y < vy or vx + 7 - (y & 1) < x or vy + 9 < y:
+		return null
+	if x < 0 or x >= W.MAP or y < 0 or y >= W.MAP:
+		return null
+	return w.O[x + W.MAP * y] - 1
+
+
+## rules._input_pic_pc98: the panel's picture (back: a right click; else region 10)
+static func _input_pic_pc98(w: Pd2World, st: Dictionary, hooks, mode: int, back: bool) -> void:
+	var u := int(st["selected"])
+	if u == -1 or AdvScripts.in_play(w, u) != 1:
+		var si := next_own_pc98(w, st, hooks)
+		if si != -1 or not back:
+			panel_pc98(w, st, hooks, si, PANEL_SLOT_SET)
+		return
+	var ux := w.sb(u, 9)
+	var uy := w.sb(u, 0xA)
+	var x := ux - 3 if ux - 3 > 0 else 1
+	var y := uy - 4 if uy - 4 > 0 else 1
+	if y + 10 >= 0x48:
+		y = 0x3D
+	if x + 8 >= 0x48:
+		x = 0x3F
+	var v: Array = st["view"]
+	if mode != 0 or int(v[0]) != x or int(v[1]) != y:
+		center_pc98(w, st, hooks, ux, uy)
+		return
+	var si := -1
+	if back:
+		if w.sb(u, 0x36) >= 3:
+			u = 0x28
+		for _pass in 2:
+			for k in range(u - 1, -1, -1):
+				if _own_in_play(w, k):
+					si = k
+					break
+			if si != -1:
+				break
+			u = 0x28
+		if si == -1:
+			return
+		center_pc98(w, st, hooks, w.sb(si, 9), w.sb(si, 0xA))
+	else:
+		if w.sb(u, 0x36) >= 3:
+			u = 0
+		si = 0xFE
+		for k in range(u + 1, 0xFE):
+			if _own_in_play(w, k):
+				si = k
+				break
+		if si == 0xFE:
+			si = next_own_pc98(w, st, hooks)
+		else:
+			center_pc98(w, st, hooks, w.sb(si, 9), w.sb(si, 0xA))
+	panel_pc98(w, st, hooks, si, PANEL_SLOT_SET)
+
+
+## rules.input_pc98: TACTICS3 res 7E4:4D8(&x, &y, mode) -> [code, x, y]; null with w.fault
+## where the model stops
+static func input_pc98(w: Pd2World, hooks, st: Dictionary, mode := 0) -> Variant:
+	while true:
+		var r: Array = hooks.window(0x1F if mode == 0 else 0xD)
+		var code := Pd2World.s16(int(r[0]) & 0xFFFF)
+		var px := int(r[1]) - 0x18
+		var py := int(r[2]) - 0x14
+		var v: Array = st["view"]
+		var vx := int(v[0])
+		var vy := int(v[1])
+		if code == -2:
+			var m: Array = hooks.mouse()
+			if not (INPUT_PIC_BOX[0] <= int(m[0]) and int(m[0]) <= INPUT_PIC_BOX[2]
+					and INPUT_PIC_BOX[1] <= int(m[1]) and int(m[1]) <= INPUT_PIC_BOX[3]):
+				return [-2, 0, 0]
+			_input_pic_pc98(w, st, hooks, mode, true)
+		elif code == -1 or (code >= 0xD and code <= 0x15) or code > 0x1C:
+			return [code, 0, 0]
+		elif code == 0:
+			if not int(st["minimap"]):
+				st["minimap"] = 1
+				hooks.minimap_open()
+			hooks.minimap(px + 0x18, py + 0x14)
+		elif code == 1:
+			center_pc98(w, st, hooks, vx, vy)
+		elif code == 2:
+			view_pc98(w, st, hooks, vx, vy - 5 if vy - 5 > 0 else 1)
+		elif code == 3:
+			center_pc98(w, st, hooks, vx + 7, vy)
+		elif code == 4:
+			view_pc98(w, st, hooks, vx - 4 if vx - 4 > 0 else 1, vy)
+		elif code == 5:
+			view_pc98(w, st, hooks, vx + 4, vy)
+		elif code == 6:
+			center_pc98(w, st, hooks, vx, vy + 9)
+		elif code == 7:
+			view_pc98(w, st, hooks, vx, vy + 5)
+		elif code == 8:
+			center_pc98(w, st, hooks, vx + 7, vy + 9)
+		elif code == 9:
+			var res: Variant = _input_map_pc98(w, st, hooks, mode, px, py)
+			if w.fault != "":
+				return null
+			if res != null:
+				return res
+		elif code == 10:
+			_input_pic_pc98(w, st, hooks, mode, false)
+		elif code == 11 or code == 12 or code == 26:
+			if int(st["debug"]) & 0x20:
+				st["debug"] = int(st["debug"]) ^ ({11: 0x100, 12: 2, 26: 0x80}[code] as int)
+		elif code == 22:
+			var u := int(st["selected"])
+			if u < 0 or u >= 255:
+				w.fault = "input: region 22 with no unit on the panel (unit -1 read)"
+				return null
+			var c := w.sb(u, 0xB)
+			if c < 0 or c >= 64:
+				w.fault = "PC-98: a crew outside the crew table"
+				return null
+			if Pd2World.s8(w.cb(c, 0)) in [0, 4, 6, 7]:
+				st["debug"] = int(st["debug"]) ^ 0x20
+		elif code == 24:
+			hooks.help()
+		elif code == 27:
+			var u := int(st["selected"])
+			if int(st["debug"]) & 0x20 and u != -1:
+				w.setb(u, 0xE, Move.max_ap(w, u) & 0xFF)
+				w.setb(u, 0xD, 100)
+				w.setb(u, 1, 0)
+				w.setb(u, 2, w.ub(u, 2) & 0xF0)
+		if w.fault != "":
+			return null
+		if code != 0:
+			hooks.idle()
+	return null
+
+
+## rules._input_map_pc98: a map click; null when the window comes again
+static func _input_map_pc98(w: Pd2World, st: Dictionary, hooks, mode: int, px: int, py: int) -> Variant:
+	var v: Array = st["view"]
+	var vx := int(v[0])
+	var vy := int(v[1])
+	var hx_: Array = hooks.hex(px, py)
+	var hx := int(hx_[0])
+	var hy := int(hx_[1])
+	var row := int(py / 0x24) if py >= 0 else -int(-py / 0x24)
+	var col := px - ((row + vy) & 1) * 0x18
+	col = -1 if col < 0 else col / 0x30
+	if col <= 0:
+		if vx - 1 > 0:
+			view_pc98(w, st, hooks, vx - 1, vy)
+			return null
+	elif col >= 7:
+		if vx + 1 < 0x40:
+			view_pc98(w, st, hooks, vx + 1, vy)
+			return null
+	elif row <= 0:
+		if vy - 1 > 0:
+			view_pc98(w, st, hooks, vx, vy - 1)
+			return null
+	elif row >= 9:
+		if vy + 1 < 0x3E:
+			view_pc98(w, st, hooks, vx, vy + 1)
+			return null
+	if hx < 0 or hx >= W.MAP or hy < 0 or hy >= W.MAP:
+		w.fault = "input: a hex outside the map"
+		return null
+	var si := w.O[hx + W.MAP * hy] - 1
+	hooks.hover(hx, hy, si)
+	var mark := (w.F[hx + W.MAP * hy] >> 1) & 1
+	if mode == 6:
+		return null
+	if mode != 0 and mode != 5 and mark:
+		return [si, hx, hy]
+	if si == -1:
+		return null
+	var status := w.sb(si, 0x36)
+	if mode == 0 and status == 0:
+		return [9, hx, hy]
+	if status < 3:
+		panel_pc98(w, st, hooks, si, si)
+		return null
+	if mode != 0 and mode != 5 and status == 3:
+		return null
+	if w.ub(si, 0) >> 4 & 1 or int(st["debug"]) & 0x40:
+		panel_pc98(w, st, hooks, si, si)
+		if int(st["debug"]) & 0x40:
+			hooks.weapons(si)
+	return null
+
+
 const INFO_AP_RANKS3 := 0x5E5D       # TACTICS3's rank tables (Plus Dash 0x50CC11 / 0x50CC4C)
 const INFO_RANKS3 := 0x5E98
 

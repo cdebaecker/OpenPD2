@@ -5239,10 +5239,54 @@ and the damage diagram ovseg 10 0x497), the pilot (0, 0; 15 x 11: WMES 0x1E2) an
   0xF0 below 75, else 0x40; machine +4, +5; the melee value (4F0:49A: Plus Dash's
   `machine_melee_of`) and +6; the recon range and penetration (4F0:55C / 59D: `recon_range`,
   2 / 2 with the sensor broken) and +7 / +8.
-- *The pick* (ovseg 10 0x0) only returns DS:0x8E7D, the unit the panel (ovseg 10 0x64A) shows;
-  the panel leaves it unchanged when the new unit would draw the same panel (the same face,
-  0x8E79, and state, 0x8E7B, with no debug change): to be modelled with the input routine
-  (7E4:4D8, A3), which gives the pick codes −2 / 0x1D / 0x1E.
+- *The pick* (ovseg 10 0x0) only returns DS:0x8E7D, the unit the panel (ovseg 10 0x64A) shows
+  (below).
+
+**The battle screen's input** (TACTICS3 res 7E4:4D8(&x, &y, mode), the panel ovseg 10 0x64A;
+`input_pc98` / `panel_pc98`, `Turn.input_pc98` / `Turn.panel_pc98`): 7E4:35 lays 31 regions
+(0xD in modes other than 0), 5AC:A61 answers one (the window's pixel less (0x18, 0x14)), by
+code:
+- −2 (a right click): over the panel's picture (0x1B8, 0x30)–(0x207, 0x8F) the units cycle
+  back (below), else −2 is returned (the player turn: the command session of the pick).
+  −1, 0xD–0x15 (the buttons) and above 0x1C (0x1D the panel's lower box, 0x1E its right box)
+  are returned with x = y = 0.
+- 0 the minimap (DS:0x9ABE set, ovseg 3 0xD3 the first time, then 0x200 at the click);
+  1–8 the edges: CAE:A4A (centre: 144E:21D, then CAE:678 at x − 3, y − 4, at least 1) at
+  the view (1), x + 7 (3), y + 9 (6) or both (8); CAE:678 at y − 5 (2), x − 4 (4), x + 4 (5),
+  y + 5 (7). CAE:678 does nothing with the radar open; 0 keeps the view's coordinate (1 if
+  it is 0), below 0 is 1, y + 10 ≥ 0x48 is 0x3D, x + 8 ≥ 0x48 is 0x3F; it stores
+  DS:0x9ABA / 0x9ABC and redraws the minimap's marks when it is open.
+- 9 the map: row int(py / 0x24), column (px − ((row + view y) & 1) · 0x18) / 0x30 (−1 when
+  negative); column ≤ 0, ≥ 7, row ≤ 0 or ≥ 9 scroll by one (CAE:678) while the view can
+  move; else the hex (7E4:1AB2) and its unit (occupancy − 1; 7E4:363 marks it). Mode 6
+  returns nothing; modes other than 0 / 5 return a hex with bit 1 of its flags (the marks)
+  with its unit. No unit: again. Mode 0 returns 9 for an own unit (status +0x36 0); status
+  below 3: the panel; status 3 in modes other than 0 / 5: again; else spotted (+0 bit 4) or
+  debug 0x40: the panel (debug 0x40: its weapons' window too).
+- 10 the picture: no panel unit or one out of play: 144E:1CF's first own unit in play
+  (0–253, status 0) centred and on the panel (on a right click not when none). Else, unless
+  mode 0 and the view is already the unit's centring, it is centred; else the next own unit
+  in play after it (status 3 or more: from 0) centred and on the panel, none: 144E:1CF; a
+  right click the one before it (from 0x28 when none, twice).
+- 11 / 12 / 26 with debug 0x20: debug ^ 0x100 / 2 / 0x80; 22: the panel unit's crew +0 in
+  {0, 4, 6, 7}: debug ^ 0x20 (no panel unit: unit −1 read, the model stops); 24 the help
+  (5AC:5F5(DS:0x8878)); 27 with debug 0x20 and a panel unit: +0xE max AP, +0xD 100, +1 0,
+  +2 &= 0xF0; 23 / 25 / 28 nothing. Then 5AC:7D9 (not after code 0) and the window again.
+- *The panel* 0x64A(u, 0): u outside 0–0xFD returns. The state is 0x24 for status ≥ 3, else
+  the crew's +1 (1 without a crew); box 1 for class 0, else 2; the text (ovseg 10 0x8). The
+  picture is skipped when the face (machine +0x19) is DS:0x8E79's, the state 0x8E7B's and the
+  local [bp−8] is 0; it is set to 1 only when 0x8E7F and the debug word's 0x100 disagree,
+  else it holds **what earlier calls left** (measured: never 0 from the input routine, the
+  session's start or the unit cycle; at the session's end CAE:48B's occupant − 1 of the
+  unit's hex when in the view; outside the view not set, taken as not 0:
+  `session_panel_slot_pc98`). Skipped, DS:0x8E7D keeps the old unit. Else it draws (box 1:
+  0x327 with the face or −1 when unchanged and the state or −1 when unchanged (0x24 kept),
+  with debug 0x100 for status below 3 and a face below 7 the face drawn alone, 0x8E7F = 1;
+  box 2: 0x3DF) and stores box, face, state and u. 0x64A(u, −1) clears it (0xFF, −1, −1, −1).
+- In the port the scene's clicks are the window's answers: the map's hex (region 9 inside the
+  edges), Plus Dash's panel regions 4 / 22 / 23 for 10 / 0x1D / 0x1E (at PC-98's places,
+  0x1B0 to the left), the buttons, a right click (−2; on the picture or not) and the hidden
+  spots. The scene's view is DS:0x9ABA's (A3).
 Emulated (`verify_pc98_p3 info`; 0x957 and its getters real, the windows, picture, diagram and
 format stubbed; the names compared as string pointers, as machines share names): 600 / 600.
 Fixtures `adv_start` "info" (304; planted bugs 12 / 12). In the battle scene `battle.AdvPlayerHooks.info` opens the three

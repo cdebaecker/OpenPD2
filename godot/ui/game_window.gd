@@ -43,6 +43,7 @@ var items: Array = []         # the item window's lines
 var item_cols := 0
 var regions: Array = []       # [x0, y0, x1, y1, type (1 outline, 2 fill)] in window pixels
 var right_cancel := false
+var right_at := Vector2.ZERO      # (where the last right click was, in the window)
 var waits := true             # false: '@' and full windows do not wait (tests)
 var black := false            # the inside cleared to colour 0 (no background pattern: DS:0x50C9F0)
 var role := ""                # what the window asks (tests): "reaction", "weapon", ...
@@ -938,6 +939,7 @@ func _gui_input(ev: InputEvent) -> void:
 		_go.emit()
 		return
 	if ev.button_index == MOUSE_BUTTON_RIGHT:
+		right_at = ev.position
 		if right_cancel:
 			chosen.emit(-2)
 		return

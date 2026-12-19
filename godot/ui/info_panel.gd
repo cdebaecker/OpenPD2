@@ -21,6 +21,7 @@ extends GameWindow
 ## 15 指令書, 16 システム, 22 the weapons' box (the machine status), 23 the picture.
 
 signal region(i: int)
+signal right(on_picture: bool)          # a right click (on the picture: region 4's box or not)
 
 const X := 0x1B2
 const REGIONS := {4: [8, 0x30, 0x57, 0x8F, 1], 8: [0x98, 0xE8, 199, 0xFB, 2], 9: [0x98, 0xFC, 199, 0x10F, 2],
@@ -53,7 +54,13 @@ static func make(b) -> InfoPanel:
 		p.regions.append([r[0], r[1], r[2] + 1, r[3] + 1, r[4]])
 		ids.append(k)
 	p._layout()
-	p.chosen.connect(func(v: int): if v >= 0 and v < ids.size(): p.region.emit(ids[v]))
+	p.right_cancel = true
+	p.chosen.connect(func(v: int):
+		if v >= 0 and v < ids.size():
+			p.region.emit(ids[v])
+		elif v == -2:
+			var f: Array = REGIONS[4]
+			p.right.emit(Rect2(f[0], f[1], f[2] + 1 - f[0], f[3] + 1 - f[1]).has_point(p.right_at)))
 	return p
 
 

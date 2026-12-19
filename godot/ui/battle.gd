@@ -819,6 +819,12 @@ func _adv_battle_start() -> int:
 	# disk (DS:0x5E16: the port's user://adv is one)
 	adv_tactics_st = {"flight": 0 if flight == 1 else flight,
 			"selected": sel - 0x10000 if sel & 0x8000 else sel, "autosave": 1}
+	# 7E4:4D8's screen state (Turn.input_state_pc98): the panel (DS:0x8E78 box, 0x8E79 face,
+	# 0x8E7B state, 0x8E7F), the view (0x9ABA / 0x9ABC), the minimap flag (0x9ABE), the debug word
+	var ds := adv_tactics_ds
+	var s16 := func(a: int) -> int: return Pd2World.s16(ds[a] | ds[a + 1] << 8)
+	adv_tactics_st.merge({"panel": [ds[0x8E78], s16.call(0x8E79), s16.call(0x8E7B), ds[0x8E7F]],
+			"view": [s16.call(0x9ABA), s16.call(0x9ABC)], "minimap": ds[0x9ABE], "debug": debug})
 	return ec
 
 
@@ -867,6 +873,7 @@ func _adv_battle_scene() -> void:
 	adv_loop_on = true
 	busy = true
 	view_w = w.duplicate_world()
+	adv_view_cell = map_view_cells().position
 	adv_thread = Thread.new()
 	adv_thread.start(_adv_loop_run)
 
@@ -903,15 +910,100 @@ func adv_input() -> Array:
 	## 7E4:4D8 for the player's turn (worker thread): the next command [code, x, y]
 	if adv_abort:
 		return [0x15, 0, 0]               # (the scene closes: the system menu's 0xC0 ends the loop)
-	if not adv_script.is_empty():
+	_adv_view_sync()
+	if not adv_script.is_empty() and str(adv_script[0][0]) != "win":
 		return adv_script.pop_front()
-	if auto_react:
+	if auto_react and adv_script.is_empty():
 		return [0x13, 0, 0]
+	var st := Turn.input_state_pc98(adv_tactics_st)
+	st["debug"] = adv_tactics_debug
+	var r: Variant = Turn.input_pc98(adv_tactics_w, adv_input_hooks(), st, 0)
+	adv_tactics_debug = int(st["debug"])
+	if adv_abort:
+		return [0x15, 0, 0]
+	if r == null:                         # (the model's stop: said, then the turn's end)
+		call_deferred("say", adv_tactics_w.fault)
+		adv_tactics_w.fault = ""
+		return [0x13, 0, 0]
+	return r
+
+
+var _adv_input_hooks: AdvInputHooks = null
+
+
+func adv_input_hooks() -> AdvInputHooks:
+	if _adv_input_hooks == null:
+		_adv_input_hooks = AdvInputHooks.new()
+		_adv_input_hooks.battle = self
+	return _adv_input_hooks
+
+
+func adv_window() -> Array:
+	## 5AC:A61 for 7E4:4D8 (worker thread): the next click as the PC-98 window's [code, x, y]
+	if adv_abort:
+		return [0x15, 0, 0]
+	if not adv_script.is_empty() and str(adv_script[0][0]) == "win":
+		var e: Array = adv_script.pop_front()      # (the probes: ["win", code, x, y])
+		_adv_view_sync()
+		return [e[1], e[2], e[3]]
 	call_deferred("_adv_wait")
 	adv_sem.wait()
 	if adv_abort:
 		return [0x15, 0, 0]
+	_adv_view_sync()
 	return adv_cmd
+
+
+func _adv_view_sync() -> void:
+	## DS:0x9ABA / 0x9ABC as the scene's view: its origin cell (Plus Dash's map window
+	## scrolls on its own, where PC-98's goes through CAE:678; the start leaves BRIEFn's)
+	adv_tactics_st["view"] = [maxi(adv_view_cell.x, 1), maxi(adv_view_cell.y, 1)]
+
+
+class AdvInputHooks extends Turn.InputHooks:
+	## 7E4:4D8's screen in the battle scene (worker thread). The window's codes come from the
+	## scene's clicks (_adv_send): a map click is region 9 at a pixel inside the PC-98 view's
+	## edges, with the scene's hex for 7E4:1AB2 (the scene scrolls on its own: the edge
+	## regions 1-8 and the edge columns are not sent; A3); the panel's picture region 10, its
+	## lower box 0x1D, its right box 0x1E (Plus Dash's 4 / 22 / 23 sit where PC-98's do, 0x1B0
+	## to the left); a right click -2, over the picture or not; the hidden spots 11 / 12 / 22
+	## / 24 / 26 / 27 at Plus Dash's 5 / 6 / 0x11 / 0x13 / 0x14 / 2. The minimap (region 0)
+	## is not on Plus Dash's screen.
+	var battle
+
+	func window(_n: int) -> Array:
+		return battle.adv_window()
+
+	func mouse() -> Array:
+		return [0x1C0, 0x40] if battle.adv_rclick_pic else [0x100, 0x100]
+
+	func hex(_px: int, _py: int) -> Array:
+		return [battle.adv_hex.x, battle.adv_hex.y]
+
+	func hover(_x: int, _y: int, _u: int) -> void:
+		pass
+
+	func help() -> void:
+		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))   # (5AC:5F5(DS:0x8878))
+
+	func weapons(u: int) -> void:
+		battle.call_deferred("info_windows", u)
+
+	func view(x: int, y: int) -> void:
+		if battle.adv_trace is Array:
+			battle.adv_trace.append(["view", x, y])
+		battle.call_deferred("_adv_view", x, y)
+
+	func radar_close() -> void:
+		battle.call_deferred("radar_hide")
+
+	func panel_text(u: int, _box: int) -> void:
+		if battle.adv_trace is Array:
+			battle.adv_trace.append(["panel", u])
+		battle.call_deferred("_select", u)
+
+	func panel_clear() -> void:
+		battle.call_deferred("_adv_panel_clear")
 
 
 func _adv_wait() -> void:
@@ -923,13 +1015,32 @@ func _adv_wait() -> void:
 	panel_refresh()
 
 
+var adv_view_cell := Vector2i(1, 1)     # (the scene's view origin, kept on the main thread)
+var adv_trace = null                     # (the probes: 7E4:4D8's views and panels, when an Array)
+var adv_hex := Vector2i.ZERO             # (the map click's hex, for 7E4:1AB2)
+var adv_rclick_pic := false              # (the right click was on the panel's picture)
+
+
+func _adv_panel_clear() -> void:
+	## ovseg 10 0x64A(-1, -1): the panel cleared
+	selected = -1
+	_adv_redraw()
+
+
 func _adv_send(code: int, x := 0, y := 0) -> void:
-	## a command for the waiting player's turn (main thread)
+	## a click for the waiting player's turn (main thread), as 5AC:A61's [code, x, y]; a map
+	## hex (code 9) as a pixel inside the view's edge columns and rows (0x78, 0x5C) with the
+	## hex kept for 7E4:1AB2
 	if not adv_waiting:
 		return
 	adv_waiting = false
 	busy = true
 	view_w = w.duplicate_world()
+	adv_view_cell = map_view_cells().position
+	if code == 9:
+		adv_hex = Vector2i(x, y)
+		x = 0x78
+		y = 0x5C
 	adv_cmd = [code, x, y]
 	adv_mouse = _mouse_main()             # (11E3:1AF's cursor for the handler)
 	adv_sem.post()
@@ -939,12 +1050,15 @@ func _adv_send(code: int, x := 0, y := 0) -> void:
 ## messages they show): 部隊 the unit list (0xD), 撤退 0x10 (WMES 0x1DE), 作戦中止 0x11
 ## (0x1DF), 終了 0x13 (0x1E0), 指令書 the briefing 0x14 (0x1A2), システム the system menu 0x15,
 ## 武装 0xE (ovseg 6 0x1544's three lists), マップ 0xF (ovseg 18 0x186)
-const ADV_PANEL_CODES := {8: 0xD, 9: 0xE, 10: 0xF, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15}
+const ADV_PANEL_CODES := {8: 0xD, 9: 0xE, 10: 0xF, 11: 0x10, 12: 0x11, 14: 0x13, 15: 0x14, 16: 0x15,
+	4: 10, 22: 0x1D, 23: 0x1E, 5: 11, 6: 12, 0x11: 22, 0x13: 24, 0x14: 26, 2: 27}
 
 
 func _adv_panel(k: int) -> void:
+	## (the picture, the boxes and the hidden spots: 7E4:4D8's regions 10, 0x1D, 0x1E, 11, 12,
+	## 22, 24, 26, 27 at Plus Dash's 4, 22, 23, 5, 6, 0x11, 0x13, 0x14, 2)
 	if ADV_PANEL_CODES.has(k):
-		_adv_send(ADV_PANEL_CODES[k])
+		_adv_send(ADV_PANEL_CODES[k], 0x1C0 if k == 4 else 0, 0x40 if k == 4 else 0)
 	else:
 		say(ui("UI_ADV_NOT_READ"))
 
@@ -964,8 +1078,21 @@ class AdvSessionHooks extends Turn.SessionHooks:
 	func _not_read() -> void:
 		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
 
+	var end_hex = null                      # (the session's last hex redraw: CAE:48B)
+
 	func panel(u: int) -> void:
-		battle.call_deferred("_select", u)
+		## ovseg 10 0x64A(u, 0); its unset local: the start's leftover is never 0, the end's
+		## CAE:48B's (Turn.session_panel_slot_pc98; outside the view not set: taken as not 0)
+		var slot: Variant = Turn.PANEL_SLOT_SET
+		if end_hex != null:
+			slot = Turn.session_panel_slot_pc98(w, battle.adv_tactics_st, end_hex.x, end_hex.y)
+			if slot == null:
+				slot = Turn.PANEL_SLOT_SET
+			end_hex = null
+		Turn.panel_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(), u, slot)
+		if w.fault != "":
+			battle.call_deferred("say", w.fault)
+			w.fault = ""
 
 	func menu(u: int, n: int, digits: Dictionary) -> int:
 		return battle.adv_session_menu(u, n, digits)
@@ -1043,9 +1170,10 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		return battle.adv_melee(u, k, ask)
 
 	func view(x: int, y: int) -> void:
-		battle.call_deferred("_adv_view", x, y)
+		Turn.view_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(), x, y)
 
-	func hex(_x: int, _y: int) -> void:
+	func hex(x: int, y: int) -> void:
+		end_hex = Vector2i(x, y)
 		battle.call_deferred("_adv_redraw")
 
 	func redraw() -> void:
@@ -1798,6 +1926,7 @@ func _adv_view(x: int, y: int) -> void:
 	## 0x9ABC), a negative one is 1
 	var v := map_view_cells()
 	set_view_origin(v.position.x if x == 0 else maxi(1, x), v.position.y if y == 0 else maxi(1, y))
+	adv_view_cell = map_view_cells().position
 	_adv_redraw()
 
 
@@ -1816,6 +1945,9 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 	func input() -> Array:
 		return battle.adv_input()
 
+	func pick() -> int:
+		return int(Turn.input_state_pc98(battle.adv_tactics_st)["selected"])   # ovseg 10 0x0: DS:0x8E7D
+
 	func command(u: int, mode: int) -> void:
 		var sh := AdvSessionHooks.new()
 		sh.battle = battle
@@ -1831,10 +1963,10 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		return battle.ask_table(battle.ui("UI_UNITS"), [], rows, -2, 0x20)
 
 	func center(x: int, y: int) -> void:
-		battle.call_deferred("scroll_to_hex", x, y)
+		Turn.center_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(), x, y)
 
 	func view(x: int, y: int) -> void:
-		battle.call_deferred("_adv_view", x, y)
+		Turn.view_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(), x, y)
 
 	func confirm(mes: int, default: int) -> int:
 		return 1 if battle.ask_box(battle.msg(mes), default == 1, 1 if mes == 0x1E0 else 0) else 0
@@ -6152,6 +6284,7 @@ func _build_hud() -> void:
 	info_panel = InfoPanel.make(self)
 	info_panel.position.x = MAIN_W - 0xD0
 	info_panel.region.connect(_panel_region)
+	info_panel.right.connect(_panel_right)
 	_win_root().add_child(info_panel)
 	panel_refresh()
 
@@ -6400,6 +6533,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 		elif ev.position.distance_to(_rpress) < 4 and hex_pick_rc and not hex_pick.is_empty():
 			hex_pick_rc = false
 			_answer_hex(-2)
+		elif ev.position.distance_to(_rpress) < 4 and adv_loop_on and not busy and hex_pick.is_empty():
+			adv_rclick_pic = false               # (7E4:4D8's -2 off the picture: the panel's unit)
+			_adv_send(-2)
 		elif ev.position.distance_to(_rpress) < 4 and selected != -1 and not busy and react_look.is_empty() 				and w.active(selected) and not w.is_enemy(selected) and hex_pick.is_empty():
 			_set_mode("")                       # (a command's right click ends it: its menu again)
 			open_command_menu(selected)
@@ -6600,6 +6736,13 @@ func _command(u: int, v: int) -> void:
 			_cmd_carry_mode()
 		11:
 			_cmd_mission()
+
+
+func _panel_right(on_picture: bool) -> void:
+	## a right click on the panel: 7E4:4D8's -2 (over the picture: the units cycle back)
+	if adv_loop_on and not busy and not mission_over:
+		adv_rclick_pic = on_picture
+		_adv_send(-2)
 
 
 func _panel_region(k: int) -> void:

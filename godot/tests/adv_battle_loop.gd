@@ -5,7 +5,8 @@ extends SceneTree
 ## first player unit's hex (its command session, ovseg 1 0x38B: high-speed move, its move
 ## map (ovseg 0 0x751) marked, a hex picked on it and the step (ovseg 0 0x21FC / 0x1DDD) taken
 ## there, the map again and a right click, the menu's right click), the briefing, the turn's
-## end (yes); next turn quit (yes): 0x81.
+## end (yes); next turn quit (yes): 0x81. The briefing goes through 7E4:4D8 (Turn.input_pc98):
+## the panel's picture first (region 10: the panel's unit centred, or the next one).
 ## godot --headless --path engine/godot -s tests/adv_battle_loop.gd
 
 func _init() -> void:
@@ -22,7 +23,8 @@ func _init() -> void:
 	await process_frame
 	var lines := []
 	b.log_hook = func(t): lines.append(t)
-	b.adv_script = [[0xD, 0, 0], [9, 0, 0], [0x14, 0, 0], [0x13, 0, 0], [0x11, 0, 0]]
+	# (the briefing through 7E4:4D8 itself: the panel's picture first (region 10), then 0x14)
+	b.adv_script = [[0xD, 0, 0], [9, 0, 0], ["win", 10, 0x1C0, 0x40], ["win", 0x14, 0, 0], [0x13, 0, 0], [0x11, 0, 0]]
 	# the start first (the probe's world plans no sortie: no player unit lands), then three of
 	# units 0-39 of side 0 put in play on free hexes, then the scene's loop
 	b.adv_loop = false
@@ -74,6 +76,7 @@ func _init() -> void:
 			break
 	var far := Pd2World.hexdist(p0.x, p0.y, dest.x, dest.y) != 1
 	b.scripted = [-2, 0, dest] + ([true] if far else []) + [-2, -2, 0, true, true]
+	b.adv_trace = []
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
 	var waited := 0
@@ -100,6 +103,13 @@ func _init() -> void:
 	var ended: bool = (end == 0x81 and b.adv_script.is_empty() and b.scripted.is_empty()) \
 			or (end == 0x82 and lost and b.adv_script == [[0x11, 0, 0]] and (b.scripted == [true]
 			or (b.scripted.is_empty() and waited > 0)))     # (or the reaction menu took it: wait and see)
-	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved
+	# the picture after the session on u0 (the panel's unit): u0 centred (CAE:A4A: the view
+	# at its x - 3, y - 4), or, already so, the next own unit in play on the panel
+	var tr: Array = b.adv_trace
+	print("adv_battle_loop: 7E4:4D8's trace %s, the view cell %s" % [tr, b.adv_view_cell])
+	var c0 := [maxi(dest.x - 3, 1), maxi(dest.y - 4, 1)]   # (u0 stepped there)
+	var pic: bool = tr.has(["view", mini(c0[0], 0x3F), mini(c0[1], 0x3D)]) \
+			or tr.any(func(e): return e[0] == "panel" and e[1] != u0)
+	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved and pic
 	print("adv_battle_loop ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
