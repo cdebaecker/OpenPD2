@@ -197,7 +197,9 @@ for _part, _d in ((1, 0x96), (2, -8), (3, 0)):
     TACTICS_TEXTS[_part].update({va: a + _d for va, a in MELEE_TEXTS3.items()})
 TACTICS_TEXT_PTRS = {1: {0x517838: 0x8958, 0x517850: 0x895A}, 2: {0x517838: 0x88BA, 0x517850: 0x88BC},
                      3: {0x517838: 0x88C2, 0x517850: 0x88C4}}
-AREA_TEXTS = {'enemy': {1: 0x92FA, 2: 0x92BC, 3: 0x9084}}
+AREA_TEXTS = {'enemy': {1: 0x92FA, 2: 0x92BC, 3: 0x9084},
+              # part 3's mission menu entries (ovseg 23 0xA, ovseg 25 0xA: DS:0x6040's texts)
+              'p3m1.0': {3: 0x9350}, 'p3m1.1': {3: 0x935F}, 'p3m3': {3: 0x956C}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,
                0x5104D4, 0x5104E0, 0x5104EC, 0x5104F8, 0x510504, 0x510510, 0x51051C)
 
@@ -451,8 +453,9 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         **named_lists([_str(ds, q) for q in ptrs]),
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
         'exe_text': {**(texts or {}), **tactics_texts(ds, part)},
-        # the area map's own texts (TACTICSn ovseg 18; TACTICS3 DS:0x9084 "Enemy air group ...")
-        'area_texts': {k: _str(ds, a[part]) for k, a in AREA_TEXTS.items()},
+        # TACTICSn's own texts: the area map's (ovseg 18; TACTICS3 DS:0x9084 "Enemy air group
+        # ...") and part 3's mission menu entries
+        'area_texts': {k: _str(ds, a[part]) for k, a in AREA_TEXTS.items() if part in a},
         'brief_names': bnames or [],
         'brief_data': bdata or [],
         'brief_ranks': branks or [],

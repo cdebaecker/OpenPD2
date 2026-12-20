@@ -5146,7 +5146,17 @@ taken as the first entry, once) and its entry.
   **at the unit's number** (DS:0x23A + 16 u), not of the unit's crew (+0xB): bit 0 search 4 /
   8, bit 2 support 6 / 12, bit 3 conceal 3 / 6, bit 1 carry 4 / 8. The entries are 11 plus
   the mission's menu hook's answer (DS:0x9A table). Plus Dash's port read the unit's own crew
-  for these digits; corrected (its labels only).
+  for these digits; corrected (its labels only). Entry 11 is the pointer DS:0x6040, which the
+  hook sets (read 2026-12-20): part 3's mission 1 (ovseg 23 0xA) sprintf's "爆薬捜索 %2dAP"
+  (DS:0x9350, before the device is found) or "爆薬解除 %2dAP" (DS:0x935F) with its AP into
+  DS:0x9342; mission 3 (ovseg 25 0xA) writes "15" or "20" at bytes 9–10 of "リンク     分"
+  (DS:0x956C, the buffer kept); mission 2's hook answers 0.
+- *The menu's place* (ovseg 1 0x3EA, each time round, before 3A4:F): the mouse's x (res
+  11E3:1AF) & 0xFFF8 less 0x10, at least 0; 0x208 when x + 0x78 passes 0x280 (a signed word:
+  an x from 0x7F88 wraps and is kept); y 0x60 (`session_menu_x_pc98`). The window: 5AC:A61
+  with the n entries of DS:0x602A, 13 columns. 5AC:A61 shows 12 rows when DS:0x5E27 is set
+  (TACTICS main 14A0:25F sets it at start) and the list has 12 or fewer, else 10 with the
+  scroll bar.
 - −2 (a right click): with the debug word's 0x20 or 0x800 and the unit on tile 0xFE, WMES
   0x1FD (default no), yes: ovseg 7 0x249D (the secret shop, below). The session ends.
 - 0–2, the moves: manipulators broken (7E4:14EF = 2) while carrying: note 0x1DA; movement
@@ -5172,8 +5182,9 @@ taken as the first entry, once) and its entry.
   heights, tiles, cover, 7E4:1020's move-map read, the AP spend and 186E real; the menu
   window, the move map, the hex, the boxes, melee, walk, path, the handlers and the
   mission's two hooks scripted; 300 cases: 289 agree, 0 differ, 11 skipped where a test
-  unit's machine is past the table). Fixtures `adv_start` "session" (150 cases): 10 of 10
-  planted bugs caught.
+  unit's machine is past the table; since 2026-12-20 the mouse scripted and the window's
+  place compared: 291 / 0, 9 skipped). Fixtures `adv_start` "session" (150 cases): 10 of 10
+  planted bugs caught (the place: 4 of 4).
 
 **The move entries' map** (TACTICS3 ovseg 0 0x751(u, c, &mm), from the session's moves; the
 free 0x7B0(&mm)):

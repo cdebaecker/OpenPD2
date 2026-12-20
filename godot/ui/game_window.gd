@@ -29,6 +29,7 @@ signal chosen(v: int)
 signal _go
 
 const SCROLL_SHOWN := 10      # 0x40C090: 12 - 2 (DS:0x50C9F8 = 0)
+var shown := SCROLL_SHOWN     # the rows shown: TACTICSn's 5AC:A61 shows 12 when DS:0x5E27 is set (always) and the list fits
 
 var cols := 20
 var wrap_cols := -1        # (engine-side) the letters a line holds when not cols: a 12 px window
@@ -93,7 +94,7 @@ static func text_window(x: int, y: int, c: int, r: int, flags := 1, f := true) -
 
 
 static func select_window(x: int, y: int, head_cols: int, head_rows: int, head_flags: int,
-		its: Array, its_cols: int, regs: Array, cancel: bool) -> GameWindow:
+		its: Array, its_cols: int, regs: Array, cancel: bool, rows12 := false) -> GameWindow:
 	## the popup builder 0x40C090(items, cols, x, y, regions, right-click cancel, header text,
 	## header cols, rows, 16, flags); x rounded down to 8 px; the width the larger of the
 	## header's and the items' (+3 with the scroll bar)
@@ -105,7 +106,9 @@ static func select_window(x: int, y: int, head_cols: int, head_rows: int, head_f
 	gw.item_cols = its_cols
 	gw.regions = regs
 	gw.right_cancel = cancel
-	var ic := its_cols + (3 if its.size() > SCROLL_SHOWN else 0)
+	if rows12 and its.size() <= 12:
+		gw.shown = 12                 # (5AC:A61 with DS:0x5E27 set: 12 rows, no scroll bar)
+	var ic := its_cols + (3 if its.size() > gw.shown else 0)
 	gw.cols = maxi(head_cols, ic) if not its.is_empty() else head_cols
 	gw.position = Vector2((x >> 3) << 3, y)
 	gw._layout()
@@ -122,7 +125,7 @@ func _layout() -> void:
 	_w = cols * 8 + f
 	_h = _hh
 	if not items.is_empty():
-		_h += (mini(items.size(), SCROLL_SHOWN) + 1) * 16
+		_h += (mini(items.size(), shown) + 1) * 16
 	size = Vector2(_w, _h)
 	_buf.resize(_w * _h)
 	_buf.fill(0)
@@ -131,11 +134,11 @@ func _layout() -> void:
 	if header:
 		_draw_window(0, 0, cols, rows, lh, framed)
 	if not items.is_empty():
-		_draw_window(0, _hh, cols, mini(items.size(), SCROLL_SHOWN), 16, true)
+		_draw_window(0, _hh, cols, mini(items.size(), shown), 16, true)
 	_all_regions = regions.duplicate()
-	for i in mini(items.size(), SCROLL_SHOWN):
-		_all_regions.append([8, _hh + 8 + 16 * i, cols * 8 + 7 - (3 * 8 if items.size() > SCROLL_SHOWN else 0), _hh + 8 + 16 * i + 16, 1])
-	if items.size() > SCROLL_SHOWN:
+	for i in mini(items.size(), shown):
+		_all_regions.append([8, _hh + 8 + 16 * i, cols * 8 + 7 - (3 * 8 if items.size() > shown else 0), _hh + 8 + 16 * i + 16, 1])
+	if items.size() > shown:
 		var sx := (cols - 3) * 8 + 16
 		var sy := _hh + 6
 		_all_regions.append([sx, sy, sx + 14, sy + 14, 2])               # up (type 2: filled, blinks)
@@ -869,7 +872,7 @@ func answer(v: int) -> void:
 
 func wheel(d: int) -> void:
 	## the list scrolled d rows (the arrows' steps)
-	var s := clampi(scroll + d, 0, maxi(0, items.size() - SCROLL_SHOWN))
+	var s := clampi(scroll + d, 0, maxi(0, items.size() - shown))
 	if s != scroll:
 		scroll = s
 		_layout()
@@ -928,7 +931,7 @@ func _gui_input(ev: InputEvent) -> void:
 		return
 	if ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		# (the port's: the wheel steps a scrolled list as its arrows do)
-		if items.size() > SCROLL_SHOWN and not _waiting:
+		if items.size() > shown and not _waiting:
 			accept_event()
 			wheel(-1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 		return
@@ -959,7 +962,7 @@ var blink_ms := 60               # the release's blink: 0x40C090's windows 60 ms
 
 
 func _act(r: int, pos: Vector2) -> void:
-	var nshown := mini(items.size(), SCROLL_SHOWN)
+	var nshown := mini(items.size(), shown)
 	if r < regions.size():
 		chosen.emit(r)
 	elif r < regions.size() + nshown:
@@ -970,8 +973,8 @@ func _act(r: int, pos: Vector2) -> void:
 			scroll -= 1
 		elif k == 1:
 			var ry := int(pos.y) - (_hh + 6 + 0x11 + 1)
-			scroll = clampi(items.size() * ry >> 7, 0, items.size() - SCROLL_SHOWN)
-		elif k == 2 and scroll + SCROLL_SHOWN < items.size():
+			scroll = clampi(items.size() * ry >> 7, 0, items.size() - shown)
+		elif k == 2 and scroll + shown < items.size():
 			scroll += 1
 		_layout()
 
@@ -1054,7 +1057,7 @@ func _draw() -> void:
 		# the items printed in turn into the item window ("%0Ns": cut and padded to the item
 		# columns, colour codes kept and carried from one item to the next; flags 1: 12 px)
 		var ic := 0x75
-		for i in mini(items.size(), SCROLL_SHOWN):
+		for i in mini(items.size(), shown):
 			var t: String = str(items[scroll + i]) if scroll + i < items.size() else ""
 			var x := 8
 			var k := 0

@@ -1284,6 +1284,12 @@ class AdvSessionHooks extends Turn.SessionHooks:
 			battle.call_deferred("say", w.fault)
 			w.fault = ""
 
+	func mouse() -> int:
+		return int(battle.adv_mouse.x)
+
+	func menu_at(x: int, y: int) -> void:
+		battle.adv_menu_at = Vector2i(x, y)
+
 	func menu(u: int, n: int, digits: Dictionary) -> int:
 		return battle.adv_session_menu(u, n, digits)
 
@@ -1418,6 +1424,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		if m == 0:
 			return 0
 		var r: Variant = AdvScripts.run(w, battle.adv_tactics_rng, m, "menu", AdvScripts.Hooks.new(), u)
+		battle.adv_mission_label = battle.adv_mission_entry(m, r)
 		return 1 if (r is Array or int(r)) else 0
 
 	func mission_command(u: int) -> int:
@@ -2167,9 +2174,29 @@ func _adv_reaction_close() -> void:
 		overlay.queue_redraw()
 
 
+var adv_menu_at := Vector2i(0, 0x60)   # where the session menu opens (Turn.session_menu_x_pc98)
+var adv_mission_label := ""            # entry 11's text (the mission's menu hook, DS:0x6040)
+
+
+func adv_mission_entry(m: int, r: Variant) -> String:
+	## the text part 3's menu hooks point DS:0x6040 at: mission 1 sprintf's "爆薬捜索 %2dAP" /
+	## "爆薬解除 %2dAP" (DS:0x9350 / 0x935F, AdvScripts' [1, variant, AP]) into DS:0x9342;
+	## mission 3 writes w.adv_label's two digits at bytes 9-10 of "リンク     分" (DS:0x956C).
+	## Translated as exe "adv.area.p3m1.0" / ".1" / "adv.area.p3m3" (their %2d / %s).
+	if m == 1 and r is Array:
+		return _codes(GameData.adv_area_text(campaign, "p3m1.%d" % int(r[1]), [int(r[2])]))
+	if m == 3 and not (r is Array) and int(r):
+		var t := GameData.adv_area_text(campaign, "p3m3")
+		if t.find("%s") != -1:
+			return t.replace("%s", w.adv_label)
+		return _patch_bytes(t, 9, w.adv_label)
+	return ""
+
+
 func adv_session_menu(u: int, n: int, digits: Dictionary) -> int:
-	## 5AC:A61 for the session (worker thread): Plus Dash's command-menu window with the n
-	## entries (the 12th, the mission's own, by its engine label); the entry or -2
+	## 5AC:A61 for the session (worker thread): the n entries of DS:0x602A (entry 11 the
+	## mission's text) in a 13-column select window at adv_menu_at (ovseg 1 0x3EA); the
+	## entry or -2
 	if not scripted.is_empty():
 		return scripted.pop_front()
 	if auto_react:
@@ -2177,29 +2204,9 @@ func adv_session_menu(u: int, n: int, digits: Dictionary) -> int:
 	var sk := w.crew[u * Pd2World.CREW + 8] if u < 64 else 0
 	var labels := menu_labels("pd2", sk, digits.get(10) != null)
 	if n > 11:
-		labels.append(ui("UI_MISSION_COMMAND"))
+		labels.append(adv_mission_label)
 	labels = labels.slice(0, n)
-	call_deferred("_adv_open_menu", labels)
-	waiting_on = "_adv_open_menu"
-	react_sem.wait()
-	waiting_on = ""
-	return react_answer
-
-
-func _adv_open_menu(labels: Array) -> void:
-	var n := labels.size()
-	var ww := (13 + (3 if n > GameWindow.SCROLL_SHOWN else 0)) * 8 + 16
-	var hh := (mini(n, GameWindow.SCROLL_SHOWN) + 1) * 16
-	var m := _mouse_main()
-	var x := mini((int(m.x) & 0xFFF8) - 0x10, MAIN_W - ww)
-	var y := mini(int(m.y), MAIN_H - hh)
-	var gw := GameWindow.select_window(maxi(x, 0), maxi(y, 0), 13, 0, 0, labels, 13, [], true)
-	gw.role = "command"
-	_hold([gw])
-	gw.chosen.connect(func(v: int):
-		_close_window(gw)
-		react_answer = v if v >= 0 else -2
-		react_sem.post())
+	return ask_select(adv_menu_at.x, adv_menu_at.y, labels, 13, "command")
 
 
 func _adv_view(x: int, y: int) -> void:
@@ -8548,14 +8555,14 @@ func _kind_char(kind: int) -> String:
 	return t[kind] if kind < t.length() else " "
 
 
-func ask_select(x: int, y: int, labels: Array, cols: int) -> int:
+func ask_select(x: int, y: int, labels: Array, cols: int, role := "") -> int:
 	## 5AC:A61 on a worker thread: a select window of `cols` columns at (x, y) (kept inside the
 	## main window), the row picked or -2 (a right click). auto_react / the main thread: -2.
 	if not scripted.is_empty():
 		return scripted.pop_front()
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return -2
-	call_deferred("_open_select", x, y, labels, cols)
+	call_deferred("_open_select", x, y, labels, cols, role)
 	waiting_on = "_open_select"
 	react_sem.wait()
 	waiting_on = ""
@@ -8635,12 +8642,16 @@ func _open_adv_info(u: int, info: Array) -> void:
 			_answer_reaction(0))
 
 
-func _open_select(x: int, y: int, labels: Array, cols: int) -> void:
+func _open_select(x: int, y: int, labels: Array, cols: int, role := "") -> void:
+	## (TACTICSn's 5AC:A61: 12 rows shown when the list fits, DS:0x5E27 being set at start)
 	var n := labels.size()
-	var ww := (cols + (3 if n > GameWindow.SCROLL_SHOWN else 0)) * 8 + 16
-	var hh := (mini(n, GameWindow.SCROLL_SHOWN) + 1) * 16
+	var sh := 12 if n <= 12 else GameWindow.SCROLL_SHOWN
+	var ww := (cols + (3 if n > sh else 0)) * 8 + 16
+	var hh := (mini(n, sh) + 1) * 16
 	var gw := GameWindow.select_window(clampi(x, 0, maxi(0, MAIN_W - ww)), clampi(y, 0, maxi(0, MAIN_H - hh)),
-			cols, 0, 0, labels, cols, [], true)
+			cols, 0, 0, labels, cols, [], true, true)
+	if role != "":
+		gw.role = role
 	_hold([gw])
 	react_panel = null
 	gw.chosen.connect(func(v: int):

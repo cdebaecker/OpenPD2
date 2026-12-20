@@ -1285,6 +1285,12 @@ class SessionHooks:
 	func idle() -> void:
 		pass
 
+	func mouse() -> int:                 # res 11E3:1AF's x
+		return 0
+
+	func menu_at(_x: int, _y: int) -> void:   # where the menu window opens (display)
+		pass
+
 	func menu(_u: int, _n: int, _digits: Dictionary) -> int:
 		return -2
 
@@ -1415,6 +1421,13 @@ static func player_move_free_pc98(w: Pd2World) -> void:
 	MissionScripts.clear_target_marks(w)
 
 
+## rules.session_menu_x_pc98: ovseg 1 0x3EA, the session menu's x from the mouse's (y 0x60).
+static func session_menu_x_pc98(mx: int) -> int:
+	var x := W.s16(((mx & 0xFFF8) - 0x10) & 0xFFFF)
+	x = maxi(x, 0)
+	return 0x208 if W.s16((x + 0x78) & 0xFFFF) > 0x280 else x
+
+
 ## TACTICS ovseg 1 0x38B (rules.command_session_pc98): unit u's command session. mode 0 or
 ## -1: the panel first; the menu (or the mode as the entry, once) and the entry: -2 the debug
 ## command on tile 0xFE, 0-2 the moves (_session_move_pc98), 3-5 fire, 6 support, 7 the status
@@ -1429,12 +1442,14 @@ static func command_session_pc98(w: Pd2World, u: int, mode: int, hooks: SessionH
 	if mode == -1:
 		mode = 0
 	while true:
+		var x := session_menu_x_pc98(hooks.mouse())
 		var mn := session_menu_pc98(w, u, hooks)
 		if w.fault != "":
 			return
 		hooks.idle()
 		var c: int
 		if mode == 0:
+			hooks.menu_at(x, 0x60)
 			c = W.s16(hooks.menu(u, mn[0], mn[1]) & 0xFFFF)
 		else:
 			c = mode
