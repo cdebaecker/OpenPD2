@@ -4616,6 +4616,23 @@ kept or damaged, `verify_pc98_brief3.py handover` 1500 + 300 cases 0 bad; GDScri
   from the import (`GameData.adv_tactics_ds`), then runs the battle's start (§6.4). The
   turn loop is not ported, so it then goes to the title.
 
+**The debrief REPORTn** (REPORT3.EXE: no overlays, DGROUP 0x1081; its map
+`notes/report3-map.md`; `rules.report_*_pc98`, emulated by `tools/verify_pc98_report3.py`;
+GDScript `Report3`, fixtures `adv_newgame` "report_*"). CONTROL runs it after a TACTICSn code
+with bit 0x80 but 0xC0 / 0x81, its one argument the byte code + 0xB0; main 356:C takes
+argv[1][0] + 0x50 back (no argument: returns 0).
+- *The save* a09:561 / a09:375 is 154B:566 / 37A with the image at **DS:0x8A** (BRIEFn's
+  less 0x92, as MAKEINIT's): `verify_pc98_report3.py saves` 1000 cases 0 bad, every read
+  code met.
+- *The advance* 356:1AC5(code, advance) (`report_advance_pc98`, `Report3.advance`; 5000
+  cases 0 bad, 7 of 8 planted bugs caught, the eighth, the code's 16-bit mask, unseen):
+  the image's mission byte (+5: DS:0x8F, BRIEFn 0x121) at 2 or more with code 0x82 (failed)
+  gives 0x81, game over. Main first calls it without advance, as a check. With advance the
+  byte goes up by one (a byte: 0xFF wraps); from 3 it returns 0x80, the part's end (the
+  score screens and the ending), else the campaign word (+0x4751: DS:0x47DB, BRIEFn 0x486D)
+  becomes the new number + 0xE, and 0. **A failed first mission still goes on to the
+  second.**
+
 ### 6.4 Advanced's battle start (PC‑98: `TACTICSn` 1476:0)
 
 TACTICS3's main calls the battle 1476:0 (its code segment's frame is 1420:560, whose
