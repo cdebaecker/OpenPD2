@@ -2700,7 +2700,7 @@ static func _head_texts(h: PackedByteArray) -> Array:
 
 
 ## Borland's sprintf on bytes: %s (bytes), %d (signed 16 bits, a '0' flag pads with zeros
-## after the sign), widths and '-' in bytes
+## after the sign), %c (a byte, 0 too), %X (unsigned 16 bits), widths and '-' in bytes
 static func c_sprintf_b(fmt: PackedByteArray, args: Array) -> PackedByteArray:
 	var out := PackedByteArray()
 	var ai := 0
@@ -2722,12 +2722,16 @@ static func c_sprintf_b(fmt: PackedByteArray, args: Array) -> PackedByteArray:
 		var conv := fmt[j] if j < fmt.size() else 0
 		if conv == 0x25:
 			out.append(0x25)
-		elif conv == 0x73 or conv == 0x64:
+		elif conv == 0x73 or conv == 0x64 or conv == 0x63 or conv == 0x58:
 			var v: Variant = args[ai]
 			ai += 1
 			var t := PackedByteArray()
 			if conv == 0x73:
 				t = v
+			elif conv == 0x63:
+				t = PackedByteArray([int(v) & 0xFF])
+			elif conv == 0x58:
+				t = ("%X" % (int(v) & 0xFFFF)).to_ascii_buffer()
 			else:
 				t = str(Flight.s16(int(v) & 0xFFFF)).to_ascii_buffer()
 				if zero:

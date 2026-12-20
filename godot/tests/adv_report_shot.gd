@@ -1,9 +1,12 @@
 extends SceneTree
 ## Advanced part 3: REPORT3's screens after a cleared battle, saved as pictures: the
 ## mission's picture with its RMES lines, then the result cards (356:1B1C) for four crews
-## marked sortied (unit +0 bit 2) with their states varied. The files it touches in
-## user://adv are put back.
-## godot --path engine/godot -s tests/adv_report_shot.gd -- lines.png cards.png [ja|en|fr]
+## marked sortied (unit +0 bit 2) with their states varied, then (a fourth argument, a path
+## prefix) the four unlock lists as <prefix>_<kind>.png: two machines, three launchers and
+## three rounds marked for the next mission in the record tables, two crews in the save,
+## then the first box after them (a return message) as <prefix>_box.png.
+## The files it touches in user://adv are put back.
+## godot --path engine/godot -s tests/adv_report_shot.gd -- lines.png cards.png [ja|en|fr] [list]
 
 const KEEP := ["SAVEDATA.TMP", "CLEARINF.BIN", "stamps.json"]
 
@@ -67,9 +70,24 @@ func _run(gd, args: Array) -> bool:
 			ds[c + 6] = [0, 1, 2, 0][n]
 			ds[0x6E5 + 0x37 * i + 0xD] = [40, 30, 20, 0][n]
 			n += 1
+	var km1: int = ((ds[0x47DB] | ds[0x47DC] << 8) ^ 0x8000) - 0x8000 - 1
+	var L: int = km1 - int(km1 / 7.0) * 7 + 1 if km1 >= 0 else km1 - int(-km1 / 7.0) * -7 + 1
+	L = L % 7 + 1                          # (the pass runs after the advance moved DS:0x47DB on)
+	if args.size() > 3:
+		var k := 0
+		for i in 64:
+			var c := 0x186 + 16 * i
+			if k < 2 and ds[c + 2] == 0 and ds[c + 4] != L and ds[0x6E5 + 0x37 * i] & 4 == 0:
+				ds[c + 4] = L
+				k += 1
+		for t in [[0x4842, 0x1F, 0x1C, 0x1E, [3, 5]], [0x4C22, 0x11, 0xE, 0x10, [0, 20, 30]],
+				[0x5282, 0xB, 8, 0xA, [1, 12, 20]]]:
+			for i in t[4]:
+				ds[int(t[0]) + int(t[1]) * int(i) + int(t[2])] = 0
+				ds[int(t[0]) + int(t[1]) * int(i) + int(t[3])] = L
 	B3.save_write(ds, disk, B3.HANDOVER, sf.dos_now(), R3.BASE)
 	var r: int = R3.main(ds, disk, (0x80 + 0xB0) & 0xFF, hk, sf.dos_now(), true)
-	print("adv_report_shot: exit 0x%X, screens %s" % [r, hk.screens.map(func(s): return s[0])])
+	print("adv_report_shot: exit 0x%X, L %d, screens %s, log %s" % [r, L, hk.screens.map(func(s): return s[0]), str(hk.log).left(300)])
 	var dv = DV.new()
 	dv.battle = b
 	dv.screens = hk.screens
@@ -101,4 +119,43 @@ func _run(gd, args: Array) -> bool:
 			shots = 2
 		elif frame % 30 == 0:
 			dv._go = true                 # (each card's click)
-	return shots == 2
+	if shots < 2 or args.size() < 4:
+		return shots == 2
+	print("adv_report_shot: unlocks %s" % [hk.log.filter(func(e): return e[0] == "unlock").map(func(e): return [e[1], e[2].size()])])
+	var kinds: Array = hk.screens.filter(func(e): return e[0] == "adv_list").map(func(e): return e[1][0])
+	var shot := 0
+	var last = null
+	while shot < kinds.size() and Time.get_ticks_msec() - t0 < 120000:
+		await process_frame
+		frame += 1
+		var lists: Array = dv.get_children().filter(func(c): return c.has_method("print_text") and c.role == "debrief_list")
+		if not lists.is_empty() and lists[0] != last:
+			last = lists[0]
+			for i in 30:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			var p := "%s_%s.png" % [args[3], kinds[shot]]
+			root.get_texture().get_image().save_png(p)
+			print("saved %s" % p)
+			shot += 1
+			last.chosen.emit(-2)              # (the right click that closes it)
+		elif frame % 30 == 0:
+			dv._go = true                     # (the cards' and the titles' clicks)
+	if shot < kinds.size() or shot == 0:
+		return false
+	if not hk.screens.any(func(e): return e[0] == "adv_box"):
+		return true
+	while Time.get_ticks_msec() - t0 < 150000:        # the first box after the lists (<prefix>_box.png)
+		await process_frame
+		frame += 1
+		var boxes: Array = dv.get_children().filter(func(c): return c.has_method("print_text") and c.position.y == 0xAA and c.role != "debrief_list")
+		if not boxes.is_empty():
+			for i in 40:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png("%s_box.png" % args[3])
+			print("saved %s_box.png" % args[3])
+			return true
+		if frame % 30 == 0:
+			dv._go = true
+	return false

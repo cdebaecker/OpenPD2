@@ -393,6 +393,17 @@ static func _clear_blank(ds: PackedByteArray, disk: Dictionary) -> void:
 	disk[CLEAR] = {"data": ds.slice(0x5FAA, 0x5FCC), "time": null, "date": null}
 
 
+## the C string at DS a (the save's name DS:0x5D92, "SAVEDATA.TMP": read at the read and the
+## write, as the game does; rules.report_main_pc98)
+static func ds_cstr(ds: PackedByteArray, a: int) -> String:
+	var b := PackedByteArray()
+	a &= 0xFFFF
+	while a < ds.size() and ds[a] != 0:
+		b.append(ds[a])
+		a += 1
+	return b.get_string_from_ascii()
+
+
 static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHooks, now: Array,
 		hdd := true) -> int:
 	## main 356:C (rules.report_main_pc98) on REPORT3's data segment: the exit code (0x80
@@ -401,14 +412,14 @@ static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHoo
 	fault = ""
 	var code := (_s8(arg & 0xFF) + 0x50) & 0xFFFF
 	ds[0x8F] = 0
-	if Brief3.save_read(ds, disk, Brief3.HANDOVER, BASE) != 0:
+	if Brief3.save_read(ds, disk, ds_cstr(ds, 0x5D92), BASE) != 0:
 		hooks.box("temp file data error.")
 		return -1
 	ds[0x8370] = 0
 	ds[0x8C] = 2
 	if ds[0x8A] != 1:
 		if ds[0x8A] != 2:
-			Brief3.save_write(ds, disk, Brief3.HANDOVER, now, BASE)
+			Brief3.save_write(ds, disk, ds_cstr(ds, 0x5D92), now, BASE)
 			return 0x80
 		var won := code == 0x80 or code == 0x83
 		hooks.music(0xA if won else 0xB)
@@ -456,8 +467,97 @@ static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHoo
 	hooks.picture("kabe0.gcp", -1)
 	if not next_mission(ds, hooks):
 		return -2
-	Brief3.save_write(ds, disk, Brief3.HANDOVER, now, BASE)
+	Brief3.save_write(ds, disk, ds_cstr(ds, 0x5D92), now, BASE)
 	return 0x80
+
+
+## the unlock lists (rules.REPORT_LISTS): kind -> [the title (60F:60F), the header, its
+## window x, y, columns, rows (the list at (x, 0x80), the same columns), a row's bytes]
+const LISTS := {
+	"machines": [0x7FB8, 0x8002, 0x98, 0x60, 0x2C, 1, 0x2D],
+	"launchers": [0x802F, 0x80B6, 0x20, 0x60, 0x47, 1, 0x48],
+	"rounds": [0x80FD, 0x814D, 0xB0, 0x60, 0x2C, 1, 0x2B],
+	"crews": [0x8177, 0x81FB, 0x78, 0x50, 0x2F, 2, 0x38],
+}
+
+
+static func _cstr_at(b: PackedByteArray, a: int) -> PackedByteArray:
+	var e := a
+	while e < b.size() and b[e] != 0:
+		e += 1
+	return b.slice(a, e)
+
+
+## main's unlock lists' rows (356:51C / 6E9 / A31 / C34; rules.report_rows_pc98) for the
+## entries the pass listed, as bytes; text(addr) -> PackedByteArray gives a %s argument
+## (default: the DS bytes there). The rows share one block of LISTS' size each: a longer
+## row runs into the next, which overwrites its end (it reads as its first bytes and the
+## next row; the list cuts it at its columns).
+static func rows(ds: PackedByteArray, kind: String, idx: Array, text := Callable()) -> Array:
+	var tx := text if text.is_valid() else func(a: int) -> PackedByteArray: return _cstr_at(ds, a & 0xFFFF)
+	var b := func(a: int) -> int: return ds[a & 0xFFFF]
+	var w16 := func(a: int) -> int: return ds[a & 0xFFFF] | ds[(a + 1) & 0xFFFF] << 8
+	var sp := func(f: String, args: Array) -> PackedByteArray: return Brief3.c_sprintf_b(f.to_ascii_buffer(), args)
+	var out := []
+	for i in idx:
+		var r := PackedByteArray()
+		match kind:
+			"machines":
+				var M: int = 0x4842 + 0x1F * i
+				r = sp.call("%-17s%4d %4d %4d %2d:%1d  %4d0%%", [tx.call(w16.call(0x597A + 2 * i)), b.call(M + 4),
+					b.call(M + 5), b.call(M + 6), b.call(M + 7), b.call(M + 8), b.call(M + 0x18)])
+			"launchers":
+				var L: int = 0x4C22 + 0x11 * i
+				var a := _s8(b.call(L + 0xA))
+				var A: int = 0x5282 + 0xB * a
+				var fig := func(v: int) -> PackedByteArray:
+					return sp.call("%4s", [tx.call(0x5D8E)]) if v == 0xFF else sp.call("%4d", [v])
+				var nm: PackedByteArray = tx.call(w16.call(0x59FA + 2 * a))
+				var a0 := _s8(b.call(A))
+				var rnd: PackedByteArray = sp.call("%-20s", [nm]) if a0 < 0 else sp.call("%-14sx%2d", [nm, a0])
+				var hand: int = (((b.call(L + 7) & 0x1F) ^ 0x10) - 0x10 + (b.call(A + 6) & 0x1F)) & 0xFF
+				var bits := _s16(((b.call(L + 7) | b.call(L + 8) << 8) << 6) & 0xFFFF) >> 11
+				r = sp.call("%-14s%3d%4s%%%3d%4s%%%3d %2d:%1d %3d:%2d %c%1d %s %-20s", [
+					tx.call(w16.call(0x573A + 2 * i)), (b.call(L + 4) + b.call(A + 3)) & 0xFF, fig.call(b.call(L + 2)),
+					(b.call(L + 3) + b.call(A + 1)) & 0xFF, fig.call(b.call(L + 5)), (b.call(L + 6) + b.call(A + 2)) & 0xFF,
+					b.call(A + 4), b.call(A + 5), -hand, bits, _s8(b.call(0x5D63 + ((b.call(L + 8) >> 2) & 7))),
+					(b.call(L + 8) >> 5) & 7, tx.call(0x80B0 if b.call(L + 9) & 1 else 0x80B3), rnd])
+			"rounds":
+				var A: int = 0x5282 + 0xB * i
+				var a0 := _s8(b.call(A))
+				var cnt: PackedByteArray = sp.call("%2d", [a0]) if a0 >= 0 else sp.call("--", [])
+				r = sp.call("%-14s  %2s%5d%5d%4d:%1d %3d:%2d", [tx.call(w16.call(0x59FA + 2 * i)), cnt,
+					b.call(A + 1), b.call(A + 2), b.call(A + 4), b.call(A + 5), -(b.call(A + 6) & 0x1F),
+					(w16.call(A + 6) >> 5) & 0x1F])
+			_:
+				var C: int = 0x186 + 16 * i
+				var n := _s8(b.call(C))
+				var name: PackedByteArray = tx.call(w16.call(0x56A2 + 2 * n)) + tx.call(0x81A0) + tx.call(w16.call(0x56EE + 2 * n))
+				var s6: int = b.call(C + 6)
+				var st := 0x81BB if s6 & 1 else (0x81BE if s6 & 2 else (0x81C1 if b.call(C + 5) != 0xFF else 0x81C4))
+				r = _cstr_at(sp.call("%-14s %s %s%s %2d ", [name, tx.call(0x81B8 if b.call(C + 3) else 0x81B5),
+					tx.call(0x5D83 if s6 & 3 else 0x5D88), tx.call(st), _s8(b.call(C + 9))]), 0)
+				for f in [0xA, 0xB, 0xC, 0xD]:
+					var v := _s8(b.call(C + f))
+					r.append_array(sp.call("%2X " if v >= 0 else "%2d ", [v]))
+				var sk: int = b.call(C + 8)
+				r.append_array(sp.call("%s %s %s %s", [1, 2, 4, 8].map(func(bit: int) -> PackedByteArray:
+					return tx.call(0x5D6C if sk & bit else 0x5D6F))))
+		out.append(r)
+	var size: int = LISTS[kind][6]
+	var blk := PackedByteArray()
+	for k in out.size():
+		var at: int = k * size
+		var r: PackedByteArray = out[k]
+		if blk.size() < at + r.size() + 1:
+			blk.resize(at + r.size() + 1)
+		for j in r.size():
+			blk[at + j] = r[j]
+		blk[at + r.size()] = 0
+	var res := []
+	for k in out.size():
+		res.append(_cstr_at(blk, k * size))
+	return res
 
 
 static func cards(ds: PackedByteArray, n: int, units: Array) -> Array:

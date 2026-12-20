@@ -4680,6 +4680,45 @@ argv[1][0] + 0x50 back (no argument: returns 0).
     dimmed to 50 (ESC* clears only that layer): RMESn ids 0x20 + 6 × mission + 0 / 2 / 4
     (part 3: 0x26–0x36) and the next one (empty in part 3), as written (7 CRs, a 5-space
     full-width indent).
+- *The unlock lists* (main 0x51C / 0x6E9 / 0xA31 / 0xC34, after the pass's state changes in
+  `report_next_pc98`; rows `report_rows_pc98`, `Report3.rows`; compared inside the emulated
+  pass, `verify_pc98_report3.py next` / `main` 300 / 0 each with the record tables and crews'
+  columns drawn; fixtures "report_rows", 14 / 14 planted bugs; drawn by DebriefView
+  "adv_list"). On kabe0.gcp (fade 0 at the pass's start), each list that has entries: fade
+  100, its title 60F:60F (a framed window of the text's length at ((0x50 − (len + 2)) / 2 ×
+  8, 0xAA), 12 px font, DS:0x5D51's pattern, a click), a framed header window (60F:97A(1, x,
+  y, columns, rows, 16, 1)) and 60F:A89's list at (x, 0x80), the same columns, looping until
+  −2. Machines 次のミッションより次の兵器が使用可能です at (0x98, 0x60) 0x2C × 1; launchers
+  (…武器…) (0x20, 0x60) 0x47 × 1; rounds (…装備…) (0xB0, 0x60) 0x2C × 1; crews (…隊員が編成
+  可能です) (0x78, 0x50) 0x2F × 2. **These titles, headers and words are Pd2.exe's byte for
+  byte** (its debrief's lists, 0x519728 on), so the port uses their translations.
+  - Rows: machines "%-17s%4d %4d %4d %2d:%1d  %4d0%%" (name, +4 .. +8, +0x18); launchers
+    REPORT3's own (not Plus Dash's: "DRMS"[(+8 >> 2) & 7] and (+8 >> 5) & 7 for the type, ○ /
+    × by +9 bit 0) with the launcher's first round (signed +0xA, not checked: −1 reads the
+    record before the table); rounds "%-14s  %2s%5d%5d%4d:%1d %3d:%2d"; crews BRIEF3's roster
+    row without the machine ("%-14s %s %s%s %2d " + four "%2X " ("%2d " below 0) + 有 / 無 ×
+    4), the name strcpy'd as "given family".
+  - **The rows share one block** (60F:24 of n × (2 + size): the pointers, then n rows of 0x2D
+    / 0x48 / 0x2B / 0x38 bytes). A row as long as its size runs into the next: its NUL is
+    overwritten and it reads as its first size bytes and the next row (and so on). **Every
+    launcher row of the game's data is 72 bytes or more**, so each one carries the next ones;
+    the list prints a row through 792:0 with "%NNs" of its columns (A89 builds the format
+    from DS:0x83F0 "%01s"), which cuts it at 0x47 columns: nothing shows (kept). The last
+    row's tail goes past the block (heap after it; play's values keep the other kinds inside).
+  - A row is 792:0's %s argument: its %aHH (the crews' colour) take effect, other '%' print.
+  - The pass's crews list also sets each listed crew's unit +0xB to its number and +0x36 to 0.
+- *The pass's boxes* (after the lists, on kabe0): the note 解除できましぇーん (DS:0x825B, a
+  crew the drop could not release) through 60F:5E8, which shows 60F:60F(text, 1) (%a4F
+  first) once graphics are up (532:1A1) and prints in text mode (60F:6C0) before; the return
+  messages 0x8274 (負傷中の%sが全快、原隊へ復帰しました) / 0x8299 (行方不明になっていた%sが救出さ
+  れ、原隊へ復帰しました) formatted by 792:0 with "given family" and shown by 60F:60F(text, 0).
+  All three are Pd2.exe's (0x517560, its debrief's 0x519A5C / 0x519A84). DebriefView
+  "adv_box".
+- *The save's name* is read from DS:0x5D92 ("SAVEDATA.TMP") at main's read (0xBF) and its
+  write (0x17A0). A group drop on a crew whose +5 is past the 12 groups (b71:2C1 on a record
+  past the table: only with a damaged save) shifts the bytes up to there, and the game saves
+  under the name the shift left ("AVEDATA.TMP" in a drawn case): the model reads the name the
+  same way.
 - *The save* a09:561 / a09:375 is 154B:566 / 37A with the image at **DS:0x8A** (BRIEFn's
   less 0x92, as MAKEINIT's): `verify_pc98_report3.py saves` 1000 cases 0 bad, every read
   code met.

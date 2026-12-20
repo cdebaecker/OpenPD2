@@ -626,6 +626,152 @@ func _adv_cards(ops: Array) -> void:
 				await _click()
 
 
+var _adv_on_kabe := false
+
+
+func _adv_window(x: int, y: int, c: int, r: int) -> GameWindow:
+	## 60F:97A(1, x, y, c, r, 16, 1): framed, 12 px font, DS:0x5D51's pattern in kabe0's colours
+	var gw := GameWindow.new()
+	gw.cols = c
+	gw.rows = r
+	gw.lh = 16
+	gw.framed = true
+	gw.pattern = ADV_CARD_PATTERN
+	gw.pal16 = GameData.tables(battle.campaign).get("report_palette", [])
+	gw.code = (1 << 2) | 0x71
+	gw.waits = not battle._headless()
+	gw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gw.position = Vector2(x, y)
+	gw._layout()
+	add_child(gw)
+	return gw
+
+
+func adv_rows(ds: PackedByteArray, kind: String, idx: Array) -> Array:
+	## Report3.rows as shown: Japanese from the data segment's bytes; a translation through
+	## GameData.report_text, its non-ASCII letters one byte each (0xA1 on, a column each as
+	## the window draws them) so the rows' widths and their block stay the game's. Engine-side:
+	## a crew's name is battle._name_in's 14 columns (the given name's pointer gives it, the
+	## space and the family name nothing). A row is 792:0's %s argument: only its %aHH are
+	## codes (battle._codes), its other '%' print
+	var camp: String = battle.campaign
+	var out := []
+	if GameData.language == "ja":
+		for r in Report3.rows(ds, kind, idx):
+			out.append(battle._codes(GameData.sjis_text(camp, r)))
+		return out
+	var enc := {}
+	var dec := {}
+	var cn: Array = GameData.tables(camp).crew_names
+	var ptr := func(a: int) -> int: return ds[a] | ds[a + 1] << 8
+	var tx := func(a: int) -> PackedByteArray:
+		var t := ""
+		if kind == "crews" and a == 0x81A0:
+			t = ""
+		else:
+			t = "\uFFFF"
+			for i in 38:
+				if ptr.call(0x56A2 + 2 * i) == a:
+					t = battle._name_in(cn[i] if i < cn.size() else ["", ""], 14)
+					break
+				if ptr.call(0x56EE + 2 * i) == a:
+					t = ""
+					break
+			if t == "\uFFFF":
+				t = GameData.report_text(camp, a)
+		var b := PackedByteArray()
+		for ch in t:
+			var c := ch.unicode_at(0)
+			if c < 0x80:
+				b.append(c)
+				continue
+			if not enc.has(ch):
+				if 0xA1 + enc.size() > 0xDF:
+					b.append(0x3F)
+					continue
+				enc[ch] = 0xA1 + enc.size()
+				dec[enc[ch]] = ch
+			b.append(int(enc[ch]))
+		return b
+	for r in Report3.rows(ds, kind, idx, tx):
+		var t := ""
+		for c in r:
+			t += str(dec.get(c, char(c) if c < 0x80 else "?"))
+		out.append(battle._codes(t))
+	return out
+
+
+func _adv_kabe() -> void:
+	## the pass's background: fade 0, kabe0.gcp (main 0x489), once
+	if _adv_on_kabe:
+		return
+	_adv_on_kabe = true
+	await _fade(0.0)
+	_clear_windows()
+	_picture("kabe0", 0)
+	_bright = 0.0
+
+
+func _adv_title(t: String, red: bool) -> void:
+	## 60F:60F(text, red): a framed window of the text's length (12 px font, DS:0x5D51's
+	## pattern) at ((0x50 - (len + 2)) / 2 x 8, 0xAA), %a4F first when red, a click.
+	## Engine-side: a translation over 76 columns is fitted on more rows.
+	var lines := [t]
+	if GameWindow.translated(t) and GameWindow.text_cols(t) > 76:
+		lines = Array(GameWindow.fit(t, 76).split("\n"))
+	var n := 0
+	for l in lines:
+		n = maxi(n, GameWindow.text_cols(str(l)))
+	var tb := _adv_window(((0x50 - (n + 2)) / 2) * 8, 0xAA, n, lines.size())
+	await tb.print_text(("\u0001" + char(0x4F) if red else "") + "\n".join(lines))
+	await _click()
+	tb.queue_free()
+
+
+func _adv_box(data: Array) -> void:
+	## the pass's boxes on kabe0: [the text's address, the %s strings' addresses, red] - the
+	## note DS:0x825B (60F:5E8: 60F:60F red once graphics are up, 532:1A1) and the return
+	## messages 0x8274 / 0x8299 (792:0 of "given family", 60F:60F plain)
+	await _adv_kabe()
+	var camp: String = battle.campaign
+	var t := GameData.report_text(camp, int(data[0]))
+	var arg := ""
+	for a in data[1]:
+		arg += (" " if arg != "" else "") + GameData.report_text(camp, int(a))
+	var at := t.find("%s")
+	if at >= 0 and not data[1].is_empty():
+		t = t.substr(0, at) + arg + t.substr(at + 2)
+	await _adv_title(t, bool(data[2]))
+
+
+func _adv_list(data: Array) -> void:
+	## REPORT3 main's unlock list ([kind, entries, the data segment then]): kabe0.gcp once (fade
+	## 0, the picture; fade 100 at each list), the title 60F:60F (a framed window of its
+	## length at ((0x50 - (len + 2)) / 2 x 8, 0xAA), a click), the header window and 60F:A89's
+	## list at (x, 0x80) of the rows, cut at the columns, until a right click (-2)
+	var kind := str(data[0])
+	var L: Array = Report3.LISTS[kind]
+	await _adv_kabe()
+	await _fade(1.0)
+	await _adv_title(GameData.report_text(battle.campaign, int(L[0])), false)
+	var hd := _adv_window(int(L[2]), int(L[3]), int(L[4]), int(L[5]))
+	hd.waits = false
+	hd.print_text(GameData.report_text(battle.campaign, int(L[1])).replace("\r", "\n"))
+	var rows := adv_rows(data[2], kind, data[1])
+	var gw := GameWindow.select_window(int(L[2]), 0x80, int(L[4]), 0, 0, rows, int(L[4]), [], true)
+	gw.blink_ms = 50
+	gw.pal16 = GameData.tables(battle.campaign).get("report_palette", [])
+	gw.role = "debrief_list"
+	add_child(gw)
+	if not battle._headless():
+		while is_inside_tree():
+			var v: int = await gw.chosen
+			if v == -2:
+				break
+	gw.queue_free()
+	hd.queue_free()
+
+
 func _text_window(x: int, y: int, c: int, r: int, flags: int, clear: bool) -> GameWindow:
 	var gw := GameWindow.new()
 	gw.cols = c
@@ -729,6 +875,10 @@ func play() -> void:
 				await _adv_picture(data)
 			"adv_cards":
 				await _adv_cards(data)
+			"adv_list":
+				await _adv_list(data)
+			"adv_box":
+				await _adv_box(data)
 			"new_items":
 				await _new_items(data)
 			"recruits":

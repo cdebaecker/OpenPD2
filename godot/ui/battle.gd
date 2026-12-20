@@ -932,9 +932,10 @@ func _adv_control(code: int) -> void:
 ## REPORTn's screens as main runs them (Report3.MainHooks), kept in order for DebriefView:
 ## ["music", n], ["adv_picture", dir, index, RMES ids] (a picture, its click and the two
 ## lines main prints after it), ["adv_cards", Report3.cards' operations] (made when main
-## calls result: the data segment as 356:1B1C reads it). The unlock lists, the return
-## messages, the score screens and the ending are not drawn yet (A11 step 5): the notes and
-## boxes are kept as lines.
+## calls result: the data segment as 356:1B1C reads it), ["adv_list", [kind, entries, the
+## data segment then]] (the unlock lists), ["adv_box", [text address, %s addresses, red]]
+## (the note and the return messages). The score screens and the ending are not drawn yet
+## (A11 step 5); the boxes are kept as lines.
 class AdvReportHooks extends Report3.MainHooks:
 	var ds: PackedByteArray
 	var screens := []
@@ -943,18 +944,26 @@ class AdvReportHooks extends Report3.MainHooks:
 
 	func unlock(kind: String, idx: Array) -> void:
 		log.append(["unlock", kind, idx])
+		screens.append(["adv_list", [kind, idx, ds.duplicate()]])   # (the rows read the segment then)
 
 	func note(text: PackedByteArray) -> void:
 		log.append(["note", text])
 		texts.append(["note", text])
+		screens.append(["adv_box", [0x825B, [], true]])
 
 	func returned(kind: String, crew: int) -> void:
+		## (the name's pointers as the data segment holds them then: crew +0's entries)
 		log.append(["return", kind, crew])
+		var n := ds[0x186 + 16 * crew]
+		n = n - 256 if n >= 128 else n
+		var p := func(a: int) -> int: return ds[a & 0xFFFF] | ds[(a + 1) & 0xFFFF] << 8
+		screens.append(["adv_box", [0x8274 if kind == "wounded" else 0x8299,
+			[p.call(0x56A2 + 2 * n), p.call(0x56EE + 2 * n)], false]])
 
 	func picture(name: String, mode: int) -> void:
 		var dir := name.get_basename().to_lower()
 		if dir == "kabe0":
-			return                        # (the pass's background: its lists are not drawn yet)
+			return                        # (the pass's background: drawn with its first list)
 		if dir.begins_with("m_clr"):
 			dir = "m_clr"
 		screens.append(["adv_picture", [dir, maxi(mode, 0), []]])
@@ -1019,9 +1028,10 @@ func _adv_report(code: int) -> void:
 		match str(e[0]):
 			"box":                        # ("temp file data error.": the save's read failed)
 				show_line(str(e[1]) if GameData.language == "ja" else ui("UI_ADV_REPORT_READ"), true)
-			"note":                       # (DS:0x825B: a crew the pass could not release)
-				show_line(GameData.sjis_text(campaign, e[1]) if GameData.language == "ja"
-						else ui("UI_ADV_REPORT_NOTE"), true)
+			"note":                       # (DS:0x825B: a crew the pass could not release; drawn
+				if hk.screens.is_empty() or auto_react or _headless():   # in the debrief as its box)
+					show_line(GameData.sjis_text(campaign, e[1]) if GameData.language == "ja"
+							else ui("UI_ADV_REPORT_NOTE"), true)
 	if r == -2:
 		show_line(Report3.fault, true)
 	show_line(ui("UI_ADV_REPORT_TODO") % ("0x%02X" % code), true)

@@ -168,20 +168,42 @@ func adv_report_ds(campaign: String) -> PackedByteArray:
 	return ds
 
 
+## REPORT3's strings that are Pd2.exe's, byte for byte (the unlock lists' titles, headers and
+## words, the return messages and the note: their translations are Plus Dash's)
+const REPORT_PD2 := {0x7FB8: 0x519728, 0x8002: 0x519780, 0x802F: 0x5197B8, 0x80B6: 0x519850,
+	0x80FD: 0x5198A0, 0x814D: 0x5198FC, 0x8177: 0x519930, 0x81FB: 0x5199E0, 0x81B5: 0x519978,
+	0x81B8: 0x51997C, 0x81BB: 0x519968, 0x81BE: 0x51996C, 0x81C1: 0x519970, 0x81C4: 0x519974,
+	0x80B0: 0x519810, 0x80B3: 0x519814, 0x8274: 0x519A5C, 0x8299: 0x519A84, 0x825B: 0x517560}
+
+
 ## A REPORTn string by its address in REPORTn's data segment: its translation (exe.csv
 ## "report<part>.<ADDR>") or the Shift-JIS bytes as they are (sjis_text); a crew's given /
-## family name or a machine's name (REPORT3's pointer tables DS:0x56A2 / 0x56EE / 0x597A)
-## by its index in the part's name tables (translated as tables() does).
+## family name, a machine's, launcher's or round's name (REPORT3's pointer tables DS:0x56A2
+## / 0x56EE / 0x597A / 0x573A / 0x59FA) by its index in the part's name tables (translated
+## as tables() does); REPORT_PD2's by Plus Dash's translations; 有 / 無 as yes_no_cell.
 func report_text(campaign: String, addr: int) -> String:
 	var ds := _report_cached(campaign)
 	if ds.is_empty():
 		return ""
 	if language != "ja":
-		for t in [[0x56A2, 38, "crew", 0], [0x56EE, 38, "crew", 1], [0x597A, 32, "machine", -1]]:
+		if addr == 0x5D6C or addr == 0x5D6F:          # 有 / 無 in the crews' 2-column cells
+			return yes_no_cell(campaign, addr == 0x5D6C)
+		if REPORT_PD2.has(addr):
+			return exe_raw(campaign, int(REPORT_PD2[addr]))
+		for t in [[0x56A2, 38, "crew", 0], [0x56EE, 38, "crew", 1], [0x597A, 32, "machine", -1],
+				[0x573A, 96, "launcher", -1], [0x59FA, 96, "ammo", -1]]:
 			for i in int(t[1]):
 				if (ds[t[0] + 2 * i] | ds[t[0] + 2 * i + 1] << 8) == addr:
 					var tb := tables(campaign)
-					return str(tb.crew_names[i][t[3]]) if t[2] == "crew" else str(tb.machine_names[i])
+					match str(t[2]):
+						"crew":
+							return str(tb.crew_names[i][t[3]])
+						"machine":
+							return str(tb.machine_names[i])
+						"launcher":
+							return str(tb.get("launcher_names", {}).get(str(i), ""))
+						_:
+							return str(tb.get("ammo_names", {}).get(str(i), ""))
 		var tr := _translated("exe", "report%s.%X" % [campaign.trim_prefix("adv"), addr])
 		if tr != "":
 			return tr
