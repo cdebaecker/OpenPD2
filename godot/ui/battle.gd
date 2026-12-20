@@ -2031,41 +2031,31 @@ func adv_fire(u: int, mode: int) -> void:
 
 
 func adv_fire_list(entries: Array) -> void:
-	## ovseg 6 0x138F (not read, A13): the marked hexes' units as Plus Dash's in-range list
-	## (0x4E9AC0: the spotted enemies; none: WMES 0x1EF), until a right click; a row scrolls
-	## the map to it. scripted / auto_react / the main thread: nothing.
+	## ovseg 6 0x138F on a worker thread (Action.target_list_pc98): the spotted units at
+	## status 3+ on the marked hexes, "%b%12s DP:%2d" with the machine's short name
+	## (DS:0x5A6E, the tables' machine_codes); none: WMES 0x1EF in a note; else the list at
+	## (0x1B8, 0x14), 0x12 columns, until a right click, a row scrolling the map to its hex.
+	## The original keeps the list open between picks; here it opens again at the same place.
+	## scripted / auto_react / the main thread: nothing.
 	if not scripted.is_empty() or auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
 		return
-	call_deferred("_adv_open_fire_list", entries)
-	waiting_on = "_adv_open_fire_list"
-	react_sem.wait()
-	waiting_on = ""
+	var labels := adv_target_labels(entries)
+	var ev := Action.target_list_pc98(w, entries,
+			func(): return ask_select(0x1B8, 0x14, labels, 0x12),
+			func(x, y): call_deferred("scroll_to_hex", x, y))
+	if str(ev[0][0]) == "note":
+		call_deferred("note_box", msg(0x1EF))
 
 
-func _adv_open_fire_list(entries: Array) -> void:
-	var units := []
-	for e in entries:
-		var o: int = e[2]
-		if w.sb(o, 0x36) >= 3 and w.ub(o, 0) & 0x10:
-			units.append(o)
-	if units.is_empty():
-		note_box(msg(0x1EF))
-		react_sem.post()
-		return
-	var mn: Array = names.machine
+func adv_target_labels(entries: Array) -> Array:
+	## the target list's rows (Action.target_rows_pc98) as DS:0x8B88 prints them
+	var codes: Array = GameData.tables(campaign).get("machine_codes", [])
 	var labels := []
-	for o in units:
-		var m := Flight.s8(w.ub(o, 0xC))
+	for r in Action.target_rows_pc98(w, entries)[0]:
+		var m: int = r[1][1]
 		labels.append(GameWindow.coded(text_cells(GameData.exe_raw(campaign, 0x51F878),
-				[0x70, mn[m] if m >= 0 and m < mn.size() else "", 100 - w.ub(o, 0xD)])))
-	var gw := _centred_list(labels, 0x12, "in_range")
-	gw.chosen.connect(func(v: int):
-		_close_window(gw)
-		if v >= 0:
-			scroll_to_hex(w.pos(units[v]).x, w.pos(units[v]).y)
-			_adv_open_fire_list(entries)
-		else:
-			react_sem.post())
+				[r[0], codes[m] if m >= 0 and m < codes.size() else "", r[2]])))
+	return labels
 
 
 class AdvReactionHooks extends Action.ReactionHooks:

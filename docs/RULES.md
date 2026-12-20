@@ -5341,6 +5341,15 @@ Dash's cmd_fire (0x425AF0) in one routine, check for check:
 - **The target loop**: the map's hexes marked (7E4:1600(map, 0)); none: MES 0x1EF. The view
   (CAE:678(0, 0)); the list (ovseg 6 0x138F: (x, y, unit byte) per marked hex with a unit, the
   rows y then x) when asked and not empty; the click (7E4:4D8 mode 2; a cancel ends the loop).
+  **The list** (`target_list_pc98`, read and emulated: `verify_pc98_p3 targetlist` 400 / 0;
+  fixtures `adv_start` "target_list"; planted bugs 5 / 5; Plus Dash's 0x4E9AC0 the same): a
+  row for each entry whose unit is at status 3+ (7E4:15F0, signed) and spotted (+0 bit 4),
+  so any spotted computer unit whatever its side, through 3E0:3 on DS:0x8B88 "%b%12s DP:%2d"
+  with 0x70, the machine's **short** name (DS:0x5A6E, signed index; −1 reads the long
+  table's last entry, empty) and 100 − condition (negative past 100). No row: MES 0x1EF in
+  a note (5AC:5F5). Otherwise 5AC:A61 at (0x1B8, 0x14), 0x12 columns, kept open: a row
+  scrolls the map to its hex (CAE:A4A) and the list asks again, a right click closes it
+  (5AC:1101). A failed copy of a row (0:3767) exits (5AC:2).
   The marks cleared, the blast preview marked (7E4:1DF9 = `blast_area`): direct fire only
   spotted units of the other side on the ground, indirect fire and missiles every hex; radius
   0 the clicked hex. The clicked unit counts as none when it is an unspotted enemy.

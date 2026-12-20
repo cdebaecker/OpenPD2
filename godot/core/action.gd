@@ -37,6 +37,43 @@ static func lay_mine(w: Pd2World, x: int, y: int, side: int) -> void:   # 0x46F7
 	w.F[x + MAP * y] |= (2 if side == 3 else 1) << 6
 
 
+## TACTICS3 ovseg 6 0x138F's rows (rules.target_list_pc98; Plus Dash 0x4E9AC0): for each
+## entry [x, y, unit] whose unit is at status 3+ (signed) and spotted (+0 bit 4), DS:0x8B88's
+## "%b%12s DP:%2d" arguments [0x70, ["code", machine (signed)], 100 - condition]; returns
+## [rows, the entries' indexes].
+static func target_rows_pc98(w: Pd2World, entries: Array) -> Array:
+	var rows := []
+	var idx := []
+	for i in entries.size():
+		var u: int = entries[i][2]
+		if w.sb(u, 0x36) >= 3 and w.ub(u, 0) & 0x10:
+			rows.append([0x70, ["code", w.sb(u, 0xC)], 100 - w.ub(u, 0xD)])
+			idx.append(i)
+	return [rows, idx]
+
+
+## ovseg 6 0x138F(entries, n): no row: [["note", 0x1EF]] (5AC:5F5); else ["rows", rows],
+## then the list (5AC:A61 at (0x1B8, 0x14), 0x12 columns, kept open) until -2: pick() a row
+## or -2 (["pick", v]), a row scrolls the map to its entry (CAE:A4A: ["view", x, y], view
+## called), then ["close"] (5AC:1101).
+static func target_list_pc98(w: Pd2World, entries: Array, pick: Callable, view := Callable()) -> Array:
+	var ri := target_rows_pc98(w, entries)
+	if ri[0].is_empty():
+		return [["note", 0x1EF]]
+	var out := [["rows", ri[0]]]
+	while true:
+		var v := W.s16(int(pick.call()))
+		out.append(["pick", v])
+		if v == -2:
+			break
+		var e: Array = entries[ri[1][v]]
+		out.append(["view", e[0], e[1]])
+		if view.is_valid():
+			view.call(e[0], e[1])
+	out.append(["close"])
+	return out
+
+
 ## 0x47DFC0: the hexes a shot at (x, y) with blast radius r hits, in resolution order.
 static func fire_area(w: Pd2World, rng: Pd2Random, x: int, y: int, r: int) -> Array:
 	var a := Ai.blast_area(w, x, y, r)
