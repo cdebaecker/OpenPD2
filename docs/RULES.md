@@ -5046,8 +5046,23 @@ buttons; it scrolls the view itself and turns a map click into a hex). Its jump 
   side 0 only.
 - *The unit list* (ovseg 1 0x0): units 0–39 in play of side 0, sorted by AP (+0xE, signed,
   highest first: for each place every later unit with more AP is swapped in, so equal AP
-  keep no fixed order), one WMES 0x1BC line each (name, machine, DP, AP, three states) in
-  a list window; none: the view to (0, 0) and no unit. A right click gives none. *Its
+  keep no fixed order), one WMES 0x1BC line each in a list window (5AC:A61 at (0x30,
+  0x14), 0x36 columns); none: the view to (0, 0) and no unit. A right click gives none.
+  *The lines* (`rules.unit_list_rows_pc98`, `Turn.unit_list_rows_pc98`; emulated with the
+  formatter real, `verify_pc98_p3 unitrows` 279 / 0; fixtures `adv_start` "unit_rows";
+  planted bugs 9 / 9):
+  "%b%12s %8s DP:%b%3d %bAP:%3d %b%5s %b%5s %b%5s%a70" through 3E0:3, **BRIEFn's
+  formatter 1161:8 instruction for instruction** (`fmt_1161`: %s left-justified and cut
+  at its width), with 0x70, **the machine's code first** (the name table's 320 + machine
+  +0xC, signed: DS:0x5A6E) and **the crew's given name second** (DS:0x5756 by the crew
+  record's +0, signed; crew −1 reads the stock's last 16 bytes; past 37 the family names
+  and then the name table follow); Plus Dash's 0x4EFD10 has the given name first and the
+  code second, right-justified. Then CAE:2D9's colour << 4 | 0xF (100 − condition below
+  50: 7, below 75: 0xF, else 4), 100 − condition, 0x7F and the AP, then 0x7F "Cover"
+  (+0 bit 5), 0x4F "Stack" (+1 bits 2-3 or 4-5 equal to 2; else 0x7F), 0x7F "Carry"
+  (+0x34 not 0xFF), each else " --- " (DS:0x88FC-0x890E; one space shorter than Plus
+  Dash's "  --- "). A crew name index below 0 reads a word before the table (the game's
+  crews are 0-37: not modelled; the port shows nothing). *Its
   cycle* (0x344): each unit picked is centred (res CAE:A4A) and gets its command session,
   until a right click or the end code. A line whose copy fails (res 0:3767, out of memory)
   ends the list with res 5AC:2 and unit 0 (not reached in the tests).

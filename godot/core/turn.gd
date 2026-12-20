@@ -445,8 +445,9 @@ class LoopHooks extends StartHooks:
 
 ## What TACTICS' player turn (ovseg 1 0x913) leaves to the screen (rules.PlayerTurnHooks):
 ## input() res 7E4:4D8: [code, x, y] (the hex for code 9); pick() ovseg 10 0x0: a unit or -1;
-## command(u, mode) ovseg 1 0x38B, the unit's command session; unit_list(units) ovseg 1 0x0's
-## window (MES 0x1BC lines): the line picked or -2; center(x, y) res CAE:A4A; view(x, y) res
+## command(u, mode) ovseg 1 0x38B, the unit's command session; unit_list(units, rows) ovseg 1
+## 0x0's window (5AC:A61 at (0x30, 0x14), 0x36 columns; rows unit_list_rows_pc98's WMES
+## 0x1BC arguments): the line picked or -2; center(x, y) res CAE:A4A; view(x, y) res
 ## CAE:678; confirm(mes, default) 5AC:492: 1 for yes; briefing() MES 0x1A2 in ovseg 18
 ## 0xDFC's window; system_menu() ovseg 2 0x165E; info(u) ovseg 10 0x957 (MES 0x1E2);
 ## ov7_2235() the search / conceal all (Action.all_command_pc98), ov7_1ff7(u, mode) the
@@ -462,7 +463,7 @@ class PlayerTurnHooks:
 	func command(_u: int, _mode: int) -> void:
 		pass
 
-	func unit_list(_units: Array) -> int:
+	func unit_list(_units: Array, _rows: Array) -> int:
 		return -2
 
 	func center(_x: int, _y: int) -> void:
@@ -507,6 +508,28 @@ const PLAYER_TURN_CONFIRM_PC98 := {0x10: [0x1DE, 0, 0x82], 0x11: [0x1DF, 0, 0x81
 ## TACTICS ovseg 1 0x0 (rules.unit_list_pc98): units 0-39 in play of side 0, sorted by AP
 ## (+0xE signed, highest first, by swaps), one line each; none: view(0, 0) and -1. Returns
 ## the unit picked, -1 on a right click; a line past the list's end reads the heap: fault.
+## TACTICS ovseg 1 0x0's lines (rules.unit_list_rows_pc98): per unit WMES 0x1BC's arguments
+## for 3E0:3 (Brief3.fmt_1161): 0x70, ["code", m] (the name table's 320 + m: machine +0xC,
+## signed), ["given", c] (DS:0x5756's entry: the crew's +0, signed, crew -1 the stock's
+## last 16 B: given names 0-37, family names 38-75, then the name table), CAE:2D9's colour
+## << 4 | 0xF (100 - condition: below 50 7, below 75 0xF, else 4), 100 - condition, 0x7F,
+## the AP, then 0x7F / ["state", 0] Cover (+0 bit 5), 0x4F / ["state", 1] Stack (+1 bits
+## 2-3 or 4-5 = 2, else 0x7F), 0x7F / ["state", 2] Carry (+0x34 not 0xFF); ["state", 3]
+## " --- " in their place.
+static func unit_list_rows_pc98(w: Pd2World, units: Array) -> Array:
+	var rows := []
+	for u in units:
+		var dmg := 100 - w.ub(u, 0xD)
+		var col := 7 if dmg < 0x32 else (0xF if dmg < 0x4B else 4)
+		var p1 := w.ub(u, 1)
+		var stack := (p1 >> 2 & 3) == 2 or (p1 >> 4 & 3) == 2
+		rows.append([0x70, ["code", w.sb(u, 0xC)], ["given", Pd2World.s8(w.ucrew(u, 0))], col << 4 | 0xF, dmg,
+				0x7F, w.sb(u, 0xE), 0x7F, ["state", 0 if w.ub(u, 0) & 0x20 else 3],
+				0x4F if stack else 0x7F, ["state", 1 if stack else 3],
+				0x7F, ["state", 2 if w.ub(u, 0x34) != 0xFF else 3]])
+	return rows
+
+
 static func unit_list_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> int:
 	var units := []
 	for k in 40:
@@ -522,7 +545,7 @@ static func unit_list_pc98(w: Pd2World, hooks: PlayerTurnHooks) -> int:
 				var t: int = units[i]
 				units[i] = units[j]
 				units[j] = t
-	var r := hooks.unit_list(units.duplicate())
+	var r := hooks.unit_list(units.duplicate(), unit_list_rows_pc98(w, units))
 	if r == -2 or r == n:
 		return -1
 	if r < 0 or r > n:

@@ -326,6 +326,8 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"crew_names": doc.get("crew_names", []),
 			"crew": Marshalls.base64_to_raw(doc.get("crew", "")),
 			"call_signs": doc.get("call_signs", []),
+			# Advanced: TACTICSn's whole name table (DS:0x586E, TACTICS1's address; untranslated)
+			"names": doc.get("names", []),
 			"exe_text": doc.get("exe_text", {}),
 			"script_choices": doc.get("script_choices", {}),
 			"map_chg": doc.get("map_chg", []).map(func(e): return Marshalls.base64_to_raw(e)),

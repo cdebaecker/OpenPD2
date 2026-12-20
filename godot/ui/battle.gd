@@ -2144,13 +2144,14 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		sh.w = w
 		Turn.command_session_pc98(w, u, mode, sh, battle.adv_tactics_debug)
 
-	func unit_list(units: Array) -> int:
-		## ovseg 1 0x0's window: its WMES 0x1BC lines are not read yet (a stand-in row:
-		## the unit and its AP); a right click -2
-		var rows := []
-		for u in units:
-			rows.append({"cells": [[0x7F, "%3d  AP %3d" % [u, w.sb(u, 0xE)]]], "refused": false})
-		return battle.ask_table(battle.ui("UI_UNITS"), [], rows, -2, 0x20)
+	func unit_list(_units: Array, rows: Array) -> int:
+		## ovseg 1 0x0's window: 5AC:A61 at (0x30, 0x14), 0x36 columns, a WMES 0x1BC line
+		## per unit through 3E0:3 (Brief3.fmt_1161, Turn.unit_list_rows_pc98's arguments); a
+		## right click -2
+		var labels := []
+		for r in rows:
+			labels.append(Brief3.fmt_1161(battle.msg_raw(0x1BC), (r as Array).map(battle._adv_row_arg)))
+		return battle.ask_select(0x30, 0x14, labels, 0x36)
 
 	func center(x: int, y: int) -> void:
 		Turn.center_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(), x, y)
@@ -8423,6 +8424,35 @@ func _adv_info_arg(v: Variant) -> Variant:
 		return mn[i] if i >= 0 and i < mn.size() else ""
 	var nm: Array = names.crew[i] if i >= 0 and i < names.crew.size() else ["", ""]
 	return nm[0 if str(v[0]) == "given" else 1]
+
+
+const _ADV_STATES := [0x51FB18, 0x51FB20, 0x51FB28]
+
+
+func _adv_row_arg(v: Variant) -> Variant:
+	## Turn.unit_list_rows_pc98's names: ["code", m] the name table's 320 + m (DS:0x5A6E),
+	## ["given", c] DS:0x5756's entry c (given names, then family names, then the name
+	## table; below 0 a word before the table: "", the game's crews never are), ["state", k]
+	## TACTICS3's DS:0x88FC + 6 k ("Cover" / "Stack" / "Carry", Plus Dash's same words and
+	## their translations; 3 " --- ", one space shorter than Plus Dash's)
+	if not v is Array:
+		return v
+	var i := int(v[1])
+	var tnames: Array = GameData.tables(campaign).get("names", [])
+	match str(v[0]):
+		"code":
+			return str(tnames[320 + i]) if 320 + i >= 0 and 320 + i < tnames.size() else ""
+		"given":
+			if i < 0:
+				return ""
+			if i < 76:
+				var nm: Array = names.crew[i % 38] if i % 38 < names.crew.size() else ["", ""]
+				return str(nm[0 if i < 38 else 1])
+			return str(tnames[i - 76]) if i - 76 < tnames.size() else ""
+	if i >= 3:
+		return " --- "
+	var t := GameData.exe_raw(campaign, _ADV_STATES[i])
+	return t if t != "" else ["Cover", "Stack", "Carry"][i]
 
 
 func _open_adv_info(u: int, info: Array) -> void:
