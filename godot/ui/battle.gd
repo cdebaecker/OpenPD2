@@ -1096,25 +1096,31 @@ func _adv_to_brief() -> void:
 var adv_mouse := Vector2.ZERO
 
 
-func adv_input() -> Array:
-	## 7E4:4D8 for the player's turn (worker thread): the next command [code, x, y]
+func adv_input(mode := 0) -> Array:
+	## 7E4:4D8 (worker thread) in mode 0 for the player's turn (the next command [code, x,
+	## y]), 1 for the session's move (a marked hex's [unit, x, y], -2)
 	if adv_abort:
-		return [0x15, 0, 0]               # (the scene closes: the system menu's 0xC0 ends the loop)
+		return [0x15, 0, 0] if mode == 0 else [-2, 0, 0]   # (the scene closes: the system menu's 0xC0 ends the loop)
 	_adv_view_sync()
-	if not adv_script.is_empty() and str(adv_script[0][0]) != "win":
+	if mode == 0 and not adv_script.is_empty() and str(adv_script[0][0]) != "win":
 		return adv_script.pop_front()
-	if auto_react and adv_script.is_empty():
-		return [0x13, 0, 0]
+	if mode != 0 and not scripted.is_empty() and str(scripted[0]) == "live":
+		scripted.pop_front()                     # (the tests: the scene's own clicks this time)
+	elif mode != 0 and not scripted.is_empty():
+		var v: Variant = scripted.pop_front()    # (the tests: a hex, or -2)
+		return [w.O[v.x + MAP * v.y] - 1, v.x, v.y] if v is Vector2i else [-2, 0, 0]
+	elif auto_react and adv_script.is_empty():
+		return [0x13, 0, 0] if mode == 0 else [-2, 0, 0]
 	var st := Turn.input_state_pc98(adv_tactics_st)
 	st["debug"] = adv_tactics_debug
-	var r: Variant = Turn.input_pc98(adv_tactics_w, adv_input_hooks(), st, 0)
+	var r: Variant = Turn.input_pc98(adv_tactics_w, adv_input_hooks(), st, mode)
 	adv_tactics_debug = int(st["debug"])
 	if adv_abort:
-		return [0x15, 0, 0]
+		return [0x15, 0, 0] if mode == 0 else [-2, 0, 0]
 	if r == null:                         # (the model's stop: said, then the turn's end)
 		call_deferred("say", adv_tactics_w.fault)
 		adv_tactics_w.fault = ""
-		return [0x13, 0, 0]
+		return [0x13, 0, 0] if mode == 0 else [-2, 0, 0]
 	return r
 
 
@@ -1128,18 +1134,22 @@ func adv_input_hooks() -> AdvInputHooks:
 	return _adv_input_hooks
 
 
-func adv_window() -> Array:
-	## 5AC:A61 for 7E4:4D8 (worker thread): the next click as the PC-98 window's [code, x, y]
+func adv_window(n := 0x1F) -> Array:
+	## 5AC:A61 for 7E4:4D8 (worker thread): the next click on its first n regions (7E4:35:
+	## 0x1F in mode 0, 0xD else; a click elsewhere is no region) as [code, x, y]
 	if adv_abort:
 		return [0x15, 0, 0]
-	if not adv_script.is_empty() and str(adv_script[0][0]) == "win":
-		var e: Array = adv_script.pop_front()      # (the probes: ["win", code, x, y])
+	if n == 0x1F and not adv_script.is_empty() and str(adv_script[0][0]) == "win":
+		var e: Array = adv_script.pop_front()      # (the probes: ["win", code, x, y], mode 0's)
 		_adv_view_sync()
 		return [e[1], e[2], e[3]]
-	call_deferred("_adv_wait")
-	adv_sem.wait()
-	if adv_abort:
-		return [0x15, 0, 0]
+	while true:
+		call_deferred("_adv_wait")
+		adv_sem.wait()
+		if adv_abort:
+			return [0x15, 0, 0]
+		if int(adv_cmd[0]) < n:
+			break
 	_adv_view_sync()
 	return adv_cmd
 
@@ -1161,8 +1171,8 @@ class AdvInputHooks extends Turn.InputHooks:
 	## is not on Plus Dash's screen.
 	var battle
 
-	func window(_n: int) -> Array:
-		return battle.adv_window()
+	func window(n: int) -> Array:
+		return battle.adv_window(n)
 
 	func mouse() -> Array:
 		return [0x1C0, 0x40] if battle.adv_rclick_pic else [0x100, 0x100]
@@ -1203,6 +1213,14 @@ func _adv_wait() -> void:
 	if overlay:
 		overlay.queue_redraw()
 	panel_refresh()
+
+
+var adv_marks: Array = []                # (the move map's marked hexes while 7E4:4D8 mode 1 waits)
+
+
+func _adv_marks(hexes: Array) -> void:
+	adv_marks = hexes
+	_adv_redraw()
 
 
 var adv_view_cell := Vector2i(1, 1)     # (the scene's view origin, kept on the main thread)
@@ -1317,11 +1335,13 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		battle.call_deferred("_adv_redraw")
 
 	func input() -> Array:
-		## 7E4:4D8 mode 1 (not read yet, A8): a marked hex clicked, its unit (-1 none), or -2
-		var v: Variant = battle.ask_map_click(dests)
-		if v is Vector2i:
-			return [w.O[v.x + Pd2World.MAP * v.y] - 1, v.x, v.y]
-		return [-2, 0, 0]
+		## 7E4:4D8 mode 1 (Turn.input_pc98): its first 0xD regions (the minimap, the scrolls,
+		## the map, the picture, two debug spots); a click on a hex marked by the move map (F
+		## bit 1) gives its unit (-1 none) and the hex, -2 a right click off the picture
+		battle.call_deferred("_adv_marks", dests)
+		var r: Array = battle.adv_input(1)
+		battle.call_deferred("_adv_marks", [])
+		return r
 
 	func cost(x: int, y: int) -> int:
 		return mmap.cell(x, y) & 0xFF if mmap != null else 0
@@ -12771,6 +12791,8 @@ func _draw_cells(dw: Pd2World, vr: Rect2, done_cells: Dictionary) -> void:
 	if mode == "carry":
 		for hx in carry_hexes:
 			marked[hx] = true
+	for hx in adv_marks:
+		marked[hx] = true
 	for h in hex_pick:
 		if h is Vector2i:
 			marked[h] = true

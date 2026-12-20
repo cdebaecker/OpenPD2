@@ -5161,7 +5161,8 @@ taken as the first entry, once) and its entry.
   0x1FD (default no), yes: ovseg 7 0x249D (the secret shop, below). The session ends.
 - 0–2, the moves: manipulators broken (7E4:14EF = 2) while carrying: note 0x1DA; movement
   gear broken: note 0x1DB (both as Plus Dash's `move_refusal`). Else the move map (ovseg 0
-  0x751) and a hex (7E4:4D8 in its map mode; a right click clears the marks and the view).
+  0x751) and a hex (7E4:4D8 mode 1: its first 0xD regions, a marked hex its unit or −1,
+  `input_pc98`; a right click clears the marks and the view).
   One hex away (7E4:19AE) and not, for class 0 / 1 (7E4:1538), two or more heights apart:
   no unit there, one without +0 bit 4, or class 3: the step (ovseg 0 0x21FC); else WMES
   0x1E4 with the hex's cost and the melee (ovseg 8 0x77A): 0 the other destroyed (7E4:2EE1)

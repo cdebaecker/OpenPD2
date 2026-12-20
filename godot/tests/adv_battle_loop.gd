@@ -75,7 +75,10 @@ func _init() -> void:
 			dest = d
 			break
 	var far := Pd2World.hexdist(p0.x, p0.y, dest.x, dest.y) != 1
-	b.scripted = [-2, 0, dest] + ([true] if far else []) + [-2, -2, 0, true, true]
+	# (the hex through the scene: 7E4:4D8 mode 1 on its marks; first a panel button (0xD,
+	# not among mode 1's regions) and an unmarked hex, both ignored)
+	b.scripted = [-2, 0, "live"] + ([true] if far else []) + [-2, -2, 0, true, true]
+	var live := 0
 	# the turn's end writes the autosave (F4E:36B, PD2REC_q.BIN on user://adv)
 	var auto := "user://adv/" + Turn.autosave_name_pc98(tw).get_string_from_ascii().to_upper()
 	var had := FileAccess.file_exists(auto)
@@ -91,6 +94,24 @@ func _init() -> void:
 	var waited := 0
 	while b.adv_loop_on and Time.get_ticks_msec() - t0 < 60000:
 		await process_frame
+		if live < 3 and b.adv_waiting and not b.adv_marks.is_empty():
+			if not dest in b.adv_marks:
+				print("adv_battle_loop: the hex (%d, %d) not marked" % [dest.x, dest.y])
+				break
+			if live == 0:
+				b._adv_send(0xD)
+			elif live == 1:
+				var off := Vector2i(-1, -1)     # (an unmarked hex near it: F bit 1 clear)
+				for r in range(2, 12):
+					for d in [Vector2i(r, 0), Vector2i(-r, 0), Vector2i(0, r), Vector2i(0, -r)]:
+						var q: Vector2i = p0 + d
+						if off.x < 0 and tw.on_map(q.x, q.y) and not tw.F[q.x + 72 * q.y] & 2:
+							off = q
+				print("adv_battle_loop: own hex F %d, the unmarked hex %s" % [tw.F[p0.x + 72 * p0.y], off])
+				b._adv_send(9, off.x, off.y)
+			else:
+				b._adv_send(9, dest.x, dest.y)
+			live += 1
 		# the computer's turn: the player's reaction menu (ovseg 0 0x145A) answered "wait and see"
 		if b.waiting_on == "_adv_open_reaction_menu":
 			for gw in b._win_root().find_children("*", "", true, false):
@@ -131,6 +152,7 @@ func _init() -> void:
 	var back: bool = (tmp1 == tmp0) if end == 0x81 else (tmp1.size() > 0 and tmp1 != tmp0)
 	print("adv_battle_loop: the hand-over %d -> %d bytes, %s" % [tmp0.size(), tmp1.size(),
 			"kept" if tmp1 == tmp0 else "written back"])
-	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved and pic and saved.size() > 0 and back
+	print("adv_battle_loop: the scene's clicks on the move map: %d" % live)
+	var ok: bool = live == 3 and not b.adv_loop_on and tw.fault == "" and ended and moved and pic and saved.size() > 0 and back
 	print("adv_battle_loop ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
