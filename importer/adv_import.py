@@ -314,7 +314,7 @@ def export_shell(files, out):
         json.dump(doc, f, ensure_ascii=False)
 
 
-def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, branks=None, bplan=None):
+def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, branks=None, bplan=None, report=None):
     ds = data_segment(exe)
     s = SHIFT[part]
     mach = [ds[MACH - s + 31 * i: MACH - s + 31 * (i + 1)] for i in range(32)]
@@ -341,6 +341,8 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         'crew': b64(ds[CREW_TABLE - s: CREW_TABLE - s + 64 * 16]),
         'map_chg': [b64(c) for c in pd2dt.split_pck(by_name['MAP_CHG.PCK'])],
         'data_image': [0, b64(ds)],             # [DS offset, bytes], as pd2_import's
+        # REPORTn's data segment (the debrief's record and name tables, rand's seed)
+        'report_image': [0, b64(data_segment(report))] if report else [],
         # the name table's parts by those indices, keyed as pd2_import's
         **named_lists([_str(ds, q) for q in ptrs]),
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
@@ -475,7 +477,8 @@ def main():
     texts, bnames, bdata, branks = brief_texts(files), brief_names(files), brief_data(files), brief_ranks(files)
     bplan = brief_plan(files)
     for part in PARTS:
-        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks, bplan)
+        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks, bplan,
+                      files.get('REPORT%d.EXE' % part))
         export_missions(part, by_name, a.out, pal)
         export_plan_pictures(part, by_name, a.out)
         export_messages(part, by_name, a.out)

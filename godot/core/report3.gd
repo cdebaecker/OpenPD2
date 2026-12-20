@@ -66,3 +66,395 @@ static func counters(ds: PackedByteArray, base := BASE) -> Array:
 	ds[base + 0x4753] = rng.state & 0xFF
 	ds[base + 0x4754] = rng.state >> 8
 	return out
+
+
+## The next-mission pass's screens (rules.ReportHooksPc98): the unlock lists ("machines",
+## "launchers", "rounds", "crews" and the entries), the message box, the return messages
+## ("wounded" / "missing" and the crew). play_safe takes the P18 path instead of the hang.
+class Hooks:
+	var play_safe := false
+	var safe_log := []
+
+	func unlock(_kind: String, _idx: Array) -> void:
+		pass
+
+	func note(_text: PackedByteArray) -> void:
+		pass
+
+	func returned(_kind: String, _crew: int) -> void:
+		pass
+
+
+const NOTE := [0x89, 0xF0, 0x8F, 0x9C, 0x82, 0xC5, 0x82, 0xAB, 0x82, 0xDC, 0x82, 0xB5, 0x82, 0xA5,
+		0x81, 0x5B, 0x82, 0xF1]                # 解除できましぇーん (REPORT3 DS:0x825B)
+static var fault := ""                          # why next_mission stopped ("" none)
+
+
+static func _g16(ds: PackedByteArray, a: int) -> int:
+	return ds[a] | ds[a + 1] << 8
+
+
+static func _p16(ds: PackedByteArray, a: int, v: int) -> void:
+	ds[a] = v & 0xFF
+	ds[a + 1] = (v >> 8) & 0xFF
+
+
+static func _s16(v: int) -> int:
+	return v - 0x10000 if v & 0x8000 else v
+
+
+static func _s8(v: int) -> int:
+	return v - 0x100 if v & 0x80 else v
+
+
+static func _cdiv(a: int, b: int) -> int:
+	var q := absi(a) / absi(b)
+	return q if (a < 0) == (b < 0) else -q
+
+
+static func _cmod(a: int, b: int) -> int:
+	var r := absi(a) % absi(b)
+	return -r if a < 0 else r
+
+
+static func rand(ds: PackedByteArray, at := 0x90F8) -> int:
+	## Borland C++'s rand (0:94F) on the dword DS:0x90F8 (1 at the start).
+	var v := ds[at] | ds[at + 1] << 8 | ds[at + 2] << 16 | ds[at + 3] << 24
+	v = (v * 0x15A4E35 + 1) & 0xFFFFFFFF
+	for i in 4:
+		ds[at + i] = (v >> (8 * i)) & 0xFF
+	return (v >> 16) & 0x7FFF
+
+
+static func drop(ds: PackedByteArray, g: int, u: int) -> int:
+	## b71:2C1(group record g, unit u) (rules.report_drop_pc98): the free list (DS:0x4752 /
+	## 0x4754) rebuilt past 64; the slot found by the unit for crews above 27 (unit +0xB),
+	## else by the crew; found: shifted out, the count down, the crew's +5 = 0xFF and back on
+	## the free list (above 27 only while DS:0x8C is 0), 0; else 1.
+	var lim := _s16(_g16(ds, 0x47DF))
+	if _s16(_g16(ds, 0x4752)) > 0x40:
+		_p16(ds, 0x4752, 0)
+		for c in 64:
+			var cr := 0x186 + 16 * c
+			if ds[cr + 4] <= lim and ds[cr + 2] <= 2 and ds[cr + 5] == 0xFF and ds[cr + 6] & 3 == 0:
+				var n := _g16(ds, 0x4752)
+				ds[(0x4754 + n) & 0xFFFF] = c
+				_p16(ds, 0x4752, n + 1)
+	var cn := _s8(ds[(0x6F0 + 0x37 * u) & 0xFFFF])
+	var want := u if cn > 0x1B else cn
+	var i := 0
+	while i < ds[g + 5]:
+		if ds[(g + 6 + i) & 0xFFFF] == want:
+			for d in range(i, ds[g + 5] - 1):
+				ds[(g + 6 + d) & 0xFFFF] = ds[(g + 7 + d) & 0xFFFF]
+			ds[g + 5] = (ds[g + 5] - 1) & 0xFF
+			for d in range(ds[g + 5], 16):
+				ds[(g + 6 + d) & 0xFFFF] = 0xFF
+			if cn <= 0x1B or ds[0x8C] == 0:
+				ds[(0x18B + 16 * cn) & 0xFFFF] = 0xFF
+				var n := _g16(ds, 0x4752)
+				ds[(0x4754 + n) & 0xFFFF] = cn & 0xFF
+				_p16(ds, 0x4752, n + 1)
+			return 0
+		i += 1
+	return 1
+
+
+static func _lnow(ds: PackedByteArray) -> int:
+	return _cmod(_s16((_g16(ds, 0x47DB) - 1) & 0xFFFF), 7) + 1
+
+
+static func _count(ds: PackedByteArray, i: int, slot: int, k: int, stock: int) -> int:
+	## 356:192D / 1981 / 19F8(i): stock + the eligible crews' units holding i, 255 at most.
+	var lim := _s16(_g16(ds, 0x47DF))
+	var n := 0
+	for c in 64:
+		var cr := 0x186 + 16 * c
+		if ds[cr + 4] <= lim and ds[cr + 2] <= 2:
+			var u := 0x6E5 + 0x37 * c
+			for j in k:
+				if _s8(ds[u + slot + 2 * j]) == i:
+					n += 1
+	return mini(n + ds[stock + i], 0xFF)
+
+
+static func _clear_ids(ds: PackedByteArray, u: int) -> void:
+	for k in 6:
+		ds[u + 0xF + 2 * k] = 0xFF
+	for j in 12:
+		ds[u + 0x1B + 2 * j] = 0xFF
+
+
+static func next_mission(ds: PackedByteArray, hooks: Hooks) -> bool:
+	## main 0x46B-0x173E (rules.report_next_pc98) on REPORT3's whole data segment: the
+	## unlocks, groups 0-11 emptied, the crews out of their groups, the missing / wounded
+	## returns, the units reset and reloaded (with the original's slot slip), the stock
+	## top-up with Borland's rand, the machines of the destroyed units given up; DS:0x47E1 =
+	## 0, the header word DS:0x8A = 1. false (fault set) where the original hangs (P18 off).
+	fault = ""
+	var km1 := _s16((_g16(ds, 0x47DB) - 1) & 0xFFFF)
+	var L := _cmod(km1, 7) + 1
+	_p16(ds, 0x47DF, L & 0xFFFF)
+	for t in [["machines", 0x4842, 0x1F, 32, 0x1D, 0x1C, 0x1E, 0xA6],
+			["launchers", 0x4C22, 0x11, 96, 0xF, 0xE, 0x10, 0xC6],
+			["rounds", 0x5282, 0xB, 96, 9, 8, 0xA, 0x126]]:
+		var idx := []
+		for i in int(t[3]):
+			var r: int = t[1] + t[2] * i
+			var st: int = t[7] + i
+			if ds[st] < ds[r + t[4]]:
+				ds[st] = ds[r + t[4]]
+			if ds[r + t[5]] == 0 and ds[r + t[6]] == L:
+				idx.append(i)
+		if not idx.is_empty():
+			hooks.unlock(t[0], idx)
+	var cidx := []
+	for i in 64:
+		var c := 0x186 + 16 * i
+		if ds[c + 4] == L and ds[c + 2] == 0:
+			cidx.append(i)
+			ds[0x6F0 + 0x37 * i] = i
+			ds[0x71B + 0x37 * i] = 0
+	if not cidx.is_empty():
+		hooks.unlock("crews", cidx)
+	for g in 12:
+		var G := 0x3DAE + 0x23 * g
+		while ds[G + 5] != 0:
+			var before := ds.duplicate()
+			for m in 16:
+				var v: int = ds[G + 6 + m]
+				if v != 0xFF:
+					drop(ds, G, v)
+					ds[(0x6E5 + 0x37 * v) & 0xFFFF] &= 0xFB
+			if ds == before:
+				if not hooks.play_safe:
+					fault = "debrief: group %d keeps members it cannot drop (the original hangs)" % g
+					return false
+				hooks.safe_log.append(["P18", "debrief: group %d keeps members it cannot drop" % g])
+				break
+	# the crews out and the returns test L again from DS:0x47DB for each crew (a give-back
+	# past the free list may change it); the reset and the top-up read DS:0x47DF
+	for i in 64:
+		var c := 0x186 + 16 * i
+		if ds[c + 4] <= _lnow(ds) and ds[c + 2] <= 2:
+			if ds[c + 5] != 0xFF:
+				if drop(ds, (0x3DAE + 0x23 * ds[c + 5]) & 0xFFFF, i) != 0 and ds[c + 2] == 0:
+					hooks.note(PackedByteArray(NOTE))
+			ds[0x6E5 + 0x37 * i] &= 0xFB
+	for i in 64:
+		var c := 0x186 + 16 * i
+		if ds[c + 4] > _lnow(ds) or ds[c + 2] > 2 or ds[c + 7] == 0xFF or ds[c + 6] & 3 == 0:
+			continue
+		ds[c + 7] = (ds[c + 7] - 1) & 0xFF
+		if ds[c + 7] == 0 or i == 0 or i == 1 or i == 0x12:
+			hooks.returned("wounded" if ds[c + 6] & 2 else "missing", i)
+			ds[c + 6] &= 0xFC
+			_clear_ids(ds, 0x6E5 + 0x37 * i)
+	for i in 64:
+		var c := 0x186 + 16 * i
+		if ds[c + 4] > _s16(_g16(ds, 0x47DF)) or ds[c + 2] != 0:
+			continue
+		var u := 0x6E5 + 0x37 * i
+		ds[u] &= 0x87
+		ds[u + 1] = 0
+		ds[u + 2] &= 0xF0
+		if ds[u] & 3:
+			_clear_ids(ds, u)
+			ds[u] &= 0xFC
+			ds[u + 0xC] = 0xFF
+			continue
+		for k in 6:
+			if ds[u + 0xF + 2 * k] != 0xFF:
+				ds[u + 0x10 + 2 * k] &= 0xCF
+		for j in 12:
+			if ds[u + 0x1B + 2 * j] == 0xFF:
+				continue
+			for k in 6:
+				if ds[u + 0x10 + 2 * k] & 0xF == j:
+					# (the original's slip: slot k, the weapon's number, is refilled, not j)
+					ds[u + 0x1C + 2 * k] = ds[(0x5282 + 0xB * _s8(ds[u + 0x1B + 2 * k])) & 0xFFFF] & 0x3F
+					break
+		for k in 6:
+			var t := 0x92CA + 2 * k
+			if ds[u + 0xF + 2 * k] != 0xFF:
+				var nib: int = ds[u + 0x10 + 2 * k] & 0xF
+				ds[t] = ds[u + 0x1B + 2 * nib]
+				ds[t + 1] = (ds[t + 1] & 0xC0) | (ds[u + 0x1C + 2 * nib] & 0x3F)
+				ds[u + 0x10 + 2 * k] = (ds[u + 0x10 + 2 * k] & 0xF0) | ((k + 6) & 0xF)
+			else:
+				ds[t] = 0xFF
+				ds[t + 1] &= 0xC0
+		for k in 6:
+			ds[u + 0x1B + 2 * (6 + k)] = ds[0x92CA + 2 * k]
+			ds[u + 0x1C + 2 * (6 + k)] = ds[0x92CB + 2 * k] & 0x3F
+			ds[u + 0x1B + 2 * k] = 0xFF
+			ds[u + 0x1C + 2 * k] = 0
+	for t in [[0x4842, 0x1F, 32, 0x1D, 0x1C, 0x1E, 0xA6, 0xC, 1, false],
+			[0x4C22, 0x11, 96, 0xF, 0xE, 0x10, 0xC6, 0xF, 6, false],
+			[0x5282, 0xB, 96, 9, 8, 0xA, 0x126, 0x1B, 12, true]]:
+		var stock: int = t[6]
+		for i in int(t[2]):
+			var r: int = t[0] + t[1] * i
+			if ds[r + t[4]] != 0 or ds[r + t[5]] > _s16(_g16(ds, 0x47DF)):
+				continue
+			var have := _count(ds, i, t[7], t[8], stock)
+			var m: int = _s8(ds[r + t[3]]) if t[9] else ds[r + t[3]]
+			var room: int = 0xFF - ds[stock + i]
+			var add: int
+			if m > have:
+				add = m if room >= m else room
+			else:
+				add = _cdiv(rand(ds) * m, 0x8000) + 1
+				if room < add:
+					add = room
+			ds[stock + i] = (ds[stock + i] + add) & 0xFF
+			have = _count(ds, i, t[7], t[8], stock)
+			if 3 * m < have:
+				var ex := have - 3 * m
+				ds[stock + i] = (ds[stock + i] - ex) & 0xFF if ds[stock + i] >= ex else 0
+	for i in 0xFE:
+		var u := 0x6E5 + 0x37 * i
+		if ds[u + 0xC] != 0xFF and ds[u] & 1:
+			_clear_ids(ds, u)
+			ds[u + 0xC] = 0xFF
+	ds[0x47E1] = 0
+	_p16(ds, 0x8A, 1)
+	return true
+
+
+## main's screens on top of the pass's (rules.ReportMainHooksPc98): pictures, music, the
+## two RMES lines (and their click), a click, the result list, the score screens, the
+## ending, the fatal boxes.
+class MainHooks extends Hooks:
+	func picture(_name: String, _mode: int) -> void:
+		pass
+
+	func music(_n: int) -> void:
+		pass
+
+	func lines(_a: int, _b: int) -> void:
+		pass
+
+	func result(_crews: Array) -> void:
+		pass
+
+	func score() -> void:
+		pass
+
+	func ending(_k: int) -> void:
+		pass
+
+	func box(_text: String) -> void:
+		pass
+
+	func wait() -> void:
+		pass
+
+
+const CLEAR := "CLEARINF.BIN"       # DS:0x5F9D "clearinf.bin"
+
+
+static func _crc_put(ds: PackedByteArray) -> void:
+	ds[0x5FCA] = 0
+	ds[0x5FCB] = 0
+	var r := Brief3.save_crc(ds.slice(0x5FAA, 0x5FCC))
+	ds[0x5FCA] = r >> 8
+	ds[0x5FCB] = r & 0xFF
+
+
+static func clear_flag(ds: PackedByteArray, disk: Dictionary) -> bool:
+	## main 0x1B3-0x273 (rules.report_clear_flag_pc98): clearinf.bin read to DS:0x5FAA (0x22
+	## B); missing or its CRC not 0: the blank (DS:0x5FCC's template, its CRC); the byte
+	## DS:0x5FB4 + DS:0x47DB = 1; written back with a new CRC. false (fault) on a file not
+	## 0x22 bytes long (fread's part read, not modelled).
+	if not disk.has(CLEAR):
+		_clear_blank(ds, disk)
+	var d: PackedByteArray = disk[CLEAR].data
+	if d.size() != 0x22:
+		fault = "clearinf.bin not 0x22 bytes long"
+		return false
+	for i in 0x22:
+		ds[0x5FAA + i] = d[i]
+	var r := Brief3.save_crc(ds.slice(0x5FAA, 0x5FCC))
+	ds[0x5FCA] = r >> 8
+	ds[0x5FCB] = r & 0xFF
+	if r != 0:
+		_clear_blank(ds, disk)
+	ds[(0x5FB4 + _g16(ds, 0x47DB)) & 0xFFFF] = 1
+	_crc_put(ds)
+	disk[CLEAR] = {"data": ds.slice(0x5FAA, 0x5FCC), "time": null, "date": null}
+	return true
+
+
+static func _clear_blank(ds: PackedByteArray, disk: Dictionary) -> void:
+	for i in 0x20:
+		ds[0x5FAA + i] = ds[0x5FCC + i]
+	_crc_put(ds)
+	disk[CLEAR] = {"data": ds.slice(0x5FAA, 0x5FCC), "time": null, "date": null}
+
+
+static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHooks, now: Array,
+		hdd := true) -> int:
+	## main 356:C (rules.report_main_pc98) on REPORT3's data segment: the exit code (0x80
+	## to BRIEFn, 0x81 to the shell), -1 for exit(1) (the fatal box shown), -2 where the
+	## original hangs or a case is not modelled (fault set).
+	fault = ""
+	var code := (_s8(arg & 0xFF) + 0x50) & 0xFFFF
+	ds[0x8F] = 0
+	if Brief3.save_read(ds, disk, Brief3.HANDOVER, BASE) != 0:
+		hooks.box("temp file data error.")
+		return -1
+	ds[0x8370] = 0
+	ds[0x8C] = 2
+	if ds[0x8A] != 1:
+		if ds[0x8A] != 2:
+			Brief3.save_write(ds, disk, Brief3.HANDOVER, now, BASE)
+			return 0x80
+		var won := code == 0x80 or code == 0x83
+		hooks.music(0xA if won else 0xB)
+		hooks.picture("single.gcp" if won else "gameover.gcp", -1)
+		hooks.wait()
+		hooks.result(counters(ds))
+		return 0x81
+	var r := advance(ds, code, false)
+	var msg: int = ds[0x8F] * 6
+	var shown := -1
+	if code == 0x80 or code == 0x83:
+		if hdd and not clear_flag(ds, disk):
+			return -2
+		ds[0x4793 + ds[0x8F]] = code & 0xFF
+		if r == 0:
+			msg += 0 if code == 0x80 else 2
+			hooks.music(0xA)
+			if ds[0x8F] > 2:
+				hooks.picture("M_CLR3.GCP", 2)
+			else:
+				hooks.picture("single.gcp", -1)
+			shown = msg
+	elif code == 0x82 and r == 0:
+		ds[0x4793 + ds[0x8F]] = 0x82
+		msg += 4
+		hooks.music(0xB)
+		hooks.picture("m_fail.gcp", -1)
+		shown = msg
+	if shown >= 0:
+		hooks.wait()
+		hooks.lines(0x20 + shown, 0x21 + shown)
+		hooks.result(counters(ds))
+	r = advance(ds, code, true)
+	if r == 0x80:
+		ds[0x8C] = 3
+		hooks.music(9)
+		hooks.score()
+		hooks.ending(0)
+		return 0x81
+	if r == 0x81:
+		hooks.music(0xB)
+		hooks.picture("gameover.gcp", -1)
+		hooks.wait()
+		return 0x81
+	hooks.picture("kabe0.gcp", -1)
+	if not next_mission(ds, hooks):
+		return -2
+	Brief3.save_write(ds, disk, Brief3.HANDOVER, now, BASE)
+	return 0x80

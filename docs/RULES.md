@@ -3638,6 +3638,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P15 | the move entries' map (TACTICS ovseg 0 0x41A via 0x751) | a negative AP: the box no longer holds the unit; its start cell is written outside the block | R (a negative AP) | no map: the move entry does nothing |
 | P17 | the secret shop's items row (TACTICS3 ovseg 2 0x1A2F via ovseg 7 0x249D) | a slot with a launcher fed from pocket 13–15 marks its 12‑word table past its end: 13 the unit's record pointer (the machine read from DS:0xD on), 14 the saved BP, 15 the return address (12 is the count, zeroed after: harmless) | N (needs the debug word's 0x20, never set; pocket numbers 0–11) | the mark skipped |
 | P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
+| P18 | the debrief's groups (REPORT3 main 0x46B, step 2) | a group whose count lists a member b71:2C1 cannot find (a unit whose +0xB is not its slot's number, a count above its members) is gone round for ever | N (a save the programs wrote keeps them in step) | that group left as it is |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
 return them), ids past the tables, `MAP_CHG.PCK` entries past its index, sites past the
@@ -4621,6 +4622,33 @@ kept or damaged, `verify_pc98_brief3.py handover` 1500 + 300 cases 0 bad; GDScri
 GDScript `Report3`, fixtures `adv_newgame` "report_*"). CONTROL runs it after a TACTICSn code
 with bit 0x80 but 0xC0 / 0x81, its one argument the byte code + 0xB0; main 356:C takes
 argv[1][0] + 0x50 back (no argument: returns 0).
+- *Main* 356:C (`report_main_pc98`, `report_clear_flag_pc98`, `Report3.main /
+  clear_flag`; run whole from 356:C with argc 2 on a stand-in disk, the screens stubbed and
+  recorded in order, `verify_pc98_report3.py main`; fixtures `adv_newgame` "report_main"):
+  - The code is argv[1]'s first byte (signed) + 0x50. The mission byte DS:0x8F = 0 and
+    SAVEDATA.TMP is read (not 0: the box "temp file data error.", exit 1). userdisk.id
+    must open (the port has no install disk: skipped, as TACTICSn's). DS:0x8370 = 0, DS:0x8C
+    = 1, RMES is loaded again (778:A: RMESn.SLD with n = (DS:0x47DB − 1) / 7 + 1, the
+    campaign mission word's part; the first load, before the save, has the static word 1:
+    RMES1.SLD), DS:0x8C = 2.
+  - The header's low byte not 1: 2 (One Shot) shows single.gcp for 0x80 / 0x83 (music 0xA)
+    or gameover.gcp (0xB), a click, the result list, and exits 0x81 **without writing the
+    save**; any other value writes it and exits 0x80.
+  - Else the advance is checked (356:1AC5 without advance), msg = mission × 6. Cleared
+    (0x80 / 0x83): on an HDD install (DS:0x5D50, the port's case) the clear flag, then the
+    result byte DS:0x4793 + mission = the code; unless it is game over: music 0xA,
+    single.gcp (missions 0–2) or M_CLR3.GCP (3), a click, the RMES lines 0x20 + msg and 0x21
+    + msg (+2 for 0x83), a click, the result list (356:185A). Failed (0x82) unless game
+    over: the result byte 0x82, music 0xB, m_fail.gcp, the lines + 4, the list. **Any other
+    code shows nothing and goes on.**
+  - Then the advance: the part's end (0x80) sets DS:0x8C = 3, music 9, the score screens
+    (c74:3) and the ending (c3d:3 with 0), exit 0x81; game over (0x81) music 0xB,
+    gameover.gcp, a click, exit 0x81; else kabe0.gcp, the pass below, the save written
+    (not 0: "Data write error.", exit 1), exit 0x80. **0xE0 is never returned.**
+  - *The clear flag*: clearinf.bin (0x22 B: "CLEAR FLAG", flags, a CRC word big-endian;
+    the saves' CRC) is read to DS:0x5FAA; missing, 356:1A6F writes the blank (DS:0x5FCC's
+    template) and it is read again; a CRC not 0: the blank. The byte DS:0x5FB4 + the
+    campaign mission word (unchecked) = 1, the file written back.
 - *The save* a09:561 / a09:375 is 154B:566 / 37A with the image at **DS:0x8A** (BRIEFn's
   less 0x92, as MAKEINIT's): `verify_pc98_report3.py saves` 1000 cases 0 bad, every read
   code met.
@@ -4640,6 +4668,47 @@ argv[1][0] + 0x50 back (no argument: returns 0).
   gets the counter +7 = 1 if it is crew 1 or 0x16, a wounded one (bit 1) = 1 if crew 0 or
   0x16; any other missing or wounded crew gets random(2) + 1. The generator ea7:C is
   TACTICSn's (R17) on the saved word DS:0x47DD. The list goes to the result screen 356:1B1C.
+- *The pass to the next mission* main 0x46B–0x173E (`report_next_pc98`, `report_drop_pc98`,
+  `Report3.next_mission / drop`; run from 0x46B on REPORT3's whole data segment with the
+  windows stubbed, `verify_pc98_report3.py next` 400 + 300 cases 0 bad, 83 of them the hang;
+  fixtures `adv_newgame` "report_next"; 20 of 21 planted bugs caught, the 21st (the rounds'
+  minimum read unsigned) unseen: no round's minimum reaches 0x80). It works on REPORT3's
+  data segment, not only the image: its record tables (machines DS:0x4842, launchers
+  0x4C22, rounds 0x5282), Borland's rand (DS:0x90F8, 1 at the start: srand is never called)
+  and a scratch DS:0x92CA. L = (DS:0x47DB − 1) % 7 + 1 (C) goes to DS:0x47DF.
+  1. *Unlocks*: every machine's stock DS:0xA6 + i is raised to its +0x1D (launchers DS:0xC6,
+     +0xF; rounds DS:0x126, +9), listed when +0x1C is 0 and +0x1E is L (launchers +0xE /
+     +0x10, rounds +8 / +0xA); crews with +4 = L and +2 = 0 are listed, their unit's +0xB =
+     the crew, +0x36 = 0. Each list shows when not empty.
+  2. *Groups 0–11 are emptied*: while a group's +5 is not 0, every slot not 0xFF is dropped
+     (b71:2C1, TACTICSn's drop: crews up to 0x1B found by the crew number go back to the
+     free list, units above 0x1B by the unit, given back only while the image's DS:0x8C is
+     0) and its unit loses bit 2. **A group whose count lists a member the drop cannot find
+     never empties: the original hangs (P18).**
+  3. *Crews out*: each crew with +4 ≤ L (L recomputed from DS:0x47DB for every crew) and +2
+     ≤ 2 still naming a group (+5, taken unchecked: up to 0xFE, past the 64 records) is
+     dropped from it; not found with +2 = 0: the box 解除できましぇーん (a crew step 2 did not
+     give back, its unit's +0xB naming another crew or a unit above 0x1B). The free
+     list's count is not bounded: **a give-back past DS:0x4754 + 0x8A writes over the
+     image's own words** (DS:0x47DB on: kept).
+  4. *Returns*: the missing or wounded crews (+7 not 0xFF) count +7 down; at 0, or **crews 0,
+     1 and 0x12 at once**, the message 負傷中の%sが全快、原隊へ復帰しました (bit 1) or 行方不明になって
+     いた%sが救出され、原隊へ復帰しました ("%s %s" of crew +0's names), bits 0–1 of +6 cleared and
+     the unit's weapon and ammo ids 0xFF.
+  5. *Units reset* (crews with +4 ≤ DS:0x47DF, +2 = 0): byte 0 loses bits 3–6, +1 = 0, +2 &=
+     0xF0. With bit 0 or 1 left: every id 0xFF, both bits cleared, the machine +0xC = 0xFF.
+     Else the weapons lose +0x10's bits 4–5; for each ammo slot j fed by a weapon (the first
+     k whose nibble is j) **slot k, the weapon's number, is refilled from its own round**
+     (the original's slip, kept: slot j keeps its count); then each weapon's magazine (its
+     nibble's slot, read past the 12 into the next unit too) moves to slot 6 + k, slots 0–5
+     emptied.
+  6. *Stock top-up* of the machines, launchers and rounds open by DS:0x47DF (+0x1C / +0xE /
+     +8 = 0, +0x1E / +0x10 / +0xA ≤ it): with n the stock plus the units holding it (crews
+     with +4 ≤ DS:0x47DF, +2 ≤ 2; 255 at most) and m the minimum (+0x1D / +0xF / +9, the
+     rounds' signed), m above n adds m, else rand() × m / 0x8000 + 1, at most 255 − stock;
+     then a count above 3 m gives the excess back.
+  7. Units 0–0xFD with a machine and bit 0 lose their ids and machine; DS:0x47E1 = 0, the
+     image's header word = 1.
 
 ### 6.4 Advanced's battle start (PC‑98: `TACTICSn` 1476:0)
 
