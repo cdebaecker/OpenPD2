@@ -76,6 +76,12 @@ func _init() -> void:
 			break
 	var far := Pd2World.hexdist(p0.x, p0.y, dest.x, dest.y) != 1
 	b.scripted = [-2, 0, dest] + ([true] if far else []) + [-2, -2, 0, true, true]
+	# the turn's end writes the autosave (F4E:36B, PD2REC_q.BIN on user://adv)
+	var auto := "user://adv/" + Turn.autosave_name_pc98(tw).get_string_from_ascii().to_upper()
+	var had := FileAccess.file_exists(auto)
+	var kept := FileAccess.get_file_as_bytes(auto) if had else PackedByteArray()
+	if had:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(auto))
 	b.adv_trace = []
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
@@ -110,6 +116,14 @@ func _init() -> void:
 	var c0 := [maxi(dest.x - 3, 1), maxi(dest.y - 4, 1)]   # (u0 stepped there)
 	var pic: bool = tr.has(["view", mini(c0[0], 0x3F), mini(c0[1], 0x3D)]) \
 			or tr.any(func(e): return e[0] == "panel" and e[1] != u0)
-	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved and pic
+	var saved := FileAccess.get_file_as_bytes(auto) if FileAccess.file_exists(auto) else PackedByteArray()
+	print("adv_battle_loop: the autosave %s, %d bytes" % [auto, saved.size()])
+	if had:
+		var f := FileAccess.open(auto, FileAccess.WRITE)
+		f.store_buffer(kept)
+		f.close()
+	elif FileAccess.file_exists(auto):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(auto))
+	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved and pic and saved.size() > 0
 	print("adv_battle_loop ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)

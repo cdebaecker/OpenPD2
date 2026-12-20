@@ -1977,8 +1977,7 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 	func system_menu() -> int:
 		if battle.adv_abort:
 			return 0xC0
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))
-		return 0
+		return battle.adv_system_menu()
 
 	func info(u: int) -> void:
 		# ovseg 10 0x957's windows, 5AC:159D's wait, then closed
@@ -2011,6 +2010,95 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		Flight.map_menu_pc98(w, hk)
 		Flight.refresh_panels(w)
 		battle.call_deferred("radar_hide")
+
+
+func adv_system_menu() -> int:
+	## TACTICSn's system menu (ovseg 2 0x165E; Brief3.tactics_menu_pc98) on the worker thread:
+	## its eight entries in Plus Dash's system menu window, BRIEFn's save lists and questions
+	## (AdvTacticsMenuHooks) on user://adv; then the debug word kept. Its code: 0, 0xC0 (a
+	## load of another campaign's save: the battle ends), 0x81 for "exit" (a load's CRC
+	## failure: MES 9 shown, exit(0x81)).
+	var hk := AdvTacticsMenuHooks.new()
+	hk.battle = self
+	hk.w = adv_tactics_w
+	var before := SaveFiles.adv_disk()
+	var disk := before.duplicate(true)
+	var r: Variant = Brief3.tactics_menu_pc98(adv_tactics_w, adv_tactics_ds, disk, hk, adv_tactics_debug,
+			GameData.adv_mission_raw(campaign), [0xFFFF, 1024, 1], SaveFiles.dos_now())
+	SaveFiles.adv_commit(before, disk)
+	if r == null:
+		call_deferred("say", "system menu: " + Brief3.save_fault)
+		return 0
+	adv_tactics_debug = int(r[1])
+	adv_tactics_w.adv_easy = adv_tactics_debug & 2 != 0
+	call_deferred("_adv_redraw")
+	if str(r[0]) == "exit":
+		return 0x81
+	return int(r[0])
+
+
+class AdvTacticsMenuHooks extends Brief3.MenuHooks:
+	## ovseg 2 0x165E's windows in the battle scene (worker thread): the menu (DS:0x8982's
+	## eight labels, as Plus Dash's DS:0x518224 .. in its system menu window), the options'
+	## questions (5AC:492: MES boxes), F4E's save / load rows (154B:812's window at (0x78,
+	## 0x70), 0x35 columns) and questions, the notes and lines; the load's map (ovseg 2 0x134
+	## on the mission's S / M / H as the start's), redo hook, panel reset and view.
+	var battle
+	var w: Pd2World
+
+	func menu() -> int:
+		var labels := []
+		for a in Title.SYSTEM_LABELS:
+			labels.append(SaveFiles.exe(a))
+		return battle.ask_select(432 + 0x48, battle.MAIN_H - 0xB6, labels, 8)
+
+	func box(mes: int) -> int:
+		return 1 if battle.ask_box(battle.msg(mes), true) else 0
+
+	func list(_kind: String, rows: Array) -> int:
+		var labels := []
+		for r in rows:
+			labels.append(battle._adv_save_text(r))
+		return battle.ask_select(0x78, 0x70, labels, 0x35)
+
+	func ask(text: PackedByteArray) -> int:
+		return 1 if battle.ask_box(battle._adv_save_text(text), true) else 0
+
+	func _text(t: Variant) -> String:
+		if t is Array and t.size() > 1 and str(t[0]) == "mes":
+			return battle.mes(int(t[1]))
+		if t is PackedByteArray:
+			return battle._adv_save_text(t)
+		return str(t)
+
+	func note(t: Variant) -> void:
+		battle.call_deferred("note_box", _text(t))
+
+	func line(t: Variant) -> void:
+		if t is Array and t.size() == 1 and str(t[0]) == "reload":
+			return                                  # (1145:7: the texts read again)
+		battle.call_deferred("say", _text(t))
+
+	func error(t: PackedByteArray) -> void:
+		battle.call_deferred("say", t.get_string_from_ascii())
+
+	func deselect() -> void:
+		Turn.panel_clear_pc98(Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks())
+
+	func map_load(_k: int) -> bool:
+		var doc = GameData.mission(battle.campaign, battle.adv_tactics_ds[0x143] - 1)
+		Turn.map_load_pc98(w, doc.S, doc.M, doc.H)
+		return true
+
+	func redo() -> int:
+		return battle.adv_tactics_hooks.redo() if battle.adv_tactics_hooks else 0
+
+	func mission_window() -> void:
+		battle.call_deferred("_adv_redraw")
+
+	func scroll(u: int) -> void:
+		Turn.center_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(),
+				w.sb(u, 9), w.sb(u, 0xA))
 
 
 class AdvAreaMapHooks extends Flight.AreaMapHooks:
@@ -2164,6 +2252,18 @@ class AdvStartHooks extends Turn.LoopHooks:
 		AiTurn.run_pc98(w, rng, ah, w.ds8(0x50ADF1), false, undefined, si)
 		if undefined.size():
 			print("AI turn: order left undefined for units ", undefined)
+
+	func autosave(name: PackedByteArray) -> void:
+		## F4E:36B on user://adv: the battle's image (TACTICSn's DS, the world's parts put in)
+		## written as a save under the name (PD2REC_q.BIN; DOS's names are upper case)
+		if battle == null:
+			return
+		var ds: PackedByteArray = battle.adv_tactics_ds
+		Brief3.tactics_image_put(w, ds)
+		var before := SaveFiles.adv_disk()
+		var disk := before.duplicate(true)
+		Brief3.tactics_save(ds, disk, SaveFiles.dos_now(), name.get_string_from_ascii().to_upper())
+		SaveFiles.adv_commit(before, disk)
 
 	func state(slot: int, mode: int) -> int:
 		## ovseg 2 0x14F7 on user://adv: the KEMURI state file (the read's errors on TACTICS'
