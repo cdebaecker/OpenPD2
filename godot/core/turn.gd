@@ -1090,6 +1090,19 @@ static func _info_rank_pc98(w: Pd2World, c: int, f: int, k: int) -> int:
 		return 0
 	return (t[0] - w.mem8(0x506B34 + 13 * rec + k)) & 0xFF
 
+## TACTICS3 ovseg 18 0xDFC(text, 0) (rules.message_window_pc98; Plus Dash 0x4DD390): the
+## message window without choices: ["open", 0x98, 0x90, 40, 5] (5AC:954, 16 px lines),
+## ["text", text], ["text", "@"] (DS:0x913B: a click) unless the text ends with a one-byte
+## '@' (in the decoded text: ends with "@"), ["close"]; the game returns -2.
+static func message_window_pc98(text: String) -> Array:
+	var x := ((0x50 - (0x28 + 2)) / 2) * 8
+	var out := [["open", x, 0x90, 0x28, 5], ["text", text]]
+	if not text.ends_with("@"):
+		out.append(["text", "@"])
+	out.append(["close"])
+	return out
+
+
 
 ## rules.info_window_pc98: ovseg 10 0x957's three windows for unit u: [picture entry, WMES
 ## 0x1E2's arguments, 0x1E3's] (names as ["given" / "family" / "machine", index]); null

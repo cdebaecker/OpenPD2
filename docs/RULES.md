@@ -5088,7 +5088,14 @@ buttons; it scrolls the view itself and turns a map click into a hex). Its jump 
 - 0xD: the unit list (ovseg 1 0x344, below); 0xE: ovseg 6 0x1544. These four return 0 when
   the end code (DS:0x48F3, the block's +0xF2) is set after them; no other command looks.
 - 0xF: ovseg 18 0x186, then res 144E:21D. 0x12: ovseg 7 0x2235 (search / conceal all, below). 0x14: the operation's
-  briefing (WMES 0x1A2) in ovseg 18 0xDFC's text window.
+  briefing (WMES 0x1A2, through 3E0:3) in ovseg 18 0xDFC's message window (`message_window_pc98`,
+  emulated: `verify_pc98_p3 msgwin` 500 / 0; fixtures `adv_start` "msg_window"; planted bugs
+  3 / 3). 0xDFC(text, 0), no choices: a framed window 5AC:954(1, x, 0x90, 40, 5, 0x10, 1),
+  x = (0x50 − 42) / 2 × 8 = 0x98 (with choices 40 + their width + 4 in place of 42, and
+  5AC:A61's list beside it), filled with DS:0x5E17's pattern; the text printed (45D:D), then
+  "@" (DS:0x913B: the printer's click) unless the text's last character is a one-byte '@'
+  (a Shift-JIS pair ending in 0x40 does not count), closed (45D:62D); it returns −2. Plus
+  Dash's 0x4DD390 is the same window with 12 px lines.
 - 0x10 / 0x11 / 0x13: a yes / no box (5AC:492) on WMES 0x1DE "withdraw from the
   battlefield", 0x1DF "quit the game" (default no) and 0x1E0 "end the turn" (default yes);
   yes returns 0x82, 0x81 and 0 (the turn's end).

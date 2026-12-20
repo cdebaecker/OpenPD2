@@ -2264,7 +2264,8 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		return 1 if battle.ask_box(battle.msg(mes), default == 1, 1 if mes == 0x1E0 else 0) else 0
 
 	func briefing() -> void:
-		battle.ask_choice(battle.msg(0x1A2), [[battle.ui("UI_OK"), 0]], 0)
+		# ovseg 18 0xDFC(3E0:3(WMES 0x1A2), 0): the mission's summary in the message window
+		battle.ask_message(battle.msg(0x1A2))
 
 	func system_menu() -> int:
 		if battle.adv_abort:
@@ -8279,6 +8280,51 @@ func ask_box(text: String, default: bool, kind := 0) -> bool:
 	var l: Array = BOX_LABELS[kind]
 	return ask_choice(text, [[GameData.exe_text(campaign, l[0]), true], [GameData.exe_text(campaign, l[1]), false]],
 			default, "box")
+
+
+func ask_message(text: String) -> void:
+	## TACTICS3 ovseg 18 0xDFC(text, 0) on a worker thread (Turn.message_window_pc98): the
+	## window until its '@' is clicked. scripted: one answer taken; auto_react: not shown.
+	if not scripted.is_empty():
+		scripted.pop_front()
+		return
+	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return
+	call_deferred("_open_message", text)
+	waiting_on = "_open_message"
+	react_sem.wait()
+	waiting_on = ""
+
+
+func _open_message(text: String) -> void:
+	## the window in Plus Dash's frames (40 x 5 at (0x98, 0x90), 16 px lines), a translated
+	## text fitted to its 40 columns; the printer waits at the '@'
+	var hold: Control = null
+	var tw: GameWindow = null
+	for e in Turn.message_window_pc98(text):
+		match str(e[0]):
+			"open":
+				hold = Control.new()
+				hold.size = Vector2(MAIN_W, MAIN_H)
+				hold.mouse_filter = Control.MOUSE_FILTER_STOP
+				tw = GameWindow.text_window(int(e[1]), int(e[2]), int(e[3]), int(e[4]), 1)
+				tw.role = "message"
+				tw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				hold.add_child(tw)
+				var gw := tw
+				hold.gui_input.connect(func(ev: InputEvent):
+					if ev is InputEventMouseButton and ev.pressed:
+						gw.outside(ev.button_index))
+				_win_root().add_child(hold)
+			"text":
+				var t: String = e[1]
+				if GameWindow.translated(t):
+					t = GameWindow.fit(t, 0x28)
+				await tw.print_text(t)
+			"close":
+				if is_instance_valid(hold):
+					hold.queue_free()
+	_answer_reaction(0)
 
 
 func ask_choice(text: String, options: Array, default: Variant, kind := "list") -> Variant:
