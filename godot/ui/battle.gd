@@ -402,6 +402,9 @@ func _ready_adv(carried: Dictionary) -> void:
 	script_no = 0
 	_battle_hooks()
 	_build_hud()                    # (the windows' root; no map: BRIEFn's world has no terrain)
+	if carried.get("adv_tactics", false):
+		_adv_tactics_run(SaveFiles.adv_disk())     # (REPORTn's 0xE0: TACTICSn with no briefing)
+		return
 	_adv_plan_begin()
 
 
@@ -756,6 +759,11 @@ func _adv_to_tactics(ret: int) -> void:
 	Brief3.handover(ds, disk, ret, SaveFiles.dos_now())
 	Brief3.ds_apply(w, ds)
 	SaveFiles.adv_commit(before, disk)
+	_adv_tactics_run(disk)
+
+
+func _adv_tactics_run(disk: Dictionary) -> void:
+	## TACTICSn's main on the disk's SAVEDATA.TMP: its load, the battle's start, the turn loop
 	adv_tactics_ds = GameData.adv_tactics_ds(campaign)
 	if not adv_tactics_ds.is_empty():
 		Brief3.tactics_load(adv_tactics_ds, disk)
@@ -949,7 +957,7 @@ class AdvReportHooks extends Report3.MainHooks:
 	func note(text: PackedByteArray) -> void:
 		log.append(["note", text])
 		texts.append(["note", text])
-		screens.append(["adv_box", [0x825B, [], true]])
+		screens.append(["adv_box", [Report3.addr(0x825B), [], true]])
 
 	func returned(kind: String, crew: int) -> void:
 		## (the name's pointers as the data segment holds them then: crew +0's entries)
@@ -957,7 +965,7 @@ class AdvReportHooks extends Report3.MainHooks:
 		var n := ds[0x186 + 16 * crew]
 		n = n - 256 if n >= 128 else n
 		var p := func(a: int) -> int: return ds[a & 0xFFFF] | ds[(a + 1) & 0xFFFF] << 8
-		screens.append(["adv_box", [0x8274 if kind == "wounded" else 0x8299,
+		screens.append(["adv_box", [Report3.addr(0x8274 if kind == "wounded" else 0x8299),
 			[p.call(0x56A2 + 2 * n), p.call(0x56EE + 2 * n)], false]])
 
 	func picture(name: String, mode: int) -> void:
@@ -971,11 +979,18 @@ class AdvReportHooks extends Report3.MainHooks:
 	func music(n: int) -> void:
 		screens.append(["music", n])
 
-	func lines(a: int, b: int) -> void:
+	func lines(a: int, b := -1) -> void:
 		for i in range(screens.size() - 1, -1, -1):
 			if screens[i][0] == "adv_picture":
-				screens[i][1][2] = [a, b]
+				screens[i][1][2] = [a] if b < 0 else [a, b]
 				break
+
+	func grph() -> bool:
+		## REPORT2's look at the PC-98 key status byte 0:0538 (8: GRPH held, not SHIFT / CAPS /
+		## KANA / CTRL): Alt alone, as the report starts (the original looks after the result
+		## screens' click; the port's main runs before its screens are shown)
+		return Input.is_key_pressed(KEY_ALT) and not Input.is_key_pressed(KEY_SHIFT) \
+				and not Input.is_key_pressed(KEY_CTRL)
 
 	func result(crews: Array) -> void:
 		screens.append(["adv_cards", Report3.cards(ds, crews.size(), crews)])
@@ -993,11 +1008,12 @@ class AdvReportHooks extends Report3.MainHooks:
 
 
 func _adv_report(code: int) -> void:
-	## REPORTn (Report3.main) on SAVEDATA.TMP in user://adv, as an HDD install (clearinf.bin
-	## kept there too); its exit: 0x80 BRIEFn again, 0x81 (game over, the part's end, One
-	## Shot) and exit(1) the shell. 0xE0 (straight back to TACTICSn) is never returned.
-	var ds := GameData.adv_report_ds(campaign) if campaign == "adv3" else PackedByteArray()
-	if ds.is_empty():                     # (REPORT.EXE / REPORT2.EXE are other builds, not read)
+	## REPORTn (Report3.main, the part's) on SAVEDATA.TMP in user://adv, as an HDD install
+	## (clearinf.bin kept there too); its exit: 0x80 BRIEFn again, 0x81 (game over, the part's
+	## end, One Shot) and exit(1) the shell, 0xE0 (REPORT2's mission 6 cleared) TACTICSn again.
+	var part := int(campaign.trim_prefix("adv"))
+	var ds := GameData.adv_report_ds(campaign)
+	if ds.is_empty():
 		show_line(ui("UI_ADV_NO_REPORT"), true)
 		after_lines(_to_title)
 		return
@@ -1007,7 +1023,7 @@ func _adv_report(code: int) -> void:
 	hk.ds = ds
 	hk.play_safe = true
 	var now := SaveFiles.dos_now()
-	var r := Report3.main(ds, disk, (code + 0xB0) & 0xFF, hk, now, true)
+	var r := Report3.main(ds, disk, (code + 0xB0) & 0xFF, hk, now, true, part)
 	for nm in disk:                       # (files closed without setftime: DOS's clock)
 		if disk[nm].time == null:
 			disk[nm].time = (int(now[2]) / 2) | int(now[1]) << 5 | int(now[0]) << 11
@@ -1036,7 +1052,25 @@ func _adv_report(code: int) -> void:
 							else ui("UI_ADV_REPORT_NOTE"), true)
 	if r == -2:
 		show_line(Report3.fault, true)
-	after_lines(_adv_to_brief if r == 0x80 else _to_title)
+	after_lines(_adv_to_brief if r == 0x80 else (_adv_to_battle if r == 0xE0 else _to_title))
+
+
+func _adv_to_battle() -> void:
+	## CONTROL's 0xE0 from REPORTn: TACTICSn again, no briefing; its main reads SAVEDATA.TMP
+	## (Brief3.tactics_load) as after BRIEFn's hand-over: a new scene that starts there.
+	var scene := (load("res://ui/battle.tscn") as PackedScene).instantiate()
+	scene.campaign = campaign
+	var got := GameData.adv_brief3_world_from_disk(int(campaign.trim_prefix("adv")), SaveFiles.adv_disk())
+	if got[0] == null:
+		show_line(ui("UI_TITLE_FAULT") % ("adv_brief3_world_from_disk " + str(got[1])), true)
+		after_lines(_to_title)
+		return
+	var bw: Pd2World = got[0]
+	scene.mission_index = bw.mem8(0x50663D) - 1          # (the image's mission byte)
+	scene.title_carry = {"adv_world": bw, "adv_tactics": true}
+	get_tree().root.add_child(scene)
+	get_tree().current_scene = scene
+	queue_free()
 
 
 func _adv_to_brief() -> void:

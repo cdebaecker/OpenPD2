@@ -543,7 +543,7 @@ func _adv_cards(ops: Array) -> void:
 			"fade":
 				await _fade(int(op[1]) / 100.0)
 			"picture":
-				if int(op[1]) == 0x8307:            # kabe0.gcp at (0, 0)
+				if int(op[1]) == Report3.addr(0x8307):      # kabe0.gcp at (0, 0)
 					_clear_windows()
 					var b := _bright
 					_picture("kabe0", 0)
@@ -729,7 +729,7 @@ func adv_rows(ds: PackedByteArray, kind: String, idx: Array) -> Array:
 	var ptr := func(a: int) -> int: return ds[a] | ds[a + 1] << 8
 	var tx := func(a: int) -> PackedByteArray:
 		var t := ""
-		if kind == "crews" and a == 0x81A0:
+		if kind == "crews" and a == Report3.addr(0x81A0):
 			t = ""
 		else:
 			t = "\uFFFF"
@@ -816,10 +816,10 @@ func _adv_list(data: Array) -> void:
 	var L: Array = Report3.LISTS[kind]
 	await _adv_kabe()
 	await _fade(1.0)
-	await _adv_title(GameData.report_text(battle.campaign, int(L[0])), false)
+	await _adv_title(GameData.report_text(battle.campaign, Report3.addr(int(L[0]))), false)
 	var hd := _adv_window(int(L[2]), int(L[3]), int(L[4]), int(L[5]))
 	hd.waits = false
-	hd.print_text(GameData.report_text(battle.campaign, int(L[1])).replace("\r", "\n"))
+	hd.print_text(GameData.report_text(battle.campaign, Report3.addr(int(L[1]))).replace("\r", "\n"))
 	var rows := adv_rows(data[2], kind, data[1])
 	var gw := GameWindow.select_window(int(L[2]), 0x80, int(L[4]), 0, 0, rows, int(L[4]), [], true)
 	gw.blink_ms = 50

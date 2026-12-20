@@ -9,6 +9,34 @@ const BASE := 0x8A                  # REPORT3's image: DS:0x8A .. 0x4841
 const MISSION := 5                  # +5 (REPORT3 DS:0x8F, BRIEFn DS:0x121): the part's mission, 1-3
 const CAMPAIGN := 0x4751            # +0x4751 (DS:0x47DB / BRIEFn 0x486D): the campaign mission word
 
+## REPORT.EXE (part 1) and REPORT2.EXE (part 2) are REPORT3's build with their own main and
+## data (rules.REPORT_DS_SHIFTS): REPORT3's DS address from [start, shift] on (shift null:
+## their own data, not mapped). The functions here take REPORT3's addresses through addr().
+const SHIFTS := {1: [[0, 0], [0x5D50, 18], [0x5FF0, null], [0x7F09, 438], [0x7F73, 427], [0x7FAE, 439],
+		[0x8370, 440]], 2: [[0, 0], [0x7F15, 6], [0x7F73, -5], [0x8370, -4]], 3: [[0, 0]]}
+static var part := 3                # the REPORTn modelled (main sets it)
+
+
+static func addr(a: int, p := -1) -> int:
+	## REPORT3's DS address a in REPORTn's (n = p, default part); -1 where n has its own data
+	var sh: Variant = null
+	for e in SHIFTS[part if p < 0 else p]:
+		if a >= int(e[0]):
+			sh = e[1]
+	return -1 if sh == null else (a + int(sh)) & 0xFFFF
+
+
+static func addr3(a: int, p := -1) -> int:
+	## REPORTn's DS address a as REPORT3's (addr's inverse; -1 if none)
+	var t: Array = SHIFTS[part if p < 0 else p]
+	for i in t.size():
+		if t[i][1] == null:
+			continue
+		var b: int = a - int(t[i][1])
+		if b >= int(t[i][0]) and (i + 1 == t.size() or b < int(t[i + 1][0])):
+			return b
+	return -1
+
 
 static func save_read(ds: PackedByteArray, disk: Dictionary, name := Brief3.HANDOVER) -> int:
 	## a09:561: as Brief3.save_read, the image at BASE.
@@ -21,13 +49,51 @@ static func save_write(ds: PackedByteArray, disk: Dictionary, now: Array, name :
 
 
 static func advance(ds: PackedByteArray, code: int, adv: bool, base := BASE) -> int:
-	## 356:1AC5(code, advance) (rules.report_advance_pc98): the part's mission number at 2 or
-	## more (unsigned byte) with code 0x82 (failed): 0x81, game over. Else without adv: 0.
-	## With adv: the number goes up by one (a byte); from 3: 0x80, the part's end (the
-	## campaign word stays); else the campaign word = the new number + 0xE, and 0. A failed
-	## mission 1 goes on to mission 2.
+	## REPORTn's advance (rules.report_advance_pc98), by part. REPORT3 356:1AC5: the part's
+	## mission number at 2 or more (unsigned byte) with code 0x82 (failed): 0x81, game over.
+	## Else without adv: 0. With adv: the number goes up by one (a byte); from 3: 0x80, the
+	## part's end (the campaign word stays); else the campaign word = the new number + 0xE,
+	## and 0. A failed mission 1 goes on to mission 2. REPORT2 356:1BBA: without adv 0; with
+	## it mission 6 and 0x82: 0x81; mission 7: 0x80 for 0x80 / 0x83, else 0x81; mission 2 and
+	## 0x82: + 2, else + 1; the word = the mission + 7, 0. REPORT 356:1B14, the part's
+	## branches (from mission 3): without adv 0x81 for 0x82 at missions 2, 5, 7, else 0; with
+	## it 1: 0x82 5, else 4 if mission 3's result byte is 0x80, else 6; 2: 0x82 0x81, else 5;
+	## 3: 0x82 2, else 1; 4 and 6: 7; 5 and 7: 0x82 0x81, else 0x80; others no change; then
+	## the word = the mission.
 	var m := base + MISSION
-	if ds[m] >= 2 and code & 0xFFFF == 0x82:
+	code &= 0xFFFF
+	if part == 2:
+		if not adv:
+			return 0
+		if ds[m] == 6 and code == 0x82:
+			return 0x81
+		if ds[m] == 7:
+			return 0x80 if code == 0x80 or code == 0x83 else 0x81
+		ds[m] = (ds[m] + (2 if ds[m] == 2 and code == 0x82 else 1)) & 0xFF
+		_p16(ds, base + CAMPAIGN, ds[m] + 7)
+		return 0
+	if part == 1:
+		var mis: int = ds[m]
+		if not adv:
+			return 0x81 if (mis == 2 or mis == 5 or mis == 7) and code == 0x82 else 0
+		var r := 0
+		match mis:
+			1:
+				ds[m] = 5 if code == 0x82 else (4 if ds[base + 0x470C] == 0x80 else 6)
+			2:
+				if code == 0x82:
+					r = 0x81
+				else:
+					ds[m] = 5
+			3:
+				ds[m] = 2 if code == 0x82 else 1
+			4, 6:
+				ds[m] = 7
+			5, 7:
+				r = 0x81 if code == 0x82 else 0x80
+		_p16(ds, base + CAMPAIGN, ds[m])
+		return r
+	if ds[m] >= 2 and code == 0x82:
 		return 0x81
 	if not adv:
 		return 0
@@ -35,9 +101,7 @@ static func advance(ds: PackedByteArray, code: int, adv: bool, base := BASE) -> 
 	ds[m] = (old + 1) & 0xFF
 	if old == 3:
 		return 0x80
-	var v: int = ds[m] + 0xE
-	ds[base + CAMPAIGN] = v & 0xFF
-	ds[base + CAMPAIGN + 1] = v >> 8
+	_p16(ds, base + CAMPAIGN, ds[m] + 0xE)
 	return 0
 
 
@@ -117,8 +181,9 @@ static func _cmod(a: int, b: int) -> int:
 	return -r if a < 0 else r
 
 
-static func rand(ds: PackedByteArray, at := 0x90F8) -> int:
+static func rand(ds: PackedByteArray, at := -1) -> int:
 	## Borland C++'s rand (0:94F) on the dword DS:0x90F8 (1 at the start).
+	at = addr(0x90F8) if at < 0 else at
 	var v := ds[at] | ds[at + 1] << 8 | ds[at + 2] << 16 | ds[at + 3] << 24
 	v = (v * 0x15A4E35 + 1) & 0xFFFFFFFF
 	for i in 4:
@@ -274,8 +339,9 @@ static func next_mission(ds: PackedByteArray, hooks: Hooks) -> bool:
 					# (the original's slip: slot k, the weapon's number, is refilled, not j)
 					ds[u + 0x1C + 2 * k] = ds[(0x5282 + 0xB * _s8(ds[u + 0x1B + 2 * k])) & 0xFFFF] & 0x3F
 					break
+		var T := addr(0x92CA)
 		for k in 6:
-			var t := 0x92CA + 2 * k
+			var t := T + 2 * k
 			if ds[u + 0xF + 2 * k] != 0xFF:
 				var nib: int = ds[u + 0x10 + 2 * k] & 0xF
 				ds[t] = ds[u + 0x1B + 2 * nib]
@@ -285,8 +351,8 @@ static func next_mission(ds: PackedByteArray, hooks: Hooks) -> bool:
 				ds[t] = 0xFF
 				ds[t + 1] &= 0xC0
 		for k in 6:
-			ds[u + 0x1B + 2 * (6 + k)] = ds[0x92CA + 2 * k]
-			ds[u + 0x1C + 2 * (6 + k)] = ds[0x92CB + 2 * k] & 0x3F
+			ds[u + 0x1B + 2 * (6 + k)] = ds[T + 2 * k]
+			ds[u + 0x1C + 2 * (6 + k)] = ds[T + 1 + 2 * k] & 0x3F
 			ds[u + 0x1B + 2 * k] = 0xFF
 			ds[u + 0x1C + 2 * k] = 0
 	for t in [[0x4842, 0x1F, 32, 0x1D, 0x1C, 0x1E, 0xA6, 0xC, 1, false],
@@ -323,8 +389,9 @@ static func next_mission(ds: PackedByteArray, hooks: Hooks) -> bool:
 
 
 ## main's screens on top of the pass's (rules.ReportMainHooksPc98): pictures, music, the
-## two RMES lines (and their click), a click, the result list, the score screens, the
-## ending, the fatal boxes.
+## RMES lines (two; REPORT's game over one, b -1) and their click, a click, the result
+## list, the score screens, the ending, the fatal boxes; grph(): REPORT2's look at the PC-98
+## key status byte 0:0538 (8: GRPH held alone).
 class MainHooks extends Hooks:
 	func picture(_name: String, _mode: int) -> void:
 		pass
@@ -332,7 +399,7 @@ class MainHooks extends Hooks:
 	func music(_n: int) -> void:
 		pass
 
-	func lines(_a: int, _b: int) -> void:
+	func lines(_a: int, _b := -1) -> void:
 		pass
 
 	func result(_crews: Array) -> void:
@@ -350,47 +417,78 @@ class MainHooks extends Hooks:
 	func wait() -> void:
 		pass
 
+	func grph() -> bool:
+		return false
+
 
 const CLEAR := "CLEARINF.BIN"       # DS:0x5F9D "clearinf.bin"
 
 
 static func _crc_put(ds: PackedByteArray) -> void:
-	ds[0x5FCA] = 0
-	ds[0x5FCB] = 0
-	var r := Brief3.save_crc(ds.slice(0x5FAA, 0x5FCC))
-	ds[0x5FCA] = r >> 8
-	ds[0x5FCB] = r & 0xFF
+	var f := addr(0x5FAA)
+	ds[f + 0x20] = 0
+	ds[f + 0x21] = 0
+	var r := Brief3.save_crc(ds.slice(f, f + 0x22))
+	ds[f + 0x20] = r >> 8
+	ds[f + 0x21] = r & 0xFF
 
 
-static func clear_flag(ds: PackedByteArray, disk: Dictionary) -> bool:
-	## main 0x1B3-0x273 (rules.report_clear_flag_pc98): clearinf.bin read to DS:0x5FAA (0x22
-	## B); missing or its CRC not 0: the blank (DS:0x5FCC's template, its CRC); the byte
-	## DS:0x5FB4 + DS:0x47DB = 1; written back with a new CRC. false (fault) on a file not
-	## 0x22 bytes long (fread's part read, not modelled).
+static func _clear_read(ds: PackedByteArray, disk: Dictionary) -> int:
+	## clearinf.bin to DS:0x5FAA (0x22 B; the blank written first when missing), the CRC put:
+	## the CRC (0 sound), -1 (fault) on a file not 0x22 bytes long (fread's part read)
+	var f := addr(0x5FAA)
 	if not disk.has(CLEAR):
 		_clear_blank(ds, disk)
 	var d: PackedByteArray = disk[CLEAR].data
 	if d.size() != 0x22:
 		fault = "clearinf.bin not 0x22 bytes long"
-		return false
+		return -1
 	for i in 0x22:
-		ds[0x5FAA + i] = d[i]
-	var r := Brief3.save_crc(ds.slice(0x5FAA, 0x5FCC))
-	ds[0x5FCA] = r >> 8
-	ds[0x5FCB] = r & 0xFF
+		ds[f + i] = d[i]
+	var r := Brief3.save_crc(ds.slice(f, f + 0x22))
+	ds[f + 0x20] = r >> 8
+	ds[f + 0x21] = r & 0xFF
+	return r
+
+
+static func clear_flag(ds: PackedByteArray, disk: Dictionary) -> bool:
+	## main 0x1B3-0x273 (rules.report_clear_flag_pc98): clearinf.bin read to DS:0x5FAA (0x22
+	## B); missing or its CRC not 0: the blank (DS:0x5FCC's template, its CRC); the byte
+	## DS:0x5FB4 + the index = 1 (REPORT3 / REPORT2: the word DS:0x47DB; REPORT: the mission
+	## byte DS:0x8F); written back with a new CRC. false (fault) on a file not 0x22 bytes long.
+	var r := _clear_read(ds, disk)
+	if r < 0:
+		return false
 	if r != 0:
 		_clear_blank(ds, disk)
-	ds[(0x5FB4 + _g16(ds, 0x47DB)) & 0xFFFF] = 1
+	var f := addr(0x5FAA)
+	ds[(f + 0xA + (ds[0x8F] if part == 1 else _g16(ds, 0x47DB))) & 0xFFFF] = 1
 	_crc_put(ds)
-	disk[CLEAR] = {"data": ds.slice(0x5FAA, 0x5FCC), "time": null, "date": null}
+	disk[CLEAR] = {"data": ds.slice(f, f + 0x22), "time": null, "date": null}
 	return true
 
 
 static func _clear_blank(ds: PackedByteArray, disk: Dictionary) -> void:
+	var f := addr(0x5FAA)
+	var t := addr(0x5FCC)
 	for i in 0x20:
-		ds[0x5FAA + i] = ds[0x5FCC + i]
+		ds[f + i] = ds[t + i]
 	_crc_put(ds)
-	disk[CLEAR] = {"data": ds.slice(0x5FAA, 0x5FCC), "time": null, "date": null}
+	disk[CLEAR] = {"data": ds.slice(f, f + 0x22), "time": null, "date": null}
+
+
+static func view_ending(ds: PackedByteArray, disk: Dictionary, hooks: MainHooks) -> int:
+	## REPORT2 main 0xBF-0x13A, the code 0x84 (the title's ViewEnding; rules.
+	## report_view_ending_pc98): clearinf.bin read (the blank written when missing); its CRC
+	## not 0: 0x81; else music 9, the ending (1), 0x81. -2 (fault) on a file of another size.
+	var r := _clear_read(ds, disk)
+	if r < 0:
+		return -2
+	if r != 0:
+		return 0x81
+	hooks.music(9)
+	hooks.ending(1)
+	return 0x81
 
 
 ## the C string at DS a (the save's name DS:0x5D92, "SAVEDATA.TMP": read at the read and the
@@ -405,21 +503,31 @@ static func ds_cstr(ds: PackedByteArray, a: int) -> String:
 
 
 static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHooks, now: Array,
-		hdd := true) -> int:
-	## main 356:C (rules.report_main_pc98) on REPORT3's data segment: the exit code (0x80
-	## to BRIEFn, 0x81 to the shell), -1 for exit(1) (the fatal box shown), -2 where the
-	## original hangs or a case is not modelled (fault set).
+		hdd := true, p := 3) -> int:
+	## REPORTn main 356:C (rules.report_main_pc98; n = p, set as part) on its data segment:
+	## the exit code (0x80 to BRIEFn, 0x81 to the shell, 0xE0 REPORT2's to TACTICS2), -1 for
+	## exit(1) (the fatal box shown), -2 where the original hangs or a case is not modelled
+	## (fault set). REPORT2: the code 0x84 shows the ending (view_ending); mission 6 cleared
+	## goes straight on to mission 7's battle (0xE0, no screens); M_CLR2.GCP's entry by the
+	## byte DS:0x5DCD + mission; the list below mission 7, the failed screens below 6; the
+	## end, or GRPH held, the ending (1) (the score screens for the end only). REPORT: the
+	## clear flag by the mission byte; M_CLR1.GCP as REPORT2's; the game over below mission
+	## 7 adds the RMES line 0x24 + msg.
+	part = p
 	fault = ""
 	var code := (_s8(arg & 0xFF) + 0x50) & 0xFFFF
 	ds[0x8F] = 0
-	if Brief3.save_read(ds, disk, ds_cstr(ds, 0x5D92), BASE) != 0:
+	if part == 2 and code == 0x84:
+		return view_ending(ds, disk, hooks)
+	var name := ds_cstr(ds, addr(0x5D92))
+	if Brief3.save_read(ds, disk, name, BASE) != 0:
 		hooks.box("temp file data error.")
 		return -1
-	ds[0x8370] = 0
+	ds[addr(0x8370)] = 0
 	ds[0x8C] = 2
 	if ds[0x8A] != 1:
 		if ds[0x8A] != 2:
-			Brief3.save_write(ds, disk, ds_cstr(ds, 0x5D92), now, BASE)
+			Brief3.save_write(ds, disk, ds_cstr(ds, addr(0x5D92)), now, BASE)
 			return 0x80
 		var won := code == 0x80 or code == 0x83
 		hooks.music(0xA if won else 0xB)
@@ -428,31 +536,51 @@ static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHoo
 		hooks.result(counters(ds))
 		return 0x81
 	var r := advance(ds, code, false)
-	var msg: int = ds[0x8F] * 6
+	var m: int = ds[0x8F]
+	var msg := m * 6
 	var shown := -1
+	var listed := true
 	if code == 0x80 or code == 0x83:
 		if hdd and not clear_flag(ds, disk):
 			return -2
-		ds[0x4793 + ds[0x8F]] = code & 0xFF
+		ds[0x4793 + m] = code & 0xFF
 		if r == 0:
+			if part == 2 and m == 6:
+				ds[0x479B] &= 0xFE
+				advance(ds, code, true)
+				_p16(ds, 0x47DF, _cmod(_s16((_g16(ds, 0x47DB) - 1) & 0xFFFF), 7) + 1)
+				ds[0x47E1] = 0
+				Brief3.save_write(ds, disk, ds_cstr(ds, addr(0x5D92)), now, BASE)
+				return 0xE0
 			msg += 0 if code == 0x80 else 2
 			hooks.music(0xA)
-			if ds[0x8F] > 2:
+			if part != 3:
+				hooks.picture("M_CLR%d.GCP" % part, _s16((ds[(addr(0x5DCD) + m) & 0xFFFF] - 1) & 0xFFFF))
+			elif m > 2:
 				hooks.picture("M_CLR3.GCP", 2)
 			else:
 				hooks.picture("single.gcp", -1)
 			shown = msg
+			listed = part != 2 or m < 7
 	elif code == 0x82 and r == 0:
-		ds[0x4793 + ds[0x8F]] = 0x82
-		msg += 4
-		hooks.music(0xB)
-		hooks.picture("m_fail.gcp", -1)
-		shown = msg
+		ds[0x4793 + m] = 0x82
+		if part != 2 or m < 6:
+			msg += 4
+			hooks.music(0xB)
+			hooks.picture("m_fail.gcp", -1)
+			shown = msg
 	if shown >= 0:
 		hooks.wait()
 		hooks.lines(0x20 + shown, 0x21 + shown)
-		hooks.result(counters(ds))
+		if listed:
+			hooks.result(counters(ds))
 	r = advance(ds, code, true)
+	if part == 2 and (r == 0x80 or hooks.grph()):
+		if r == 0x80:
+			hooks.music(9)
+			hooks.score()
+		hooks.ending(1)
+		return 0x81
 	if r == 0x80:
 		ds[0x8C] = 3
 		hooks.music(9)
@@ -463,11 +591,13 @@ static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHoo
 		hooks.music(0xB)
 		hooks.picture("gameover.gcp", -1)
 		hooks.wait()
+		if part == 1 and ds[0x8F] != 7:
+			hooks.lines(0x24 + msg)
 		return 0x81
 	hooks.picture("kabe0.gcp", -1)
 	if not next_mission(ds, hooks):
 		return -2
-	Brief3.save_write(ds, disk, ds_cstr(ds, 0x5D92), now, BASE)
+	Brief3.save_write(ds, disk, ds_cstr(ds, addr(0x5D92)), now, BASE)
 	return 0x80
 
 
@@ -511,7 +641,7 @@ static func rows(ds: PackedByteArray, kind: String, idx: Array, text := Callable
 				var a := _s8(b.call(L + 0xA))
 				var A: int = 0x5282 + 0xB * a
 				var fig := func(v: int) -> PackedByteArray:
-					return sp.call("%4s", [tx.call(0x5D8E)]) if v == 0xFF else sp.call("%4d", [v])
+					return sp.call("%4s", [tx.call(addr(0x5D8E))]) if v == 0xFF else sp.call("%4d", [v])
 				var nm: PackedByteArray = tx.call(w16.call(0x59FA + 2 * a))
 				var a0 := _s8(b.call(A))
 				var rnd: PackedByteArray = sp.call("%-20s", [nm]) if a0 < 0 else sp.call("%-14sx%2d", [nm, a0])
@@ -520,8 +650,8 @@ static func rows(ds: PackedByteArray, kind: String, idx: Array, text := Callable
 				r = sp.call("%-14s%3d%4s%%%3d%4s%%%3d %2d:%1d %3d:%2d %c%1d %s %-20s", [
 					tx.call(w16.call(0x573A + 2 * i)), (b.call(L + 4) + b.call(A + 3)) & 0xFF, fig.call(b.call(L + 2)),
 					(b.call(L + 3) + b.call(A + 1)) & 0xFF, fig.call(b.call(L + 5)), (b.call(L + 6) + b.call(A + 2)) & 0xFF,
-					b.call(A + 4), b.call(A + 5), -hand, bits, _s8(b.call(0x5D63 + ((b.call(L + 8) >> 2) & 7))),
-					(b.call(L + 8) >> 5) & 7, tx.call(0x80B0 if b.call(L + 9) & 1 else 0x80B3), rnd])
+					b.call(A + 4), b.call(A + 5), -hand, bits, _s8(b.call(addr(0x5D63) + ((b.call(L + 8) >> 2) & 7))),
+					(b.call(L + 8) >> 5) & 7, tx.call(addr(0x80B0) if b.call(L + 9) & 1 else addr(0x80B3)), rnd])
 			"rounds":
 				var A: int = 0x5282 + 0xB * i
 				var a0 := _s8(b.call(A))
@@ -532,17 +662,17 @@ static func rows(ds: PackedByteArray, kind: String, idx: Array, text := Callable
 			_:
 				var C: int = 0x186 + 16 * i
 				var n := _s8(b.call(C))
-				var name: PackedByteArray = tx.call(w16.call(0x56A2 + 2 * n)) + tx.call(0x81A0) + tx.call(w16.call(0x56EE + 2 * n))
+				var name: PackedByteArray = tx.call(w16.call(0x56A2 + 2 * n)) + tx.call(addr(0x81A0)) + tx.call(w16.call(0x56EE + 2 * n))
 				var s6: int = b.call(C + 6)
-				var st := 0x81BB if s6 & 1 else (0x81BE if s6 & 2 else (0x81C1 if b.call(C + 5) != 0xFF else 0x81C4))
-				r = _cstr_at(sp.call("%-14s %s %s%s %2d ", [name, tx.call(0x81B8 if b.call(C + 3) else 0x81B5),
-					tx.call(0x5D83 if s6 & 3 else 0x5D88), tx.call(st), _s8(b.call(C + 9))]), 0)
+				var st := addr(0x81BB) if s6 & 1 else (addr(0x81BE) if s6 & 2 else (addr(0x81C1) if b.call(C + 5) != 0xFF else addr(0x81C4)))
+				r = _cstr_at(sp.call("%-14s %s %s%s %2d ", [name, tx.call(addr(0x81B8) if b.call(C + 3) else addr(0x81B5)),
+					tx.call(addr(0x5D83) if s6 & 3 else addr(0x5D88)), tx.call(st), _s8(b.call(C + 9))]), 0)
 				for f in [0xA, 0xB, 0xC, 0xD]:
 					var v := _s8(b.call(C + f))
 					r.append_array(sp.call("%2X " if v >= 0 else "%2d ", [v]))
 				var sk: int = b.call(C + 8)
 				r.append_array(sp.call("%s %s %s %s", [1, 2, 4, 8].map(func(bit: int) -> PackedByteArray:
-					return tx.call(0x5D6C if sk & bit else 0x5D6F))))
+					return tx.call(addr(0x5D6C) if sk & bit else addr(0x5D6F)))))
 		out.append(r)
 	var size: int = LISTS[kind][6]
 	var blk := PackedByteArray()
@@ -571,7 +701,7 @@ static func cards(ds: PackedByteArray, n: int, units: Array) -> Array:
 		return ops
 	n = _s16(n & 0xFFFF)
 	ops.append(["fade", 0])
-	ops.append(["picture", 0x8307, -1, 0, 0])
+	ops.append(["picture", addr(0x8307), -1, 0, 0])
 	ops.append(["fade", 100])
 	var k := n - 1 if n - 1 != 0 else 1
 	var a := _cdiv(_cdiv(0xB8, n), 8) * 8
@@ -586,21 +716,21 @@ static func cards(ds: PackedByteArray, n: int, units: Array) -> Array:
 		var st: int = ds[(C + 6) & 0xFFFF]
 		var hp: int = ds[(U + 0xD) & 0xFFFF]
 		ops.append(["frame", x & 0xFFFF, y & 0xFFFF])
-		ops.append(["picture", 0x8313, _s8(ds[(C + 1) & 0xFFFF]), (x + 8) & 0xFFFF, (y + 8) & 0xFFFF])
+		ops.append(["picture", addr(0x8313), _s8(ds[(C + 1) & 0xFFFF]), (x + 8) & 0xFFFF, (y + 8) & 0xFFFF])
 		ops.append(["window", (x + 0x70) & 0xFFFF, (y + 0x10) & 0xFFFF])
 		var c0 := _s8(ds[C])
-		ops.append(["text", 0, 0, 0x831C, [_g16(ds, (0x56A2 + 2 * c0) & 0xFFFF), _g16(ds, (0x56EE + 2 * c0) & 0xFFFF)]])
+		ops.append(["text", 0, 0, addr(0x831C), [_g16(ds, (0x56A2 + 2 * c0) & 0xFFFF), _g16(ds, (0x56EE + 2 * c0) & 0xFFFF)]])
 		if st & 1:
-			ops.append(["text", 8, 2, 0x8339, [0x5FEC]])
+			ops.append(["text", 8, 2, addr(0x8339), [addr(0x5FEC)]])
 		elif st & 2:
-			ops.append(["text", 8, 2, 0x8344, [0x5D83]])
+			ops.append(["text", 8, 2, addr(0x8344), [addr(0x5D83)]])
 		else:
-			ops.append(["text", 8, 2, 0x8325 if hp else 0x832F, []])
-		ops.append(["text", 0, 3, 0x834F, [0x5D88, _g16(ds, (0x597A + 2 * _s8(ds[(U + 0xC) & 0xFFFF])) & 0xFFFF)]])
+			ops.append(["text", 8, 2, addr(0x8325) if hp else addr(0x832F), []])
+		ops.append(["text", 0, 3, addr(0x834F), [addr(0x5D88), _g16(ds, (0x597A + 2 * _s8(ds[(U + 0xC) & 0xFFFF])) & 0xFFFF)]])
 		if hp and ds[U] & 1 == 0:
-			ops.append(["text", 8, 4, 0x8355, []] if st & 3 == 0 else ["text", 8, 4, 0x835C, [0x5FEC]])
+			ops.append(["text", 8, 4, addr(0x8355), []] if st & 3 == 0 else ["text", 8, 4, addr(0x835C), [addr(0x5FEC)]])
 		else:
-			ops.append(["text", 8, 4, 0x8367, [0x5D83]])
+			ops.append(["text", 8, 4, addr(0x8367), [addr(0x5D83)]])
 		ops.append(["click"])
 		x += dx
 		y += dy
@@ -756,7 +886,7 @@ static func ending(k: int) -> Array:
 	ops += show.call("apd_stf3.gcp", -1, false)
 	if k:
 		ops += show.call("ad_end.gcp", 2, true)
-	ops += [["palette", 0x88A4], ["fade", 100], ["roll", "s_roll.ask", 0x608]]
+	ops += [["palette", addr(0x88A4)], ["fade", 100], ["roll", "s_roll.ask", 0x608]]
 	if k:
 		ops += show.call("ad_end.gcp", 3, true)
 	ops += [["fade", 0], ["picture", "ad_end.gcp", 4 if k else 5], ["fade", 100], ["wait", 0xF0], ["click"],

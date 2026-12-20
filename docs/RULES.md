@@ -4644,11 +4644,46 @@ argv[1][0] + 0x50 back (no argument: returns 0).
   - Then the advance: the part's end (0x80) sets DS:0x8C = 3, music 9, the score screens
     (c74:3) and the ending (c3d:3 with 0), exit 0x81; game over (0x81) music 0xB,
     gameover.gcp, a click, exit 0x81; else kabe0.gcp, the pass below, the save written
-    (not 0: "Data write error.", exit 1), exit 0x80. **0xE0 is never returned.**
+    (not 0: "Data write error.", exit 1), exit 0x80. **0xE0 is never returned** (REPORT2's
+    mission 6 returns it, below).
   - *The clear flag*: clearinf.bin (0x22 B: "CLEAR FLAG", flags, a CRC word big-endian;
     the saves' CRC) is read to DS:0x5FAA; missing, 356:1A6F writes the blank (DS:0x5FCC's
     template) and it is read again; a CRC not 0: the blank. The byte DS:0x5FB4 + the
     campaign mission word (unchecked) = 1, the file written back.
+- *Parts 1 and 2* (REPORT.EXE, DGROUP 0x108F; REPORT2.EXE, 0x1091: `rules.set_report_part`,
+  `Report3.part`; `verify_pc98_report3.py --part 1|2`, all suites (main 150 / 0, 200 / 0);
+  fixtures "report_p"; planted bugs 19 / 20, the one missed Report3.addr3, the
+  translation lookup's inverse, not under a fixture):
+  **the same build as REPORT3 but for main** (356:C and its advance). The other 32 code
+  segments are REPORT3's instruction for instruction, at shifted offsets; the data addresses
+  move (`rules.REPORT_DS_SHIFTS` / `Report3.SHIFTS`: part 1 +18 from 0x5D50, +438 / +427 /
+  +439 in the strings from 0x7F09, +440 from 0x8370; part 2 +6 from 0x7F15, −5 from 0x7F73,
+  −4 from 0x8370); main's locals sit 2 lower (part 1) / 8 higher (part 2). Their strings,
+  tables, roll colours and patterns are REPORT3's, byte for byte. Main's own rules:
+  - **The advance.** REPORT2 356:1BBA: without advance 0 (no game over before the screens);
+    with it mission 6 failed 0x81, mission 7 0x80 for 0x80 / 0x83 and 0x81 for any other
+    code, mission 2 failed skips to 4, else + 1; the campaign word = mission + 7. REPORT
+    356:1B14 is part 1's mission tree (it starts at 3): without advance 0x81 for 0x82 at
+    missions 2, 5, 7; with it 3 → 1 (cleared) / 2 (failed); 1 → 4 if mission 3's result
+    byte DS:0x4796 is 0x80, else 6, 5 if failed; 2 → 5 (failed: game over); 4, 6 → 7; 5, 7
+    → the end (0x80; failed: game over); other missions stay. The word = the mission.
+  - **The cleared picture** is M_CLR1.GCP / M_CLR2.GCP, its entry the byte DS:0x5DCD +
+    mission less 1 (the table holds 0-7: the mission's entry − 1; 0 gives −1, the file).
+  - REPORT: the clear flag's index is the mission byte (REPORT2 / 3: the campaign word);
+    the game over (no fade first) adds below mission 7 one RMES line, 0x24 + msg, and a
+    click (missions 2 and 5: 0x30, 0x42).
+  - REPORT2: **the code 0x84** (the title's ViewEnding runs REPORT2 "4") reads clearinf.bin
+    before the save (missing: the blank written, read again): a CRC not 0 exits 0x81, else
+    music 9, the ending (1), 0x81. **Mission 6 cleared** clears the save's DS:0x479B bit 0,
+    advances to 7, sets DS:0x47DF = (word − 1) % 7 + 1 and DS:0x47E1 = 0, writes the save
+    and exits **0xE0** (CONTROL: TACTICS2 again, no briefing) with no screen. Cleared
+    otherwise: the list only below mission 7; failed: the screens only below mission 6.
+    After the advance, the end (0x80) — **or the PC-98 key status byte 0:0538 exactly 8
+    (GRPH held, none of SHIFT / CAPS / KANA / CTRL)**, whatever the advance gave — shows
+    (the end only: music 9, the score screens) the ending with k = 1 (ad_end 0-4: "The
+    end.") and exits 0x81, the save not written; DS:0x8C is not set to 3. The port reads
+    GRPH as Alt alone when the report starts (the original reads it after the result
+    screens' click; the port's main runs before its screens are drawn).
 - *The result cards* 356:1B1C(n, list) (`report_cards_pc98`, `Report3.cards`; emulated
   with its calls recorded, `verify_pc98_report3.py cards` 2000 / 0; fixtures
   "report_cards"; drawn by DebriefView "adv_cards"):

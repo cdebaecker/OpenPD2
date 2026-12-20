@@ -302,6 +302,12 @@ def export_plan_pictures(part, by_name, out):
                 f.write(_bmp_pal(info['w'], info['h'], bytes(v + 10 for v in px), pal))
 
 
+# REPORTn by part (CONTROL's names) and its roll colours' address (REPORT3's DS:0x88A4, moved
+# in the other two builds)
+REPORT_EXE = {1: 'REPORT.EXE', 2: 'REPORT2.EXE', 3: 'REPORT3.EXE'}
+ROLL_PALETTE = {1: 0x8A5C, 2: 0x88A0, 3: 0x88A4}
+
+
 def export_report_pictures(part, by_name, out, report=None):
     """REPORTn's pictures (8FC:9: a .gcp name with index -1 is the file, another index that
     entry of the same name's .pck; a .ask name its .pck's sprite), as the debrief view
@@ -336,6 +342,7 @@ def export_report_pictures(part, by_name, out, report=None):
     # the ending (c3d:3): APD_STF0-3.GCP (apd_stf0 .. 3, entry 0), AD_END.PCK's pictures (ad_end
     # by entry) and S_ROLL.ASK's staff roll (roll 00: 0x22 bytes of plane B then 0x22 of R a
     # line, 272 px wide, its LZSS stream after the 4-byte size) in REPORTn's DS:0x88A4 colours
+    # (ROLL_PALETTE)
     for i in range(4):
         if 'APD_STF%d.GCP' % i in by_name:
             put('apd_stf%d' % i, 0, *pic(by_name['APD_STF%d.GCP' % i]))
@@ -344,7 +351,8 @@ def export_report_pictures(part, by_name, out, report=None):
             put('ad_end', i, *pic(c))
     if 'S_ROLL.ASK' in by_name and report:
         ds = data_segment(report)
-        pal = [tuple(17 * ds[0x88A4 + 3 * i + j] for j in range(3)) for i in range(16)] + [(0, 0, 0)] * 240
+        at = ROLL_PALETTE[part]
+        pal = [tuple(17 * ds[at + 3 * i + j] for j in range(3)) for i in range(16)] + [(0, 0, 0)] * 240
         b = pd2dt.lzss(by_name['S_ROLL.ASK'][4:])
         w, h = 0x22 * 8, len(b) // 0x44
         px = bytearray(w * h)
@@ -543,10 +551,10 @@ def main():
     bplan = brief_plan(files)
     for part in PARTS:
         export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks, bplan,
-                      files.get('REPORT%d.EXE' % part))
+                      files.get(REPORT_EXE[part]))
         export_missions(part, by_name, a.out, pal)
         export_plan_pictures(part, by_name, a.out)
-        export_report_pictures(part, by_name, a.out, files.get('REPORT%d.EXE' % part))
+        export_report_pictures(part, by_name, a.out, files.get(REPORT_EXE[part]))
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)
     export_shell(files, a.out)

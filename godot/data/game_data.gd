@@ -177,7 +177,7 @@ const REPORT_PD2 := {0x7FB8: 0x519728, 0x8002: 0x519780, 0x802F: 0x5197B8, 0x80B
 
 
 ## A REPORTn string by its address in REPORTn's data segment: its translation (exe.csv
-## "report<part>.<ADDR>") or the Shift-JIS bytes as they are (sjis_text); a crew's given /
+## "report<part>.<ADDR>", else REPORT3's at its place there: Report3.addr3) or the Shift-JIS bytes as they are (sjis_text); a crew's given /
 ## family name, a machine's, launcher's or round's name (REPORT3's pointer tables DS:0x56A2
 ## / 0x56EE / 0x597A / 0x573A / 0x59FA) by its index in the part's name tables (translated
 ## as tables() does); REPORT_PD2's by Plus Dash's translations; 有 / 無 as yes_no_cell.
@@ -186,10 +186,11 @@ func report_text(campaign: String, addr: int) -> String:
 	if ds.is_empty():
 		return ""
 	if language != "ja":
-		if addr == 0x5D6C or addr == 0x5D6F:          # 有 / 無 in the crews' 2-column cells
-			return yes_no_cell(campaign, addr == 0x5D6C)
-		if REPORT_PD2.has(addr):
-			return exe_raw(campaign, int(REPORT_PD2[addr]))
+		var a3 := Report3.addr3(addr, int(campaign.trim_prefix("adv")))   # (REPORT3's address)
+		if a3 == 0x5D6C or a3 == 0x5D6F:          # 有 / 無 in the crews' 2-column cells
+			return yes_no_cell(campaign, a3 == 0x5D6C)
+		if REPORT_PD2.has(a3):
+			return exe_raw(campaign, int(REPORT_PD2[a3]))
 		for t in [[0x56A2, 38, "crew", 0], [0x56EE, 38, "crew", 1], [0x597A, 32, "machine", -1],
 				[0x573A, 96, "launcher", -1], [0x59FA, 96, "ammo", -1]]:
 			for i in int(t[1]):
@@ -205,6 +206,8 @@ func report_text(campaign: String, addr: int) -> String:
 						_:
 							return str(tb.get("ammo_names", {}).get(str(i), ""))
 		var tr := _translated("exe", "report%s.%X" % [campaign.trim_prefix("adv"), addr])
+		if tr == "" and a3 >= 0:              # (REPORT / REPORT2 hold REPORT3's strings, moved)
+			tr = _translated("exe", "report3.%X" % a3)
 		if tr != "":
 			return tr
 	var b := PackedByteArray()
