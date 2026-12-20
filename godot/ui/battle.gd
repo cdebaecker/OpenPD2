@@ -742,6 +742,7 @@ func _adv_region(r: int, at: Vector2) -> void:
 
 
 var adv_tactics_ds := PackedByteArray()   # TACTICSn's data segment after its load (the battle's start)
+var adv_chain := true                     # CONTROL's chain after the battle (probes: off, the scene kept)
 
 
 func _adv_to_tactics(ret: int) -> void:
@@ -896,7 +897,7 @@ func _adv_end_save() -> void:
 
 
 func _adv_loop_done(code: int) -> void:
-	## the battle's end code (TACTICSn's exit; BRIEFn's after-battle is not ported: the title)
+	## the battle's end code (TACTICSn's exit): the end save, then CONTROL's chain (_adv_control)
 	if adv_thread != null:
 		adv_thread.wait_to_finish()
 		adv_thread = null
@@ -912,8 +913,119 @@ func _adv_loop_done(code: int) -> void:
 			_adv_end_save()
 	if log_hook.is_valid():
 		log_hook.call("adv battle end 0x%X" % code)
-	show_line(ui("UI_ADV_BATTLE_END") % ("0x%02X" % code), true)
-	after_lines(_to_title)
+	if adv_chain:
+		_adv_control(code)
+
+
+func _adv_control(code: int) -> void:
+	## CONTROL's loop after TACTICSn (CONTROL image 0x20FF-0x22CD, notes/advanced-plan.md):
+	## 0x81 the shell (here the title); 0xC0, or a code without 0x80, BRIEFn again; another
+	## code with 0x80 REPORTn with one argument, the byte code + 0xB0.
+	if code == 0x81:
+		_to_title()
+	elif code == 0xC0 or code & 0x80 == 0:
+		_adv_to_brief()
+	else:
+		_adv_report(code)
+
+
+## REPORTn's screens as main runs them (Report3.MainHooks), kept in order for the scene.
+## The pictures, music, lists and score / ending screens are not drawn yet (A11 step 5):
+## the RMES lines, the message box and the fatal boxes are shown as lines.
+class AdvReportHooks extends Report3.MainHooks:
+	var log := []
+
+	func unlock(kind: String, idx: Array) -> void:
+		log.append(["unlock", kind, idx])
+
+	func note(text: PackedByteArray) -> void:
+		log.append(["note", text])
+
+	func returned(kind: String, crew: int) -> void:
+		log.append(["return", kind, crew])
+
+	func picture(name: String, mode: int) -> void:
+		log.append(["picture", name, mode])
+
+	func music(n: int) -> void:
+		log.append(["music", n])
+
+	func lines(a: int, b: int) -> void:
+		log.append(["lines", a, b])
+
+	func result(crews: Array) -> void:
+		log.append(["result", crews])
+
+	func score() -> void:
+		log.append(["score"])
+
+	func ending(k: int) -> void:
+		log.append(["ending", k])
+
+	func box(text: String) -> void:
+		log.append(["box", text])
+
+
+func _adv_report(code: int) -> void:
+	## REPORTn (Report3.main) on SAVEDATA.TMP in user://adv, as an HDD install (clearinf.bin
+	## kept there too); its exit: 0x80 BRIEFn again, 0x81 (game over, the part's end, One
+	## Shot) and exit(1) the shell. 0xE0 (straight back to TACTICSn) is never returned.
+	var ds := GameData.adv_report_ds(campaign) if campaign == "adv3" else PackedByteArray()
+	if ds.is_empty():                     # (REPORT.EXE / REPORT2.EXE are other builds, not read)
+		show_line(ui("UI_ADV_NO_REPORT"), true)
+		after_lines(_to_title)
+		return
+	var before := SaveFiles.adv_disk()
+	var disk := before.duplicate(true)
+	var hk := AdvReportHooks.new()
+	hk.play_safe = true
+	var now := SaveFiles.dos_now()
+	var r := Report3.main(ds, disk, (code + 0xB0) & 0xFF, hk, now, true)
+	for nm in disk:                       # (files closed without setftime: DOS's clock)
+		if disk[nm].time == null:
+			disk[nm].time = (int(now[2]) / 2) | int(now[1]) << 5 | int(now[0]) << 11
+			disk[nm].date = int(now[5]) | int(now[4]) << 5 | ((int(now[3]) - 1980) & 0x7F) << 9
+	SaveFiles.adv_commit(before, disk)
+	if log_hook.is_valid():
+		log_hook.call("adv report 0x%X -> %d" % [code, r])
+		for e in hk.safe_log:
+			log_hook.call("play safe %s" % str(e))
+	for e in hk.log:
+		match str(e[0]):
+			"lines":
+				for id in [int(e[1]), int(e[2])]:
+					var t := GameData.debrief_text(campaign, id)
+					if t != "":
+						show_line(t, true)
+			"box":                        # ("temp file data error.": the save's read failed)
+				show_line(str(e[1]) if GameData.language == "ja" else ui("UI_ADV_REPORT_READ"), true)
+			"note":                       # (DS:0x825B: a crew the pass could not release)
+				show_line(GameData.sjis_text(campaign, e[1]) if GameData.language == "ja"
+						else ui("UI_ADV_REPORT_NOTE"), true)
+	if r == -2:
+		show_line(Report3.fault, true)
+	show_line(ui("UI_ADV_REPORT_TODO") % ("0x%02X" % code), true)
+	after_lines(_adv_to_brief if r == 0x80 else _to_title)
+
+
+func _adv_to_brief() -> void:
+	## CONTROL runs BRIEFn again: its main reads SAVEDATA.TMP, loads the mission and runs
+	## the entry (GameData.adv_brief3_world_from_disk), then the plan screen: a new scene
+	## as the title starts one.
+	var part := int(campaign.trim_prefix("adv"))
+	var got := GameData.adv_brief3_world_from_disk(part, SaveFiles.adv_disk())
+	if got[0] == null:
+		show_line(ui("UI_TITLE_FAULT") % ("adv_brief3_world_from_disk " + str(got[1])), true)
+		after_lines(_to_title)
+		return
+	var bw: Pd2World = got[0]
+	var scene := (load("res://ui/battle.tscn") as PackedScene).instantiate()
+	scene.campaign = campaign
+	scene.mission_index = bw.mem8(0x50663D) - 1          # BRIEFn's DS:0x121
+	scene.title_carry = {"adv_world": bw}
+	get_tree().root.add_child(scene)
+	get_tree().current_scene = scene
+	queue_free()
 
 
 var adv_mouse := Vector2.ZERO

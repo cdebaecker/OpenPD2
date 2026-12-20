@@ -154,6 +154,20 @@ func adv_tactics_ds(campaign: String) -> PackedByteArray:
 	return ds
 
 
+## REPORTn's data segment as the program starts (tables "report_image"), 64 KiB: [] without
+## the import or without the part's REPORTn.EXE (part 1's is not found under that name)
+func adv_report_ds(campaign: String) -> PackedByteArray:
+	var img: Array = tables(campaign).get("report_image", [])
+	if img.size() != 2:
+		return PackedByteArray()
+	var ds := PackedByteArray()
+	ds.resize(0x10000)
+	var b: PackedByteArray = img[1]
+	for i in mini(b.size(), 0x10000 - int(img[0])):
+		ds[int(img[0]) + i] = b[i]
+	return ds
+
+
 ## TACTICSn's world (Brief3.world_from_tactics) on data segment ds, with the part's PC-98
 ## records; null without the import
 func adv_tactics_world(campaign: String, ds: PackedByteArray) -> Pd2World:
@@ -257,6 +271,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"script_choices": doc.get("script_choices", {}),
 			"map_chg": doc.get("map_chg", []).map(func(e): return Marshalls.base64_to_raw(e)),
 			"data_image": [int(doc.data_image[0]), Marshalls.base64_to_raw(doc.data_image[1])] if doc.has("data_image") else [],
+			"report_image": [int(doc.report_image[0]), Marshalls.base64_to_raw(doc.report_image[1])] if doc.get("report_image", []).size() == 2 else [],
 			# Advanced (adv1-3): the records as the PC-98 programs keep them (BRIEFn's armament)
 			"launchers_pc98": _join(doc.get("launchers_pc98", [])),
 			"ammo_pc98": _join(doc.get("ammo_pc98", [])),
@@ -342,6 +357,33 @@ func adv_brief3_world(part: int) -> Pd2World:
 		return null
 	var t := _raw_tables("adv%d" % part)
 	return Brief3.world_from_ds(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+
+
+## BRIEFn started again by CONTROL (after REPORTn or a battle's 0xC0): BRIEF3 main 1950:0
+## reads the hand-over SAVEDATA.TMP (154B:566 at DS:0x11C; disk: SaveFiles.adv_disk()), then
+## the mission load (Brief3.mission_load) and the entry, as adv_brief3_world does for a new
+## campaign. reg_unit.dat and userdisk.id are read before it (not modelled here: the port's
+## registers are the armament screen's; no install disk). [world, ""] or [null, fault]:
+## "read" for the save's failure (BRIEF3 shows its message and exits 1), else what failed.
+func adv_brief3_world_from_disk(part: int, disk: Dictionary) -> Array:
+	var ds := PackedByteArray()
+	ds.resize(0x10000)
+	if Brief3.save_read(ds, disk, Brief3.HANDOVER) != 0:
+		return [null, "read"]
+	var chunk := func(name: PackedByteArray, index: int) -> PackedByteArray:
+		var s := name.get_string_from_ascii()
+		var key := "init" if s.begins_with("INIT") else "npc"
+		var q := s.substr(key.length(), 1)
+		if not q.is_valid_int() or s.substr(key.length() + 1) != ".PCK":
+			return PackedByteArray()
+		return mission("adv" + q, index).get(key, PackedByteArray())
+	if not Brief3.mission_load(ds, chunk):
+		return [null, "mission_load"]
+	var doc := mission("adv%d" % part, ds[0x121] - 1)
+	if Brief3.entry(ds, doc.get("record", PackedByteArray())) != 1:
+		return [null, "entry"]
+	var t := _raw_tables("adv%d" % part)
+	return [Brief3.world_from_ds(ds, t.machines, t.launchers_pc98, t.ammo_pc98), ""]
 
 
 ## A campaign's new-game state (SAVEDATA.ORG's memory image, from <campaign>/save.json):

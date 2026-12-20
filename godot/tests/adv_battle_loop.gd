@@ -85,6 +85,7 @@ func _init() -> void:
 	var tmp := "user://adv/" + Brief3.HANDOVER       # (the hand-over: written back unless 0x81)
 	var tmp0 := FileAccess.get_file_as_bytes(tmp)
 	b.adv_trace = []
+	b.adv_chain = false                   # (the scene kept after the end: REPORTn is tests/adv_report_chain.gd's)
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
 	var waited := 0
