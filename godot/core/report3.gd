@@ -39,3 +39,30 @@ static func advance(ds: PackedByteArray, code: int, adv: bool, base := BASE) -> 
 	ds[base + CAMPAIGN] = v & 0xFF
 	ds[base + CAMPAIGN + 1] = v >> 8
 	return 0
+
+
+static func counters(ds: PackedByteArray, base := BASE) -> Array:
+	## 356:185A (rules.report_counters_pc98): the result screen's list and the missing /
+	## wounded counters. Crew i < 64 (+0xFC + 16 i) is listed when its +4 is at most the
+	## signed word +0x4755 (the mission within the part), +2 is 0 and bit 2 of record i's
+	## first byte at +0x65B (the unit table, by the crew's number) is set. A listed crew
+	## missing (+6 bit 0) gets the counter +7 = 1 if crew 1 or 0x16, wounded (bit 1) = 1 if
+	## crew 0 or 0x16, else random(2) + 1 from the PC-98 generator on the word +0x4753.
+	var rng := Pd2Random.new(ds[base + 0x4753] | ds[base + 0x4754] << 8, true)
+	var lim: int = ds[base + 0x4755] | ds[base + 0x4756] << 8
+	if lim >= 0x8000:
+		lim -= 0x10000
+	var out := []
+	for i in 64:
+		var c := base + 0xFC + 16 * i
+		if ds[c + 4] > lim or ds[c + 2] != 0 or ds[base + 0x65B + 0x37 * i] & 4 == 0:
+			continue
+		out.append(i)
+		var f: int = ds[c + 6]
+		if f & 1:
+			ds[c + 7] = 1 if i == 1 or i == 0x16 else (rng.roll(2) + 1) & 0xFF
+		elif f & 2:
+			ds[c + 7] = 1 if i == 0 or i == 0x16 else (rng.roll(2) + 1) & 0xFF
+	ds[base + 0x4753] = rng.state & 0xFF
+	ds[base + 0x4754] = rng.state >> 8
+	return out

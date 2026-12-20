@@ -4632,6 +4632,14 @@ argv[1][0] + 0x50 back (no argument: returns 0).
   score screens and the ending), else the campaign word (+0x4751: DS:0x47DB, BRIEFn 0x486D)
   becomes the new number + 0xE, and 0. **A failed first mission still goes on to the
   second.**
+- *The result list and the missing / wounded counters* 356:185A (`report_counters_pc98`,
+  `Report3.counters`; 2000 cases 0 bad, 10 of 10 planted bugs caught). Crew i < 64
+  (DS:0x186 + 16 i) is listed when its +4 is at most the signed word DS:0x47DF (the
+  mission within the part), its +2 is 0 and bit 2 of the first byte of the **unit record
+  with the crew's number** (DS:0x6E5 + 0x37 i) is set. A listed crew missing (+6 bit 0)
+  gets the counter +7 = 1 if it is crew 1 or 0x16, a wounded one (bit 1) = 1 if crew 0 or
+  0x16; any other missing or wounded crew gets random(2) + 1. The generator ea7:C is
+  TACTICSn's (R17) on the saved word DS:0x47DD. The list goes to the result screen 356:1B1C.
 
 ### 6.4 Advanced's battle start (PC‑98: `TACTICSn` 1476:0)
 
