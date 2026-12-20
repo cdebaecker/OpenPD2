@@ -1,7 +1,8 @@
 extends SceneTree
 ## Advanced part 3: TACTICSn's system menu (ovseg 2 0x165E, Brief3.tactics_menu_pc98) from the
 ## battle scene's player turn (code 0x15): entry 3 (ローダー, bit 0x100) answered yes flips the
-## debug word and writes TAC_SYS.BIN on user://adv; then quit (0x11, yes): 0x81.
+## debug word and writes TAC_SYS.BIN on user://adv; then quit (0x11, yes): 0x81, the hand-over
+## (SAVEDATA.TMP) not written back.
 ## godot --headless --path engine/godot -s tests/adv_system_menu.gd
 
 func _init() -> void:
@@ -43,6 +44,7 @@ func _init() -> void:
 	var before: int = b.adv_tactics_debug
 	b.adv_script = [[0x15, 0, 0], [0x11, 0, 0]]
 	b.scripted = [3, true, true]
+	var tmp0 := FileAccess.get_file_as_bytes("user://adv/" + Brief3.HANDOVER)
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
 	while b.adv_loop_on and Time.get_ticks_msec() - t0 < 60000:
@@ -52,7 +54,8 @@ func _init() -> void:
 	print("adv_system_menu: end 0x%X, debug %04X -> %04X, TAC_SYS %s, scripts left %d / %d, fault '%s'" % [
 			b.adv_battle_end, before, after, file, b.adv_script.size(), b.scripted.size(), b.adv_tactics_w.fault])
 	var ok: bool = b.adv_battle_end == 0x81 and after == before ^ 0x100 \
-			and file == PackedByteArray([after & 0x11, (after >> 8) & 0xE1]) and b.scripted.is_empty()
+			and file == PackedByteArray([after & 0x11, (after >> 8) & 0xE1]) and b.scripted.is_empty() \
+			and FileAccess.get_file_as_bytes("user://adv/" + Brief3.HANDOVER) == tmp0   # (0x81: not written back)
 	# (the player's own TAC_SYS.BIN put back)
 	if had:
 		var f := FileAccess.open(tac, FileAccess.WRITE)

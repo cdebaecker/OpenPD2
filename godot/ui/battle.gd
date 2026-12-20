@@ -884,6 +884,17 @@ func _adv_loop_run() -> void:
 	call_deferred("_adv_loop_done", code)
 
 
+func _adv_end_save() -> void:
+	## TACTICSn's main after the battle (14A0:353): unless 0x81, F4E:36B writes the image
+	## (TACTICSn's DS with the world's parts put in) back over the hand-over it was read from
+	## (SAVEDATA.TMP on user://adv), for BRIEFn's after-battle
+	Brief3.tactics_image_put(adv_tactics_w, adv_tactics_ds)
+	var before := SaveFiles.adv_disk()
+	var disk := before.duplicate(true)
+	Brief3.tactics_save(adv_tactics_ds, disk, SaveFiles.dos_now())
+	SaveFiles.adv_commit(before, disk)
+
+
 func _adv_loop_done(code: int) -> void:
 	## the battle's end code (TACTICSn's exit; BRIEFn's after-battle is not ported: the title)
 	if adv_thread != null:
@@ -897,6 +908,8 @@ func _adv_loop_done(code: int) -> void:
 	if adv_tactics_w != null:
 		adv_tactics_w.ds[0x90] = adv_tactics_rng.state & 0xFF
 		adv_tactics_w.ds[0x91] = adv_tactics_rng.state >> 8
+		if code != 0x81:
+			_adv_end_save()
 	if log_hook.is_valid():
 		log_hook.call("adv battle end 0x%X" % code)
 	show_line(ui("UI_ADV_BATTLE_END") % ("0x%02X" % code), true)

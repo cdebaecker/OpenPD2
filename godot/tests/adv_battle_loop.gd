@@ -82,6 +82,8 @@ func _init() -> void:
 	var kept := FileAccess.get_file_as_bytes(auto) if had else PackedByteArray()
 	if had:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(auto))
+	var tmp := "user://adv/" + Brief3.HANDOVER       # (the hand-over: written back unless 0x81)
+	var tmp0 := FileAccess.get_file_as_bytes(tmp)
 	b.adv_trace = []
 	b._adv_battle_scene()
 	var t0 := Time.get_ticks_msec()
@@ -124,6 +126,10 @@ func _init() -> void:
 		f.close()
 	elif FileAccess.file_exists(auto):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(auto))
-	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved and pic and saved.size() > 0
+	var tmp1 := FileAccess.get_file_as_bytes(tmp)
+	var back: bool = (tmp1 == tmp0) if end == 0x81 else (tmp1.size() > 0 and tmp1 != tmp0)
+	print("adv_battle_loop: the hand-over %d -> %d bytes, %s" % [tmp0.size(), tmp1.size(),
+			"kept" if tmp1 == tmp0 else "written back"])
+	var ok: bool = not b.adv_loop_on and tw.fault == "" and ended and moved and pic and saved.size() > 0 and back
 	print("adv_battle_loop ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
