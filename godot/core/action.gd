@@ -2210,7 +2210,7 @@ static func player_move(w: Pd2World, rng: Pd2Random, u: int, x: int, y: int, mod
 		return [kind, null]
 	if kind == "path":
 		return [kind, ai_path(w, rng, u, x, y, mode, mm, hooks, easy)]
-	var res := Melee.melee(w, rng, u, o, alert, easy, hooks.use_weapon)
+	var res := Melee.melee(w, rng, u, o, alert, easy, hooks.use_weapon, hooks.melee_ui.bind(u, o))
 	if w.fault != "":
 		return [kind, null]
 	if res == 0:

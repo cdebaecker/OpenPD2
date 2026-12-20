@@ -166,6 +166,37 @@ stubbed and the experience recorded. 0x4235B0 / 0x424290 are a second copy of th
 An enemy defender whose order nibble is 0xF takes 100. Each strike gives +1
 CLOSE‑COMBAT to the striker and +1 DEFENSE to the target.
 
+**The melee window** (0x424AC0 opens it, 0x424B50 draws it; TACTICS3 ovseg 8 0x0 / 0x24, the
+same; `rules.melee_window` / `melee_redraw` / `melee_bar_length` through `melee(win=…)`,
+`Melee.window` / `redraw` through `Melee.melee`'s ui; drawn by `battle.melee_ui`). Display
+only. Emulated whole inside the melee: Plus Dash `verify_rules meleewin` 199 / 0 (Win32
+calls stubbed), TACTICS3 `verify_pc98_p3 meleewin` 246 / 0; fixtures `melee` and
+`adv_start` "melee" (the events in their log); planted bugs 10 / 10.
+- *The window*: 30 × 11 text cells, framed; Plus Dash centres it in the main window,
+  TACTICS3 puts it at (0x18, 0x14). It opens before the weapon's question (0x1A7).
+- *Its first drawing*: the attacker's line ("攻撃側:" and, for a status below 3, the crew's
+  given and family names, name id 1 without a crew), its machine's name, "白兵戦能力" (the
+  melee value, a byte) and "白兵戦補正" (the crew's close combat, crew +0xC signed); "HP:"
+  on rows 4 and 6; then the defender's close combat, melee value, machine and "防御側:" line.
+  The bars: frames (0x20, 0x48)–(0xE8, 0x57) and (0x20, 0x68)–(0xE8, 0x77) in colour 4, then
+  each bar from x 0x20, **condition × 100 / max × 200 / 100** long (max the machine's +2), at
+  most 200, in colour 0xD. TACTICS3 computes it in 16 bits: past 32767 it wraps, so a
+  condition of 164 or more (every machine's max is 100) draws a short or empty bar; Plus
+  Dash's is 32-bit.
+- *Each strike* (after the damage, before the experience): the struck unit's bar is erased
+  one pixel column at a time, from its length before to its length now (colour 4), then a
+  wait: Plus Dash 500 ms, TACTICS3 5AC:8E5(0x1E, 1), 30 vertical syncs (about 0.53 s; the
+  vsync interrupt's countdown DS:0x8334, an input ends it). In the 100 path (an enemy
+  defender with order nibble 0xF) the "before" is never set: Plus Dash passes the pointer to
+  the striker's record (0x506C93 + 55 × striker: scaled, it clamps to 0 or 200), TACTICS3 a
+  local never written (play-safe P19).
+- *The end*: the window closes; then Plus Dash's ui_window_wait / TACTICS3's 5AC:7D9 (until
+  both mouse buttons are up), except after a first strike that destroys the defender. A
+  machine with max 0 would stop TACTICS3 ("error", exit) and end Plus Dash's melee with a
+  message: no machine has it (a guard: an empty bar).
+- The texts are the same bytes in Pd2.exe (0x513EEC–0x513F48) and TACTICS1–3 (TACTICS3
+  DS:0x8DD0–0x8E1F; part 1 0x96 later, part 2 8 earlier), so both share exe.csv.
+
 ## 4. Ranged fire: Emulated; identical on PC‑98 except a movement‑mode quirk and the EMP round
 
 **How this was checked:** `tools/verify_rules.py` builds random game states
@@ -3639,6 +3670,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P17 | the secret shop's items row (TACTICS3 ovseg 2 0x1A2F via ovseg 7 0x249D) | a slot with a launcher fed from pocket 13–15 marks its 12‑word table past its end: 13 the unit's record pointer (the machine read from DS:0xD on), 14 the saved BP, 15 the return address (12 is the count, zeroed after: harmless) | N (needs the debug word's 0x20, never set; pocket numbers 0–11) | the mark skipped |
 | P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
 | P18 | the debrief's groups (REPORT3 main 0x46B, step 2) | a group whose count lists a member b71:2C1 cannot find (a unit whose +0xB is not its slot's number, a count above its members) is gone round for ever | N (a save the programs wrote keeps them in step) | that group left as it is |
+| P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
 return them), ids past the tables, `MAP_CHG.PCK` entries past its index, sites past the
@@ -5227,12 +5259,13 @@ The windows: ovseg 8 0x0 opens the melee window (its images; a failed load exits
 redraws it after each strike, 45D:62D closes it and 5AC:7D9 waits. A unit whose melee value
 is 0 makes a strike on it divide by zero (int 0: the program stops), as Plus Dash's D6.
 Result 3 (both destroyed) can't happen between two units: one strike at a time and the
-rounds stop as soon as one falls (only a unit fighting itself would get it).
+rounds stop as soon as one falls (only a unit fighting itself would get it). The window: §3
+"The melee window" (the same drawing, 16-bit bars, the wait 5AC:8E5(0x1E, 1)).
 Emulated (`verify_pc98_p3 melee`): 256 / 300 agree, 0 differ (44 skipped: a melee value
 0); Plus Dash's melee on the same cases differs in 56. Fixtures `adv_start` "melee" (252).
 In the battle scene (`battle.adv_melee`): the session's melee (0x1E4's "yes") and the
 computer's charges (`AdvAiHooks.melee`) fight it on the worker thread, 0x1A7 asked in a Plus
-Dash box; the window is a log line (audit A11).
+Dash box; the window drawn as the game's (§3 "The melee window", audit A11 closed).
 
 **The reaction fire** (TACTICS3 ovseg 0 0xF77(t) the reactors, 0x163D(list, t, flag) the loop,
 0x1538(b, slot, t, flag) the shot; ovseg 6 0x0(u, mode, dist) the weapon picker). The step
@@ -5307,7 +5340,8 @@ Dash's cmd_fire (0x425AF0) in one routine, check for check:
 - **The decision** as `fire_check`: direct fire — debug bit 0x4000 first shows the hit chance
   (ovseg 7 0x0: WMES 0x211, min(100, ovseg 5 0x613)) — smoke fires, an enemy on the ground (or
   in mode 6) fires (mode 6 only at armour 4, else 0x1AB), an aircraft outside mode 6 is refused
-  (0x1AA at armour 4), no enemy 0x1A9; indirect fire beeps (5AC:8E5(10, 1)) and asks (7E4:2672,
+  (0x1AA at armour 4), no enemy 0x1A9; indirect fire waits 10 vertical syncs (5AC:8E5(10, 1):
+  not a beep; it beeps only if the vsync count runs past twice that) and asks (7E4:2672,
   0 fires: 0x1AC within the blast radius, else 0x1AD with the AP, the AP left, the distance);
   a missile asks 0x1AD at an enemy on the ground (or in mode 6), else 0x1A9. Another launcher
   kind reads a stale local (undefined; the picker never offers kind 3).

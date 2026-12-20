@@ -127,6 +127,11 @@ func use_weapon(a: int, p: int) -> bool:
 	return true
 
 
+## the melee window's events (Melee.melee's ui, bound to the melee's a, b)
+func melee_ui(_ev: Array, _a: int, _b: int) -> void:
+	pass
+
+
 ## the melee's display afterwards (0x40EB70)
 func melee_done() -> void:
 	pass

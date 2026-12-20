@@ -163,10 +163,10 @@ class SandboxHooks extends AiTurnHooks:
 		return res
 
 	func melee(u: int, o: int) -> int:
-		var res := Melee.melee(w, rng, u, o, battle.alert, easy)
-		battle.say("%s charges %s: %s" % [battle.unit_name(u), battle.unit_name(o),
-			["the defender falls", "both stand", "the attacker falls", "both fall"][res]])
-		return res
+		return Melee.melee(w, rng, u, o, battle.alert, easy, Callable(), battle.melee_ui.bind(u, o))
+
+	func melee_ui(ev: Array, a: int, b: int) -> void:
+		battle.melee_ui(ev, a, b)
 
 	func destroy(k: int) -> void:
 		Action.destroy(w, k)                       # 0x480140, emulated
@@ -1456,14 +1456,115 @@ class AdvStrikeHooks extends Strike.Hooks:
 
 func adv_melee(a: int, b: int, ask: Callable) -> int:
 	## TACTICS3's melee (ovseg 8 0x77A) on the session's or the computer's turn (the worker
-	## thread): Melee.melee on the PC-98 world with the alert (DS:0x48F2) and easy option; its
-	## window (ovseg 8 0x0 / 0x24: both units, each strike's condition) is a log line (A11).
+	## thread): Melee.melee on the PC-98 world with the alert (DS:0x48F2) and easy option, its
+	## window (ovseg 8 0x0 / 0x24) drawn by melee_ui
 	var tw := adv_tactics_w
-	var res := Melee.melee(tw, adv_tactics_rng, a, b, tw.ds8(0x50ADF1), tw.adv_easy, ask)
-	call_deferred("say", "melee, unit %d / unit %d: %s" % [a, b,
-			["the defender falls", "both stand", "the attacker falls", "both fall"][res]])
+	var res := Melee.melee(tw, adv_tactics_rng, a, b, tw.ds8(0x50ADF1), tw.adv_easy, ask, melee_ui.bind(a, b))
 	call_deferred("_adv_redraw")
 	return res
+
+
+# --- the melee window (TACTICS3 ovseg 8 0x0 / 0x24, Plus Dash 0x424AC0 / 0x424B50;
+# Melee.window / redraw, rules.melee_window / melee_redraw) ------------------------------
+var melee_win: GameWindow = null
+var melee_skip := false
+
+
+func melee_ui(ev: Array, a: int, b: int) -> void:
+	## Melee.melee's ui (bound to its a, b): the events drawn on the main thread, in order;
+	## "wait" waits on the worker thread (TACTICS3 5AC:8E5(0x1E, 1): 30 vertical syncs at
+	## 56.4 Hz; Plus Dash ui_wait 500 ms; a click ends it), not on the main thread.
+	## "undefined" (TACTICS3's never-set "before", the 100 path): play-safe P19 draws the
+	## strike from the condition before it; else nothing is erased (the bar is undefined).
+	if auto_react:
+		return
+	var worker := OS.get_thread_caller_id() != OS.get_main_thread_id()
+	match str(ev[0]):
+		"wait":
+			if worker:
+				melee_skip = false
+				var ms := 532 if campaign.begins_with("adv") else 500
+				var t0 := Time.get_ticks_msec()
+				while Time.get_ticks_msec() - t0 < ms and not melee_skip:
+					OS.delay_msec(10)
+			return
+		"undefined":
+			var mw: Pd2World = adv_tactics_w if campaign.begins_with("adv") and adv_tactics_w != null else w
+			if mw.safe_hit("P19", "melee window: the strike's \"before\" is a local never set (TACTICS3 ovseg 8 0x4D6): the condition before it"):
+				for e in Melee.redraw(mw, int(ev[1]), int(ev[2]), a, b):
+					melee_ui(e, a, b)
+			else:
+				melee_ui(["wait"], a, b)
+			return
+	if worker:
+		call_deferred("_melee_event", ev)
+	else:
+		_melee_event(ev)
+
+
+func _melee_event(ev: Array) -> void:
+	match str(ev[0]):
+		"open":
+			if melee_win != null and is_instance_valid(melee_win):
+				melee_win.queue_free()
+			# 5AC:954(1, 0x18, 0x14, 30, 11, 0x10, 1); Plus Dash centres it in the main window
+			var adv := campaign.begins_with("adv")
+			var x := 0x18 if adv else maxi((MAIN_W - 0x100) >> 1, 0)
+			var y := 0x14 if adv else maxi((MAIN_H - 0xC0) >> 1, 0)
+			melee_win = GameWindow.text_window(x, y, 30, 11, 1)
+			melee_win.waits = false
+			melee_win.gui_input.connect(func(e: InputEvent):
+				if e is InputEventMouseButton and e.pressed:
+					melee_skip = true)
+			_win_root().add_child(melee_win)
+		"text":
+			if melee_win != null and is_instance_valid(melee_win):
+				var args := []
+				for v in ev.slice(2):
+					args.append(_melee_arg(v))
+				melee_win.print_text(GameData.format_text(_melee_text(int(ev[1])), args))
+		"rect":
+			if melee_win != null and is_instance_valid(melee_win):
+				melee_win._rect(int(ev[1]), int(ev[2]), int(ev[3]), int(ev[4]), 0, int(ev[5]), 2)
+				melee_win.queue_redraw()
+		"close":
+			if melee_win != null and is_instance_valid(melee_win):
+				melee_win.queue_free()
+			melee_win = null
+
+
+func _melee_text(addr: int) -> String:
+	## a window text by its address (TACTICS3's DS on Advanced: the Pd2.exe address holding
+	## the same bytes, Melee.TEXTS), translated (exe.csv) or as the game has it
+	var va := addr
+	for k in Melee.TEXTS:
+		if int(Melee.TEXTS[k][0]) == addr and campaign.begins_with("adv"):
+			va = int(Melee.TEXTS[k][1])
+	return GameData.exe_raw(campaign, va)
+
+
+func _melee_arg(v: Variant) -> Variant:
+	## the window's arguments: a text's address, ["given" / "family", n] (the name ids'
+	## given / family names), ["machine", m]
+	if v is Array:
+		var i := int(v[1])
+		var tb: Dictionary = GameData.tables(campaign)
+		if str(v[0]) == "machine":
+			var mn: Array = tb.get("machine_names", [])
+			return str(mn[i]) if i >= 0 and i < mn.size() else ""
+		var cn: Array = tb.get("crew_names", [])
+		if i >= 0 and i < cn.size():
+			return str(cn[i][0 if str(v[0]) == "given" else 1])
+		if campaign.begins_with("adv"):         # (DS:0x5756's table running on)
+			return _adv_row_arg(["given", i + (38 if str(v[0]) == "family" else 0)])
+		return ""
+	if v is String:
+		return v
+	var n := int(v)
+	for k in Melee.TEXTS:
+		if int(Melee.TEXTS[k][0 if campaign.begins_with("adv") else 1]) == n:
+			return _melee_text(n)
+	return n
 
 
 class AdvStepHooks extends AiHooks:

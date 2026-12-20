@@ -252,6 +252,8 @@ BSS_END = 0x526000
 # menu (0x454E60's right button, 0x45A700), the flight window's and the counter-battery
 # pickers' words. GameData.exe_text, exe.csv.
 EXE_TEXTS = (0x5142A4, 0x5142B4,  # 一斉 0x429540
+             0x513EEC, 0x513EF8, 0x513F00, 0x513F08, 0x513F18, 0x513F28,  # the melee window
+             0x513F2C, 0x513F34, 0x513F3C, 0x513F44, 0x513F48,            # (0x424B50)
              0x514DB8, 0x514DD0,  # the airdrop menu 0x44C7F0: 降下 / 一斉降下
              0x518B90,            # 0x48BF90's "Event window full." (0x4521C0)
              0x514240,            # the fuse list's rows (0x429200): %3d分
