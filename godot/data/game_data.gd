@@ -140,6 +140,15 @@ func adv_mission_name(campaign: String, mission: int) -> String:
 	return _adv_name("mission.%s.%d" % [campaign.trim_prefix("adv"), mission], ja)
 
 
+## TACTICSn's area map texts (tables "area_texts": "enemy" = TACTICS3 DS:0x9084), translated
+## as exe "adv.area.<key>", formatted by format_text.
+func adv_area_text(campaign: String, key: String, args := []) -> String:
+	var t := _translated("exe", "adv.area." + key)
+	if t == "":
+		t = str(_raw_tables(campaign).get("area_texts", {}).get(key, ""))
+	return format_text(t, args)
+
+
 ## TACTICSn's data segment as the program starts (tables "data_image"), 64 KiB: [] without
 ## the import
 func adv_tactics_ds(campaign: String) -> PackedByteArray:

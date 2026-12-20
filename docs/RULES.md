@@ -3670,6 +3670,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P17 | the secret shop's items row (TACTICS3 ovseg 2 0x1A2F via ovseg 7 0x249D) | a slot with a launcher fed from pocket 13–15 marks its 12‑word table past its end: 13 the unit's record pointer (the machine read from DS:0xD on), 14 the saved BP, 15 the return address (12 is the count, zeroed after: harmless) | N (needs the debug word's 0x20, never set; pocket numbers 0–11) | the mark skipped |
 | P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
 | P18 | the debrief's groups (REPORT3 main 0x46B, step 2) | a group whose count lists a member b71:2C1 cannot find (a unit whose +0xB is not its slot's number, a count above its members) is gone round for ever | N (a save the programs wrote keeps them in step) | that group left as it is |
+| P20 | the area map's status list (TACTICS3 ovseg 18 0x3388) | a group 0–22 of type 5–7 (+2 bits 1–3): the type text runs past 歩陸砲空輸 into the formats after it, and the status text is a local never written (the 5-entry pointer table read past: the saved BP and the return address give the call sign's buffer) | N (the groups' types are 0–4) | the list stops at that row |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -5557,9 +5558,60 @@ res 144E:21D, PC-98's refresh_panels: with the radar open (DS:0x8FEE = 1) it clo
 Emulated (`verify_pc98_p3 areamap`; 0x186, the area map, 0x3127, 0x5A1F, the grid marks,
 the cell picker and the retarget real; windows, regions, cursor, question, drawing and the
 height map stubbed; the formats logged with the call signs by index; the radar flag and
-grid compared): 600 / 600. Fixtures `adv_start` "mapmenu" (300). In the battle scene
-(`battle.AdvAreaMapHooks` from the panel's マップ, region 10): the menu, then Plus Dash's
-flight window, question and height map (rows 20–22 and region 24 not offered there: A16).
+grid compared): 600 / 600. Fixtures `adv_start` "mapmenu" (300).
+
+The drawing (read 2026-12-20, notes/areamap-draw.md; `area_screen_pc98` / `area_status_pc98` /
+`area_cells_pc98` / `area_cell_window_pc98` / `height_map_pc98`, Flight's of the same names,
+events: windows, prints, pictures, glyphs, 11A1:8 draws):
+- 0x3127(arg): when the map is not open, a fade to 0, the palette DS:0x8F70, ido_g.gcp at
+  (0, 0) and SMAPn's picture (n = '1' + (DS:0x488F − 1) / 7, entry DS:0x143 − 1) at (8, 0x20),
+  the 64 cell windows' records cleared; then unframed one-line windows: the mission's name
+  (DS:0x5E60 by DS:0x143) at (0x38, 0xA), 18 columns, the clock 5AC:13A5(DS:0x141, DS:0x157)
+  at (0xF0, 0xA) and 5AC:13A5(DS:0x141, 0) at (0x140, 0xA); ido_gb.gcp (the close button) at
+  (0x238, 0x180) when arg; the fade back.
+- 0x3388, the status list: the two clocks again, then for each group 0–22 (not the even ones
+  still waiting, a cell, members) at y = 16 g + 0x10 five one-line windows filled solid with
+  colour 0xA: +4 "%2d" (0x178), the call sign (0x190, 12 columns), the type 歩陸砲空輸 by +2
+  bits 1–3 (0x1F8), the members "%2d" (0x210) and the status (0x228, 10 columns): "  MOVE",
+  "  BUSY", "STAND BY", "  SHIFT", " RETURN" or a clear, by the type, +2 bits 4–5 and 6–7
+  (type 0: MOVE when moving, BUSY when waiting with sub 2; types 2–3: MOVE, then waiting with
+  sub 0 BUSY if a member has a support order other than 0 / 3 else STAND BY, sub 1 SHIFT, else
+  BUSY, returning RETURN; type 4: MOVE, STAND BY, RETURN; type 1 none). A type 5–7 reads past
+  the type and status tables (P20).
+- 0x3849, the cells: a cell's window (24 × 24, unframed, 8 px font) closed when the cell
+  holds no mark 1 and nobody; opened (its background saved) on a marked cell without 0x80
+  with someone there and no window; on the cells marked 0x81 with a window: a clear, the
+  "occupied" glyph 0x1C at its corner, then the player's groups (row 1) and the computer's
+  of kind > 0x20 (row 2): one to three, each group's glyph (+4); four or more, one glyph (0x17
+  for mixed types; one type: 0x18 + type below 3, else 0x1B) and the count "%02d". The type
+  scan of the computer's groups writes the friends' variable (the game's slip: with
+  computer groups on the cell, the friends' glyph follows the highest computer type). The
+  marks are cleared after. Glyphs are KOMA.DAT's 8 × 8 tiles at (8 + 24 x + 8 col, 0x20 +
+  24 y + 8 row), straight into the screen (x or y up to 15 accepted).
+- 0x1EC's regions: rows 0–22 (0x190, 16 i + 0x10)–(0x1EF, + 0xB) and the close button
+  (0x24A, 0x181)–(0x277, 0x18D) light their box (XOR 0xF) under the cursor; the grid (8,
+  0x20)–(0x16F, 0x187) does not; a right click is asked again. The regions 23 / 24 are
+  written 20 bytes past the 230-byte block allocated for them (the heap's slack). Region
+  24's window: framed, 32 × 7 at (0x168, 0x108), 16 px lines, the pattern DS:0x5E17 (a
+  checkerboard of 0 and 6) only when it prints anything, the rows above and the "Enemy …"
+  lines with their click; closed (its background back).
+- 0x5A2, the height map (direction from 5AC:A61 at (0x218, 0x110)): a framed window 55 × 15
+  at (0x60, 0x40), pattern DS:0x5E17, cleared; heights h from 60 count 30 less, lifted (h −
+  20) · 3 px from the base (0x140, 0xA8). Two passes of lines (11A1:8 kind 0, the tile's
+  colour: the S chunk's byte 0x100 + tile, signed: a byte from 0x80 draws nothing) along the
+  map's two axes from the direction's corner, a height below 20 giving "%d %dの高さが変"
+  (a message line; red at a line's first hex); a click and a clear on row 14; then the
+  diagonals back to front, each hex of height not 0 a 6 × 2 top in the tile's colour, a 2 ×
+  5 post in colour 7 on a player's unit or 4 on a spotted status-3 unit, and its body down
+  to the line in colour 0 (the second half 0xB on the map's edge rows and columns); "最高
+  地点は%d@" with the highest scaled height on row 14, the window closed. 11A1:8 draws
+  nothing when a coordinate leaves the screen.
+Emulated (`verify_pc98_p3 areadraw`: 0x1EC with its regions and region 24 clicks, then 0x5A2
+by direction, the screen primitives logged): 300 / 300. Fixtures `adv_start` "areadraw"
+(150). In the battle scene (`battle.AdvAreaMapHooks` from the panel's マップ, region 10): the
+menu, then the area map's own screen (ui/area_screen.gd playing the events: pictures,
+unframed windows that stay drawn, glyphs, the regions' highlight), Plus Dash's question,
+and the height map over the battle map; 144E:21D then closes the screen.
 
 **The unit information** (TACTICS3 ovseg 10 0x957(u), the player turn's codes 0x1D / 0x1E;
 `info_window_pc98`, `Turn.info_window_pc98`): Plus Dash's 0x467880 with three windows (5AC:954)

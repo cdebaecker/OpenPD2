@@ -194,6 +194,397 @@ class AreaMapHooks extends Hooks:
 		pass
 
 
+# --- the PC-98 area map's drawing (rules.area_screen_pc98 ...; notes/areamap-draw.md) -----
+
+## rules.AreaDraw: the 64 cell-window records [x, y, window] (x / y null until used) and
+## the windows' numbers (one per 5AC:954, in order).
+class AreaDraw:
+	var records: Array = []
+	var seq := 0
+
+	func _init() -> void:
+		for i in 64:
+			records.append([null, null, 0])
+
+	func win(out: Array, args: Array) -> int:
+		seq += 1
+		out.append(["win", seq] + args)
+		return seq
+
+
+const AREA_STATUS_TEXTS := ["  MOVE", "  BUSY", "STAND BY", "  SHIFT", " RETURN", "\f"]
+
+
+static func _area_cdiv(a: int, b: int) -> int:
+	var q := absi(a) / absi(b)
+	return q if (a < 0) == (b < 0) else -q
+
+
+## rules.area_screen_pc98: TACTICS3 ovseg 18 0x3127(arg) (mission: DS:0x143).
+static func area_screen_pc98(w: Pd2World, st: AreaDraw, arg: int, mission: int) -> Array:
+	var out := area_open_pc98(w, st, arg, mission)
+	for g in 64:
+		if g < 12 and not g & 1 and not (gb(w, g, 2) >> 4) & 3:
+			continue
+		if gb(w, g, 0x16) == 0xFF or not group_alive(w, g):
+			continue
+		grid_mark(w, s8(gb(w, g, 0x16)), s8(gb(w, g, 0x17)), 1)
+	w.radar = 1
+	out += area_cells_pc98(w, st)
+	out += area_status_pc98(w, st)
+	return out
+
+
+## 0x3127's drawing before the marks (grid_init's radar_window: the battle's hooks draw it;
+## the marks, the flag and the cells / status are grid_init's): the screen when the map is
+## not open (its records' windows to 0, the grid cleared), the three top windows, the close
+## button when arg, the fade back.
+static func area_open_pc98(w: Pd2World, st: AreaDraw, arg: int, mission: int) -> Array:
+	var out := []
+	if not w.radar:
+		out += [["fade", 0], ["palette", 0x8F70], ["picture", 0x91CF, -1, 0, 0]]
+		var n := (0x31 + _area_cdiv(w.ds16(0x50AD8E) - 1, 7)) & 0xFF
+		out.append(["picture", ["smap", n], mission - 1, 8, 0x20])
+		for r in st.records:
+			r[2] = 0
+		w.grid = PackedByteArray()
+		w.grid.resize(PC98_GRID)
+	for e in [[0x38, 0x12, ["str", 0x5E60, mission]], [0xF0, 5, ["time", s16(w.mission_turn), s16(w.start_time)]],
+			[0x140, 5, ["time", s16(w.mission_turn), 0]]]:
+		var k := st.win(out, [0, e[0], 0xA, e[1], 1, 0xC, 1])
+		out += [["print", k, e[2]], ["close", k]]
+	if arg:
+		out.append(["picture", 0x91E5, -1, 0x238, 0x180])
+	out.append(["fade", 100])
+	return out
+
+
+## rules.area_status_pc98: TACTICS3 ovseg 18 0x3388, the status list (a type 5-7:
+## ["undefined", "P20", g] and nothing after it).
+static func area_status_pc98(w: Pd2World, st: AreaDraw) -> Array:
+	var out := []
+	if not w.radar:
+		return out
+	for e in [[0xF0, ["time", s16(w.mission_turn), s16(w.start_time)]], [0x140, ["time", s16(w.mission_turn), 0]]]:
+		var k := st.win(out, [0, e[0], 0xA, 5, 1, 0xC, 1])
+		out += [["print", k, e[1]], ["close", k]]
+	for g in 23:
+		var f := gb(w, g, 2)
+		var y := g * 16 + 0x10
+		var state := (f >> 4) & 3
+		var sub := f >> 6
+		var typ := (f >> 1) & 7
+		if not g & 1 and state == 0:
+			continue
+		if gb(w, g, 0x16) == 0xFF:
+			continue
+		var n := group_alive(w, g)
+		if not n:
+			continue
+		if typ > 4:
+			out.append(["undefined", "P20", g])
+			return out
+		for e in [[0x178, 2, ["fmt", 0x91FF, gb(w, g, 4)]], [0x190, 0xC, ["str", 0x5CEE, gb(w, g, 1)]],
+				[0x1F8, 2, ["addr", 0x91F0 + 3 * typ]], [0x210, 2, ["fmt", 0x9203, n]]]:
+			var k := st.win(out, [0, e[0], y, e[1], 1, 0xC, 1])
+			out += [["pattern", k, "solid"], ["print", k, e[2]], ["close", k]]
+		var k2 := st.win(out, [0, 0x228, y, 0xA, 1, 0xC, 1])
+		out.append(["pattern", k2, "solid"])
+		var T := AREA_STATUS_TEXTS
+		var t: String = T[5]
+		if typ == 0:
+			t = T[0] if state == 1 else (T[1] if state == 2 and sub == 2 else T[5])
+		elif typ == 2 or typ == 3:
+			if state == 1:
+				t = T[0]
+			elif state == 2:
+				if sub == 0:
+					var busy := false
+					for i in 16:
+						var m := gb(w, g, 6 + i)
+						if m != 0xFF and ub(w, m, 6) != 0 and ub(w, m, 6) != 3:
+							busy = true
+					t = T[1] if busy else T[2]
+				else:
+					t = T[3] if sub == 1 else T[1]
+			else:
+				t = T[4] if state == 3 else T[5]
+		elif typ == 4:
+			t = T[0] if state == 1 else (T[2] if state == 2 and sub == 0 else (T[4] if state == 3 else T[5]))
+		out += [["print", k2, ["raw", t]], ["close", k2]]
+	return out
+
+
+## rules.area_cells_pc98: TACTICS3 ovseg 18 0x3849, the grid's cell windows (the game's
+## t1 / t2 slip kept: the enemies' type scan writes t1).
+static func area_cells_pc98(w: Pd2World, st: AreaDraw) -> Array:
+	var out := []
+	if not w.radar:
+		w.grid = PackedByteArray()
+		w.grid.resize(PC98_GRID)
+		return out
+	var alive := []
+	for g in 64:
+		alive.append(group_alive(w, g))
+	var on := func(g: int, x: int, y: int) -> bool:
+		return s8(gb(w, g, 0x16)) >= 0 and alive[g] and s8(gb(w, g, 0x16)) == x and s8(gb(w, g, 0x17)) == y
+	var anyone := func(x: int, y: int) -> bool:
+		for g in 64:
+			if on.call(g, x, y):
+				return true
+		return false
+	var window_of := func(x: int, y: int) -> Variant:
+		for r in st.records:
+			if r[2] and r[0] == x and r[1] == y:
+				return r
+		return null
+	for c in PC98_GRID:
+		var m := w.grid[c]
+		if not m:
+			continue
+		var x := c % 15
+		var y := c / 15
+		if not m & 1 and not anyone.call(x, y):
+			var r: Variant = window_of.call(x, y)
+			if r != null:
+				out.append(["close", r[2]])
+				r[2] = 0
+	for c in PC98_GRID:
+		var m := w.grid[c]
+		if not m:
+			continue
+		var x := c % 15
+		var y := c / 15
+		if m & 0x80 or not anyone.call(x, y) or window_of.call(x, y) != null:
+			continue
+		for r in st.records:
+			if not r[2]:
+				r[0] = x
+				r[1] = y
+				r[2] = st.win(out, [0, x * 24 + 8, y * 24 + 0x20, 3, 3, 8, 2])
+				out.append(["save", r[2]])
+				break
+	for c in PC98_GRID:
+		if not w.grid[c] & 0x81:
+			continue
+		var x := c % 15
+		var y := c / 15
+		var r: Variant = window_of.call(x, y)
+		if r == null:
+			continue
+		var k: int = r[2]
+		out.append(["print", k, ["addr", 0x9207]])
+		var fs := []
+		var es := []
+		for g in 64:
+			if g >= 23 and gb(w, g, 0x21) & 0xF0 > 0x20:
+				continue
+			if g < 12 and not g & 1 and not (gb(w, g, 2) >> 4) & 3:
+				continue
+			if on.call(g, x, y):
+				fs.append(g)
+		for g in range(23, 64):
+			if gb(w, g, 0x21) & 0xF0 > 0x20 and on.call(g, x, y):
+				es.append(g)
+		var F := [0, 0, 0, 0, 0, 0, 0, 0]
+		var E := [0, 0, 0, 0, 0, 0, 0, 0]
+		for g in fs:
+			F[(gb(w, g, 2) >> 1) & 7] += 1
+		for g in es:
+			E[(gb(w, g, 2) >> 1) & 7] += 1
+		var t1 := 0xFF
+		var kf := 0
+		var ke := 0
+		for i in 5:
+			if F[i]:
+				if t1 == 0xFF:
+					t1 = i
+				kf += 1
+		for i in 5:
+			if E[i]:
+				t1 = i                        # (the slip: t2 tested, t1 written)
+				ke += 1
+		if fs.size() + es.size():
+			out.append(["glyph", x, y, 0, 0, 0x1C])
+		for e in [[1, fs, kf, 0x9209], [2, es, ke, 0x920E]]:
+			var gs: Array = e[1]
+			if gs.size() >= 1 and gs.size() <= 3:
+				for j in gs.size():
+					out.append(["glyph", x, y, e[0], j, gb(w, gs[j], 4)])
+			elif gs.size() >= 4:
+				var gl := 0x17
+				if e[2] == 1:
+					gl = (t1 + 0x18) & 0xFF if e[0] == 2 or s8(t1) < 3 else 0x1B
+				out += [["glyph", x, y, e[0], 0, gl], ["pos", k, 1, e[0]], ["print", k, ["fmt", e[3], gs.size()]]]
+	w.grid = PackedByteArray()
+	w.grid.resize(PC98_GRID)
+	return out
+
+
+## rules.area_cell_window_pc98: TACTICS3 ovseg 18 0x1EC's region 24 window at cell (x, y).
+static func area_cell_window_pc98(w: Pd2World, st: AreaDraw, x: int, y: int) -> Array:
+	var out := []
+	var k := st.win(out, [1, 0x168, 0x108, 0x20, 7, 0x10, 1])
+	var head := out.size()
+	var n := 0
+	var air := 0
+	var ground := 0
+	for g in 64:
+		if s8(gb(w, g, 0x16)) != x or s8(gb(w, g, 0x17)) != y:
+			continue
+		var c := group_alive(w, g)
+		if not c:
+			continue
+		if g < 23:
+			out.append(["print", k, ["fmt", 0x906E, ["str", 0x5CEE, gb(w, g, 1)], c]])
+			n += 1
+		elif gb(w, g, 0x21) & 0xF0 <= 0x20:
+			out.append(["print", k, ["fmt", 0x9078, ["str", 0x5CEE, gb(w, g, 1)], c]])
+			n += 1
+		elif (gb(w, g, 2) >> 1) & 7 >= 3:
+			air += 1
+		else:
+			ground += 1
+	if n & 1:
+		out.append(["print", k, ["fmt", 0x9082]])
+	if n or air or ground:
+		out.append(["print", k, ["fmt", 0x9084, air, ground]])
+	if out.size() > head:
+		out.insert(head, ["pattern", k, 0x5E17])
+	out.append(["close", k])
+	return out
+
+
+const HEIGHT_SPANS3 := [[1, 0x46, 2, 0x46, 1, 0x46, 2, 0x46], [0x45, 1, 2, 0x46, 1, 0x46, 0x44, 1],
+	[0x45, 1, 0x44, 1, 0x45, 1, 0x44, 1], [1, 0x46, 0x44, 1, 0x45, 1, 2, 0x46]]
+
+
+## rules.height_map_pc98: TACTICS3 ovseg 18 0x5A2's relief for direction d (-2 nothing).
+static func height_map_pc98(w: Pd2World, st: AreaDraw, d: int) -> Array:
+	var out := []
+	if d == -2:
+		return out
+	d &= 3
+	var M := Pd2World.MAP
+	var H0 := func(x: int, y: int) -> int: return w.H[x + M * y]
+	var T0 := func(x: int, y: int) -> int: return s8(w.terrain[0x100 + w.T[x + M * y]])
+	var odd := d % 2 == 1
+	var H := func(a: int, b: int) -> int: return H0.call(b, a) if odd else H0.call(a, b)
+	var T := func(a: int, b: int) -> int: return T0.call(b, a) if odd else T0.call(a, b)
+	var adj := func(h: int) -> int: return h - 0x1E if h >= 0x3C else h
+	var lift := func(h: int) -> int: return (h - 20) * 3
+	var k := st.win(out, [1, 0x60, 0x40, 0x37, 0xF, 0x10, 0])
+	out += [["pattern", k, 0x5E17], ["print", k, ["addr", 0x90E8]]]
+	var sp: Array = HEIGHT_SPANS3[d]
+	var sA := signi(sp[1] - sp[0])
+	var sB := signi(sp[3] - sp[2])
+	var sC := signi(sp[5] - sp[4])
+	var sD := signi(sp[7] - sp[6])
+	var si: int = sp[0]
+	var rx := 0x140
+	var by := 0xA8
+	while si != sp[1]:
+		var b1: int = sp[2] + sB
+		var prev: int = H.call(si, b1)
+		if prev < 0x14:
+			out.append(["note", "5CE", ["fmt", 0x90FA if odd else 0x90EA] + ([b1, si] if odd else [si, b1])])
+		prev = adj.call(prev)
+		var j: int = sp[2]
+		var py := by + 1
+		var px := rx
+		while j != sp[3]:
+			var cur: int = H.call(si, j)
+			if cur < 0x14:
+				out.append(["note", "6A4", ["fmt", 0x911A if odd else 0x910A] + ([j, si] if odd else [si, j])])
+			var col: int = T.call(si, j)
+			cur = adj.call(cur)
+			out.append(["rect", px, py - 1 - lift.call(prev), px - 6, py - lift.call(cur), 0, col, 0])
+			prev = cur
+			j += sB
+			px -= 3
+			py += 1
+		si += sA
+		rx += 3
+		by += 1
+	by = 0xA8
+	var jj: int = sp[4]
+	rx = 0x140 - 3
+	while jj != sp[5]:
+		var prev2: int = adj.call(H.call(sp[6] + sD, jj))
+		var s2: int = sp[6]
+		var py2 := by + 1
+		var px2 := rx
+		while s2 != sp[7]:
+			var cur2: int = adj.call(H.call(s2, jj))
+			var col2: int = T.call(s2, jj)
+			out.append(["rect", px2, py2 - 1 - lift.call(prev2), px2 + 6, py2 - lift.call(cur2), 0, col2, 0])
+			prev2 = cur2
+			s2 += sD
+			px2 += 3
+			py2 += 1
+		jj += sC
+		rx -= 3
+		by += 1
+	out += [["pos", k, 0, 0xE], ["print", k, ["addr", 0x912A]]]
+	var maxh := [0]
+	var block := func(X: int, Y: int, px: int, by_: int, edge: bool) -> void:
+		var cur: int = H0.call(X, Y)
+		if cur == 0:
+			return
+		cur = adj.call(cur)
+		maxh[0] = maxi(maxh[0], cur)
+		var mark := -1
+		var u: int = w.O[X + M * Y] - 1
+		if u != -1:
+			var s_ := s8(ub(w, u, 0x36))
+			if s_ == 0:
+				mark = 7
+			elif s_ == 3 and ub(w, u, 0) & 0x10:
+				mark = 4
+		var top: int = by_ - lift.call(cur)
+		out.append(["rect", px, top, px + 5, top + 1, 0, T0.call(X, Y), 2])
+		if mark != -1:
+			out.append(["rect", px + 2, top, px + 3, top - 4, 0, mark, 2])
+		var body := 0xB if edge and (Y == 1 or Y == 0x46 or X == 1 or X == 0x46) else 0
+		out.append(["rect", px, by_, px + 5, top + 2, 0, body, 2])
+	by = 0xA8
+	si = 1
+	rx = 0x140
+	while si < 0x46:
+		var t3: Array = [[1, 1, si, -1], [si, -1, 0x46, -1], [0x46, -1, 0x46 - si + 1, 1], [0x46 - si + 1, 1, 1, 1]][d]
+		var X: int = t3[0]
+		var Y: int = t3[2]
+		var kk := si
+		var px3 := rx
+		while kk >= 0:
+			block.call(X, Y, px3, by, false)
+			kk -= 1
+			px3 += 6
+			X += t3[1]
+			Y += t3[3]
+		si += 1
+		by += 1
+		rx -= 3
+	si = 1
+	while si < 0x46:
+		var t4: Array = [[si, 1, 0x46, -1], [0x46, -1, 0x46 - si + 1, -1], [0x46 - si + 1, -1, 1, 1], [1, 1, si, 1]][d]
+		var X4: int = t4[0]
+		var Y4: int = t4[2]
+		var k4 := 0x46
+		var px4 := rx
+		while k4 >= si:
+			block.call(X4, Y4, px4, by, true)
+			k4 -= 1
+			px4 += 6
+			Y4 += t4[3]
+			X4 += t4[1]
+		si += 1
+		by += 1
+		rx += 3
+	out += [["pos", k, 0, 0xE], ["print", k, ["fmt", 0x912D, maxh[0]]], ["close", k]]
+	return out
+
+
 ## rules.area_cell_info_pc98: TACTICS3 ovseg 18 0x1EC's region 24 (display only)
 static func area_cell_info_pc98(w: Pd2World, hooks: AreaMapHooks) -> void:
 	var c := hooks.grid_click()

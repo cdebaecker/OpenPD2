@@ -197,6 +197,7 @@ for _part, _d in ((1, 0x96), (2, -8), (3, 0)):
     TACTICS_TEXTS[_part].update({va: a + _d for va, a in MELEE_TEXTS3.items()})
 TACTICS_TEXT_PTRS = {1: {0x517838: 0x8958, 0x517850: 0x895A}, 2: {0x517838: 0x88BA, 0x517850: 0x88BC},
                      3: {0x517838: 0x88C2, 0x517850: 0x88C4}}
+AREA_TEXTS = {'enemy': {1: 0x92FA, 2: 0x92BC, 3: 0x9084}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,
                0x5104D4, 0x5104E0, 0x5104EC, 0x5104F8, 0x510504, 0x510510, 0x51051C)
 
@@ -379,6 +380,29 @@ def export_report_pictures(part, by_name, out, report=None):
                     put(kind.lower(), i, info['w'], info['h'], px, pal)
 
 
+def export_area_pictures(part, by_name, out):
+    """TACTICS3 ovseg 18's area map (notes/areamap-draw.md): ido_g.gcp (the screen at (0,
+    0)), ido_gb.gcp (the close button at (0x238, 0x180)) in the screen's palette (DS:0x8F70:
+    PLAN_G.GCP's colours; 8-bit BMPs, colours 0-15) and koma.dat as it is (0x4047's 8 x 8
+    glyphs, 32 bytes each: 8 rows of plane B, then R, G, I; bit 7 the leftmost pixel)."""
+    if 'IDO_G.GCP' not in by_name:
+        return
+    pal = list(gcp.palette_rgb(gcp.parse_header(by_name['IDO_G.GCP']))) + [(0, 0, 0)] * 240
+
+    def put(kind, i, w, h, px):
+        d = os.path.join(out, 'adv%d' % part, 'images', kind)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, '%02d.bmp' % i), 'wb') as f:
+            f.write(_bmp_pal(w, h, px, pal))
+    for name in ('IDO_G', 'IDO_GB'):
+        if name + '.GCP' in by_name:
+            hd, planes = gcp.decode(by_name[name + '.GCP'])[:2]
+            put(name.lower(), 0, *gcp.to_indexed(hd, planes))
+    if 'KOMA.DAT' in by_name:
+        with open(os.path.join(out, 'adv%d' % part, 'koma.dat'), 'wb') as f:
+            f.write(by_name['KOMA.DAT'])
+
+
 def export_shell(files, out):
     """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
     kinds (DS:0x158) and the start question ("%sキャンペーン：%sを始めます")."""
@@ -427,6 +451,8 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         **named_lists([_str(ds, q) for q in ptrs]),
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
         'exe_text': {**(texts or {}), **tactics_texts(ds, part)},
+        # the area map's own texts (TACTICSn ovseg 18; TACTICS3 DS:0x9084 "Enemy air group ...")
+        'area_texts': {k: _str(ds, a[part]) for k, a in AREA_TEXTS.items()},
         'brief_names': bnames or [],
         'brief_data': bdata or [],
         'brief_ranks': branks or [],
@@ -579,6 +605,7 @@ def main():
         export_missions(part, by_name, a.out, pal)
         export_plan_pictures(part, by_name, a.out)
         export_report_pictures(part, by_name, a.out, files.get(REPORT_EXE[part]))
+        export_area_pictures(part, by_name, a.out)
         export_messages(part, by_name, a.out)
         export_units(part, by_name, a.out, pal)
     export_save(files, by_name, a.out)

@@ -2292,7 +2292,7 @@ class AdvPlayerHooks extends Turn.PlayerTurnHooks:
 		hk.w = w
 		Flight.map_menu_pc98(w, hk)
 		Flight.refresh_panels(w)
-		battle.call_deferred("radar_hide")
+		battle.call_deferred("area_close")
 
 
 func adv_system_menu() -> int:
@@ -2386,38 +2386,59 @@ class AdvTacticsMenuHooks extends Brief3.MenuHooks:
 
 class AdvAreaMapHooks extends Flight.AreaMapHooks:
 	## ovseg 18 0x186's windows in the battle scene (worker thread): the menu (DS:0x8FD8 =
-	## Plus Dash's 0x510560 / 0x510570, 0xC columns at (0x1D8, 0x110)), the area map in Plus
-	## Dash's flight window (its close region is 23 here; rows 20-22 and region 24, the
-	## grid's group list, are not offered by that window: A16), the question as Plus Dash's,
-	## the height map as Plus Dash's (its direction window, then the relief).
+	## Plus Dash's 0x510560 / 0x510570, 0xC columns at (0x1D8, 0x110)); the area map on its
+	## own screen (ui/area_screen.gd: 0x3127's opening, 0x3849's cells, 0x3388's status list,
+	## 0x1EC's regions and region 24's window, Flight's events); the height map's direction
+	## (5AC:A61 at (0x218, 0x110), DS:0x8FD0's 南東 / 北東 / 北西 / 南西, 4 columns) and
+	## relief (0x5A2). The cell picker 0x49C5 takes a click on the grid (its own drawing is
+	## not read: notes/shortcuts-audit.md); the question as Plus Dash's.
 	var battle
 	var w: Pd2World
+	var cell := Vector2i.ZERO
+
+	func _st() -> Flight.AreaDraw:
+		if battle.area_st == null:
+			battle.area_st = Flight.AreaDraw.new()
+		return battle.area_st
 
 	func map_menu() -> int:
 		var labels := Flight.MAP_MENU_LABELS.map(func(a): return GameData.exe_text("dash", a))
 		return battle.ask_select(0x1D8, 0x110, labels, 0xC)
 
 	func height_map() -> void:
-		battle.call_deferred("_height_menu")
+		var labels := Flight.HEIGHT_MENU_LABELS.map(func(a): return GameData.exe_text("dash", a))
+		var d: int = battle.ask_select(0x218, 0x110, labels, 4)
+		battle.area_draw(Flight.height_map_pc98(w, _st(), d), true)
 
 	func radar_window(param: int) -> int:
-		battle.call_deferred("radar_show", RadarView.take(w), param)
+		var ds: PackedByteArray = battle.adv_tactics_ds
+		battle.area_draw(Flight.area_open_pc98(w, _st(), param, ds[0x143] if ds.size() > 0x143 else 1))
 		return 0
 
 	func radar_draw() -> int:
-		battle.call_deferred("radar_update", RadarView.take(w))
+		battle.area_draw(Flight.area_cells_pc98(w, _st()))
 		return 0
 
 	func air_report() -> int:
-		battle.call_deferred("radar_update", RadarView.take(w))
+		battle.area_draw(Flight.area_status_pc98(w, _st()))
 		return 0
 
 	func region() -> int:
-		var r := int(battle.ask_radar("region"))
-		return 23 if r == 20 else r
+		var r: Array = battle.ask_area_region()
+		cell = Vector2i((int(r[1].x) - 8) / 24, (int(r[1].y) - 0x20) / 24)
+		return int(r[0])
+
+	func grid_click() -> Vector2i:
+		return cell
+
+	func cell_info(x: int, y: int, _rows: Array, _air: int, _ground: int) -> void:
+		battle.area_draw(Flight.area_cell_window_pc98(w, _st(), x, y))
 
 	func point(_g: int, x: int, y: int) -> Variant:
-		return battle.ask_radar("cell", Vector2i(x, y))
+		var r: Array = battle.ask_area_region(true)
+		if int(r[0]) != 24:
+			return null
+		return Vector2i((int(r[1].x) - 8) / 24, (int(r[1].y) - 0x20) / 24)
 
 	func confirm(g: int, x: int, y: int) -> int:
 		var text: String = GameData.exe_text("dash", 0x5146F0,
@@ -10350,6 +10371,71 @@ func radar_say_wait(t: String, code: int) -> void:
 	gw.waits = true
 	await gw.print_text(str(r.lines[(code >> 4) & 0xF][0]))
 	react_sem.post()
+
+
+var area_screen: AreaScreen = null
+var area_st = null                 # Flight.AreaDraw: the area map's window records (ovseg 18)
+
+
+func area_draw(ev: Array, transparent := false) -> void:
+	## on a worker thread: the area map's events (Flight's) played on its screen, waiting
+	## until they are done (their '@' clicked). auto_react: not shown.
+	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id() or ev.is_empty():
+		return
+	call_deferred("_area_play", ev, transparent)
+	waiting_on = "_area_play"
+	react_sem.wait()
+	waiting_on = ""
+
+
+func _area(transparent := false) -> AreaScreen:
+	if area_screen == null or not is_instance_valid(area_screen):
+		area_screen = AreaScreen.new()
+		area_screen.battle = self
+		area_screen.campaign = campaign
+		area_screen.mouse_filter = Control.MOUSE_FILTER_PASS if transparent else Control.MOUSE_FILTER_STOP
+		_win_root().add_child(area_screen)
+	return area_screen
+
+
+func _area_play(ev: Array, transparent: bool) -> void:
+	var a := _area(transparent)
+	await a.play(ev)
+	if transparent and not w.radar:
+		area_close()                   # (the height map over the battle map: its window closed)
+	react_sem.post()
+
+
+func area_close() -> void:
+	## 0x37A1: the area map's windows and screen gone (DS:0x8FEE is the flow's)
+	if area_screen and is_instance_valid(area_screen):
+		area_screen.queue_free()
+	area_screen = null
+	area_st = null
+
+
+func ask_area_region(grid_only := false) -> Array:
+	## 1126:39 on 0x1EC's regions (worker thread): [index, click position]; a right click is
+	## ignored. grid_only: the cell picker's click (region 24 or none). auto_react: close.
+	if not scripted.is_empty():
+		var v: Variant = scripted.pop_front()
+		return v if v is Array else [int(v), Vector2i.ZERO]
+	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return [-1 if grid_only else 23, Vector2i.ZERO]
+	call_deferred("_open_area_region")
+	waiting_on = "_open_area_region"
+	react_sem.wait()
+	waiting_on = ""
+	return react_answer
+
+
+func _open_area_region() -> void:
+	var a := _area()
+	a.area_regions()
+	a.picking = true
+	a.region_picked.connect(func(r: int, at: Vector2i):
+		react_answer = [r, at]
+		react_sem.post(), CONNECT_ONE_SHOT)
 
 
 func radar_close(n: int) -> void:
