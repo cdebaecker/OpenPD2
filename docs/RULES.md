@@ -5021,6 +5021,28 @@ fixtures `adv_start` (a quarter of the cases run the loop).
   0x14F7 alone) and the loop's resume cases: 13 of 15 planted bugs caught (the music's
   fourth piece needs mission 7, the block's mirror a load that changes it).
 
+**The map's unit cells** (TACTICS3 res CAE:33A / CAE:4; `rules.unit_cell_pc98` /
+`unit_sprite_pc98`, `Turn.unit_cell_pc98` / `unit_sprite_pc98`; emulated `verify_pc98_p3
+cell` 800 / 0 and `sprite` 780 / 0 (no EMS); fixtures `adv_start` "unit_cell"; planted bugs 11 / 11
+in the ports; drawn by `battle._draw_unit_pc98`, probe `tests/adv_map_shot.gd`). The hex
+(CAE's cell draw) is Plus Dash's 48 × 36 cell at the same origin: VRAM row (y − view y) ×
+0xB40, column (x − view x) × 6 bytes, odd rows 3 bytes (24 px) further. CAE:33A(cell, u) is
+part 1's C5F:7A9 (`status_line_pc98`, above) with the sprite: **nothing** for a computer's
+unit (+0x36 ≥ 3) not spotted unless debug 0x40; else the sprite at (8, 4), the damage at (8,
+8), and for the player's side the AP at (8, 28) and the marks at (32, 28) (CAE:C76's digits
+unsigned; debug 0x1000 the large ones). Its bitmaps are Pd2.exe's byte for byte (digits
+DS:0x8424, large 0x83DE, marks 0x8456, the hex mark 0x845B, the mine / strike marks 0x857B).
+*The sprite* CAE:4(u): the set is the machine record's +0x1A, the frame **(+4 >> 6) & 7**
+(Plus Dash: +5 & 7); MUNIT.PCK's entry below 8, TUNIT.PCK's (s − 8) below 0x19, else
+HUNIT.SLD's 0xC00-byte block s − 0x19 (as Plus Dash DASH; PD2 changes at 0x18); a set is six
+0x200-byte frames (32 × 32: a mask plane, cleared to colour 0 through the GRCG, then planes
+for bits 0-2), so frames 6 and 7 read past it (undefined; the port draws none). The packs
+are read once a set changes (DS:0xAD08 / 0xAD0A); with EMS (DS:0x5E57) they are copied there
+first and read back the same. With debug bit 1, EMS of 0x6D pages or more and the crew's +2
+= 0 the crew's KUNIT picture (0x280 B) is drawn instead (1267:8D8): not ported (no EMS in the
+port). The colours are HEX_G.GCP's 16 (the import's adv<n>/units.json). The files are the
+same as Plus Dash's but for one TUNIT entry.
+
 **The player's turn** (TACTICS3 ovseg 1 0x913, from the turn loop after MES 0x1E1 "user
 turn starts"; `rules.player_turn_pc98`, `Turn.player_turn_pc98`). A loop over the battle
 screen's commands, each from res 7E4:4D8 (the screen's hit areas: map, scroll strips and

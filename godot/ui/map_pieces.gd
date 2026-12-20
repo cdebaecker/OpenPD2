@@ -18,11 +18,23 @@ class_name MapPieces
 ##   with option 0x40;
 ## - with option 0x8000 (DASH) a mine (the F layer's bit 7) and a strike's mark (12 x 16,
 ##   DS:0x518E08 + 0x60 k: mask and planes 0-2) at (24, 8) / (24, 10) (0x48ECA0).
-## Colours: the battle's 16 (the import's tactical palette).
+## Colours: the battle's 16 (the import's tactical palette); Advanced (adv1-3, use(camp)):
+## its units.json's (HEX_G.GCP's palette). TACTICSn draws the same way (res CAE:33A / CAE:4,
+## rules.unit_cell_pc98 / unit_sprite_pc98) with the frame (+4 >> 6) & 7 and HUNIT from set
+## 0x19, its bitmaps byte for byte Pd2.exe's (TACTICS3 DS:0x8424, 0x83DE, 0x8456, 0x845B,
+## 0x857B).
 
 static var _doc := {}
 static var _units := {}
 static var _tex := {}
+static var _pal: Array = []            # the campaign's palette (Advanced), else GameData.palette
+static var _pal_tag := ""
+
+
+static func use(camp: String) -> void:
+	## the colours for a campaign's battle: Advanced's own (its units.json), else Plus Dash's
+	_pal = units(camp).get("palette", []) if camp.begins_with("adv") else []
+	_pal_tag = camp if not _pal.is_empty() else ""
 
 
 static func doc() -> Dictionary:
@@ -44,12 +56,14 @@ static func units(camp: String) -> Dictionary:
 			for k in ["m", "t", "h"]:
 				d[k] = j.get(k, []).map(func(e): return Marshalls.base64_to_raw(e))
 			d["kiri"] = Marshalls.base64_to_raw(j.get("kiri", ""))
+			if j.has("palette"):
+				d["palette"] = j.palette
 		_units[camp] = d
 	return _units[camp]
 
 
 static func col(i: int) -> Color:
-	var p: Array = GameData.palette
+	var p: Array = _pal if not _pal.is_empty() else GameData.palette
 	return Color8(int(p[i][0]), int(p[i][1]), int(p[i][2])) if i >= 0 and i < p.size() else Color.WHITE
 
 
@@ -64,7 +78,7 @@ static func sprite(camp: String, kind: int, facing: int) -> Texture2D:
 	if _tex.has(key):
 		return _tex[key]
 	var u := units(camp)
-	var lim := 0x19 if camp == "dash" else 0x18
+	var lim := 0x19 if camp == "dash" or camp.begins_with("adv") else 0x18
 	var blk := PackedByteArray()
 	if kind < 8:
 		blk = u.m[kind] if kind < u.get("m", []).size() else PackedByteArray()
@@ -89,15 +103,16 @@ static func sprite(camp: String, kind: int, facing: int) -> Texture2D:
 
 
 static func hexmark() -> Texture2D:
-	if not _tex.has("hex"):
+	var key := "hex" + _pal_tag
+	if not _tex.has(key):
 		var d: PackedByteArray = doc().get("hexmark", PackedByteArray())
 		var img := _img(48, 47)
 		for y in 47:
 			for x in 48:
 				if d.size() >= 282 and d[y * 6 + x / 8] & (0x80 >> (x & 7)):
 					img.set_pixel(x, y, col(6))
-		_tex["hex"] = ImageTexture.create_from_image(img)
-	return _tex["hex"]
+		_tex[key] = ImageTexture.create_from_image(img)
+	return _tex[key]
 
 
 static func stripes() -> Texture2D:

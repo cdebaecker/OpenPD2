@@ -508,6 +508,42 @@ const PLAYER_TURN_CONFIRM_PC98 := {0x10: [0x1DE, 0, 0x82], 0x11: [0x1DF, 0, 0x81
 ## TACTICS ovseg 1 0x0 (rules.unit_list_pc98): units 0-39 in play of side 0, sorted by AP
 ## (+0xE signed, highest first, by swaps), one line each; none: view(0, 0) and -1. Returns
 ## the unit picked, -1 on a right click; a line past the list's end reads the heap: fault.
+## TACTICS3 res CAE:4 (rules.unit_sprite_pc98): the map sprite's [file, entry, frame]: the
+## set machine +0x1A ("m" below 8, "t" s - 8 below 0x19, "h" s - 0x19), the frame
+## (+4 >> 6) & 7 (frames 6 and 7 read past the set's six: undefined). [] for a unit without
+## a machine (machine -1's record: not modelled).
+static func unit_sprite_pc98(w: Pd2World, u: int) -> Array:
+	var m := w.sb(u, 0xC)
+	if m < 0:
+		return []
+	var s := w.machine(m, 0x1A)
+	var f := (w.ub(u, 4) | w.ub(u, 5) << 8) >> 6 & 7
+	if s < 8:
+		return ["m", s, f]
+	return ["t", s - 8, f] if s < 0x19 else ["h", s - 0x19, f]
+
+
+## TACTICS3 res CAE:33A (rules.unit_cell_pc98): the unit in its map cell: [] for a computer's
+## unit (+0x36 >= 3, signed) not spotted (+0 bit 4) unless debug 0x40; else ["sprite"] (at
+## (8, 4)), the damage [0x281, 100 - condition, colour 7 / 0xF / 4], and for the player's
+## side the AP [0x8C1, AP, Fire.ap_colour] and the marks [0x8C4, 4, 2 concealed | 1
+## carrying] when any (the offsets: (8, 8), (8, 28), (32, 28) in the cell). Debug bit 1's
+## KUNIT faces need EMS: not drawn (the port has none).
+static func unit_cell_pc98(w: Pd2World, u: int, debug: int) -> Array:
+	var side := w.sb(u, 0x36)
+	if not (debug & 0x40) and not (w.ub(u, 0) & 0x10) and side >= 3:
+		return []
+	var lost := 100 - w.ub(u, 0xD)
+	var out := [["sprite"], [0x281, lost, 7 if lost < 50 else (0xF if lost < 75 else 4)]]
+	if side >= 3:
+		return out
+	out.append([0x8C1, w.sb(u, 0xE), Fire.ap_colour(w, u, debug)])
+	var marks := (2 if w.ub(u, 0) & 0x20 else 0) | (1 if w.ub(u, 0x34) != 0xFF else 0)
+	if marks:
+		out.append([0x8C4, 4, marks])
+	return out
+
+
 ## TACTICS ovseg 1 0x0's lines (rules.unit_list_rows_pc98): per unit WMES 0x1BC's arguments
 ## for 3E0:3 (Brief3.fmt_1161): 0x70, ["code", m] (the name table's 320 + m: machine +0xC,
 ## signed), ["given", c] (DS:0x5756's entry: the crew's +0, signed, crew -1 the stock's

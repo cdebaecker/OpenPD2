@@ -472,6 +472,23 @@ def export_missions(part, by_name, out, pal):
             json.dump(doc, f, ensure_ascii=False)
 
 
+def export_units(part, by_name, out, pal):
+    """adv<n>/units.json: the map sprites as TACTICSn reads them (res CAE:4, part 3's
+    address): MUNIT.PCK's entries (sets 0-7), TUNIT.PCK's (8-0x18), HUNIT.SLD's 0xC00-byte
+    blocks (0x19 on), each six 0x200-byte frames of a mask and three planes; the smoke
+    KIRI.SLD; the battle's 16 colours (HEX_G.GCP's palette), as pd2_import's units.json
+    with the palette added."""
+    units = {}
+    for key, name in (('m', 'MUNIT.PCK'), ('t', 'TUNIT.PCK')):
+        units[key] = [b64(pd2dt.decode_chunk(c) or b'') for c in pd2dt.split_pck(by_name[name])]
+    h = pd2dt.decode_chunk(by_name['HUNIT.SLD']) or b''
+    units['h'] = [b64(h[i:i + 0xC00]) for i in range(0, len(h), 0xC00)]
+    units['kiri'] = b64(pd2dt.decode_chunk(by_name['KIRI.SLD']) or b'')
+    units['palette'] = [list(c) for c in pal]
+    os.makedirs(os.path.join(out, 'adv%d' % part), exist_ok=True)
+    json.dump(units, open(os.path.join(out, 'adv%d' % part, 'units.json'), 'w'))
+
+
 def export_messages(part, by_name, out):
     doc = {'mes': [_texts(c) for c in _decoded(by_name, f'MES{part}.PCK')],
            'wmes': [_texts(c) for c in _decoded(by_name, f'WMES{part}.PCK')],
@@ -556,6 +573,7 @@ def main():
         export_plan_pictures(part, by_name, a.out)
         export_report_pictures(part, by_name, a.out, files.get(REPORT_EXE[part]))
         export_messages(part, by_name, a.out)
+        export_units(part, by_name, a.out, pal)
     export_save(files, by_name, a.out)
     export_shell(files, a.out)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}

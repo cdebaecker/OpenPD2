@@ -12509,6 +12509,7 @@ func _draw_overlay() -> void:
 	## mines and strikes (option 0x8000, DASH)
 	if w == null:
 		return
+	MapPieces.use(campaign)                 # (Advanced: its own 16 colours)
 	var dw := w
 	if (ai_running or move_thread != null) and react_panel == null:
 		# the rules run on a worker thread: draw the world as it was when the worker last
@@ -12598,7 +12599,10 @@ func _draw_cells(dw: Pd2World, vr: Rect2, done_cells: Dictionary) -> void:
 
 
 func _draw_unit(dw: Pd2World, u: int, o: Vector2, see_all: bool, large: bool) -> void:
-	## 0x4F17F0 at the cell's origin o
+	## 0x4F17F0 at the cell's origin o (Advanced: _draw_unit_pc98)
+	if dw.pc98:
+		_draw_unit_pc98(dw, u, o)
+		return
 	var enemy := dw.is_enemy(u)
 	var spotted := (dw.ub(u, 0) & 0x10) != 0
 	if enemy and not spotted and not see_all and not (dw.phase == 3 and options & 8):
@@ -12615,6 +12619,28 @@ func _draw_unit(dw: Pd2World, u: int, o: Vector2, see_all: bool, large: bool) ->
 	var ic := (2 if dw.ub(u, 0) & 0x20 else 0) | (1 if dw.ub(u, 0x34) != 0xFF else 0)
 	if ic:
 		MapPieces.icons(overlay, o + Vector2(32, 28), ic)
+
+
+func _draw_unit_pc98(dw: Pd2World, u: int, o: Vector2) -> void:
+	## TACTICSn's res CAE:33A at the cell's origin o (Turn.unit_cell_pc98, unit_sprite_pc98):
+	## the debug word stands for Plus Dash's options (0x40 see all, 0x80 the AP's colour,
+	## 0x1000 the large digits); the offsets as 0x4F17F0's
+	MapPieces.use(campaign)
+	var dbg := adv_tactics_debug
+	for e in Turn.unit_cell_pc98(dw, u, dbg):
+		if str(e[0]) == "sprite":
+			var sp := Turn.unit_sprite_pc98(dw, u)
+			if sp.is_empty():
+				continue
+			var kind: int = int(sp[1]) + {"m": 0, "t": 8, "h": 0x19}[sp[0]]
+			var t := MapPieces.sprite(campaign, kind, int(sp[2]))
+			if t:
+				overlay.draw_texture(t, o + Vector2(8, 4))
+		elif int(e[0]) == 0x8C4:
+			MapPieces.icons(overlay, o + Vector2(32, 28), int(e[2]))
+		else:
+			MapPieces.number(overlay, o + (Vector2(8, 8) if int(e[0]) == 0x281 else Vector2(8, 28)), int(e[1]),
+					int(e[2]), (dbg & 0x1000) != 0)
 
 
 # --- the armament screen's debug menu (0x4595F0; Equipment.debug_menu, emulated) -------------
