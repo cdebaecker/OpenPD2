@@ -530,6 +530,102 @@ func _cards() -> void:
 		await _click()
 
 
+# --- Advanced POWER DoLLS 2's debrief (REPORTn: Report3.main's screens) ------------------
+
+func _adv_picture(data: Array) -> void:
+	## REPORT3 main's picture ([dir, index, [RMES ids]]: images/<dir>/NN.bmp of the part:
+	## single / m_clr / m_fail / gameover), faded in, a click; with texts: dimmed to 50
+	## (fade 0x32), the two RMES lines printed (778:4D, df5:1F3) in the whole screen's
+	## window as the debrief's, a click
+	_clear_windows()
+	_bright = 0.0
+	_picture(str(data[0]), int(data[1]))
+	_bright = 0.0
+	await _fade(1.0)
+	await _click()
+	var ids: Array = data[2] if data.size() > 2 else []
+	if ids.is_empty():
+		return
+	await _fade(0.5)
+	# (df5:1F3 prints on the text layer over the dimmed picture: ESC* clears only that layer)
+	var gw := _text_window(0, 0, 0x50, 0x19, 1, false)
+	for id in ids:
+		var t: String = GameData.debrief_raw(battle.campaign, int(id))
+		if t.strip_edges() == "":
+			continue
+		if GameWindow.translated(t):          # (engine-side: where the Japanese stands, row 7, column 10)
+			var lines := GameWindow.fit(t, 0x50 - 10).split("\n")
+			t = "\n".repeat(7) + "\n".join(Array(lines).map(func(l): return " ".repeat(10) + l))
+		await gw.print_text(t.replace("\r", "\n"))
+	await _click()
+	_clear_windows()
+
+
+const ADV_CARD_PATTERN := [[0, 6, 0, 6, 0, 6, 0, 6], [6, 0, 6, 0, 6, 0, 6, 0]]   # REPORT3 DS:0x5D51
+
+
+func _adv_cards(ops: Array) -> void:
+	## REPORT3 356:1B1C's result cards (Report3.cards' operations): kabe0.gcp, then per
+	## card a framed 0x1D x 6 window (60F:97A flags 1, Plus Dash's frame), the face
+	## (face.ask) at +8, a 0x10 x 5 window (12 px font) at (+0x70, +0x10) with its texts,
+	## a click; both windows filled with DS:0x5D51's pattern (colours 0 / 6) in kabe0's
+	## 16 colours
+	var pal: Array = GameData.tables(battle.campaign).get("report_palette", [])
+	var tw: GameWindow = null
+	var mk := func(x: int, y: int, c: int, r: int, framed: bool, font: int) -> GameWindow:
+		var gw := GameWindow.new()
+		gw.cols = c
+		gw.rows = r
+		gw.lh = 16
+		gw.framed = framed
+		gw.pattern = ADV_CARD_PATTERN
+		gw.pal16 = pal
+		gw.code = ((font & 3) << 2) | 0x71
+		gw.waits = not battle._headless()
+		gw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		gw.position = Vector2(x, y)
+		gw._layout()
+		add_child(gw)
+		return gw
+	for op in ops:
+		match str(op[0]):
+			"fade":
+				await _fade(int(op[1]) / 100.0)
+			"picture":
+				if int(op[1]) == 0x8307:            # kabe0.gcp at (0, 0)
+					_clear_windows()
+					var b := _bright
+					_picture("kabe0", 0)
+					_bright = b
+					queue_redraw()
+				else:                                # face.ask: the crew's face
+					var p := "%s/%s/images/face/%02d.bmp" % [GameData.ROOT, battle.campaign, int(op[2])]
+					if int(op[2]) >= 0 and FileAccess.file_exists(p):
+						var img := Image.load_from_file(p)
+						var tr := TextureRect.new()
+						tr.texture = ImageTexture.create_from_image(img)
+						tr.position = Vector2(int(op[3]), int(op[4]))
+						tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+						add_child(tr)
+			"frame":
+				mk.call(int(op[1]), int(op[2]), 0x1D, 6, true, 0)
+			"window":
+				tw = mk.call(int(op[1]), int(op[2]), 0x10, 5, false, 1)
+			"text":
+				if tw == null:
+					continue
+				var t := GameData.report_text(battle.campaign, int(op[3]))
+				for a in op[4]:               # (792:0's %s, in order)
+					var at := t.find("%s")
+					if at >= 0:
+						t = t.substr(0, at) + GameData.report_text(battle.campaign, int(a)) + t.substr(at + 2)
+				tw._col = int(op[1])
+				tw._row = int(op[2])
+				await tw.print_text(SortieView.fmt(t, []))
+			"click":
+				await _click()
+
+
 func _text_window(x: int, y: int, c: int, r: int, flags: int, clear: bool) -> GameWindow:
 	var gw := GameWindow.new()
 	gw.cols = c
@@ -629,6 +725,10 @@ func play() -> void:
 					await _credits_dash()
 				_bright = 1.0
 				_blank()
+			"adv_picture":
+				await _adv_picture(data)
+			"adv_cards":
+				await _adv_cards(data)
 			"new_items":
 				await _new_items(data)
 			"recruits":

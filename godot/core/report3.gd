@@ -458,3 +458,50 @@ static func main(ds: PackedByteArray, disk: Dictionary, arg: int, hooks: MainHoo
 		return -2
 	Brief3.save_write(ds, disk, Brief3.HANDOVER, now, BASE)
 	return 0x80
+
+
+static func cards(ds: PackedByteArray, n: int, units: Array) -> Array:
+	## 356:1B1C(n, list) (rules.report_cards_pc98): the result cards as the operations it
+	## does in order: ["fade", v], ["picture", name address, index, x, y] (kabe0.gcp -1;
+	## face.ask the crew's face byte), ["frame", x, y] (a 0x1D x 6 window cleared),
+	## ["window", x, y] (0x10 x 5, its texts:) ["text", col, row, format address, [its %s
+	## strings' addresses]], ["click"]. Only n == 0 shows nothing. units: the list's bytes.
+	var ops := []
+	if n & 0xFFFF == 0:
+		return ops
+	n = _s16(n & 0xFFFF)
+	ops.append(["fade", 0])
+	ops.append(["picture", 0x8307, -1, 0, 0])
+	ops.append(["fade", 100])
+	var k := n - 1 if n - 1 != 0 else 1
+	var a := _cdiv(_cdiv(0xB8, n), 8) * 8
+	var x := a + 8
+	var y := _cdiv(0x88, n) + 8
+	var dx := _cdiv(_cdiv(0x270 - 2 * a - 0x100, k), 8) * 8
+	var dy := _cdiv(0x180 - 2 * y - 0x70, k)
+	for i in range(n):
+		var u: int = int(units[i]) & 0xFF if i < units.size() else 0
+		var U := (0x6E5 + 0x37 * u) & 0xFFFF
+		var C := (0x186 + 16 * _s8(ds[(U + 0xB) & 0xFFFF])) & 0xFFFF
+		var st: int = ds[(C + 6) & 0xFFFF]
+		var hp: int = ds[(U + 0xD) & 0xFFFF]
+		ops.append(["frame", x & 0xFFFF, y & 0xFFFF])
+		ops.append(["picture", 0x8313, _s8(ds[(C + 1) & 0xFFFF]), (x + 8) & 0xFFFF, (y + 8) & 0xFFFF])
+		ops.append(["window", (x + 0x70) & 0xFFFF, (y + 0x10) & 0xFFFF])
+		var c0 := _s8(ds[C])
+		ops.append(["text", 0, 0, 0x831C, [_g16(ds, (0x56A2 + 2 * c0) & 0xFFFF), _g16(ds, (0x56EE + 2 * c0) & 0xFFFF)]])
+		if st & 1:
+			ops.append(["text", 8, 2, 0x8339, [0x5FEC]])
+		elif st & 2:
+			ops.append(["text", 8, 2, 0x8344, [0x5D83]])
+		else:
+			ops.append(["text", 8, 2, 0x8325 if hp else 0x832F, []])
+		ops.append(["text", 0, 3, 0x834F, [0x5D88, _g16(ds, (0x597A + 2 * _s8(ds[(U + 0xC) & 0xFFFF])) & 0xFFFF)]])
+		if hp and ds[U] & 1 == 0:
+			ops.append(["text", 8, 4, 0x8355, []] if st & 3 == 0 else ["text", 8, 4, 0x835C, [0x5FEC]])
+		else:
+			ops.append(["text", 8, 4, 0x8367, [0x5D83]])
+		ops.append(["click"])
+		x += dx
+		y += dy
+	return ops

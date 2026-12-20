@@ -4649,6 +4649,37 @@ argv[1][0] + 0x50 back (no argument: returns 0).
     the saves' CRC) is read to DS:0x5FAA; missing, 356:1A6F writes the blank (DS:0x5FCC's
     template) and it is read again; a CRC not 0: the blank. The byte DS:0x5FB4 + the
     campaign mission word (unchecked) = 1, the file written back.
+- *The result cards* 356:1B1C(n, list) (`report_cards_pc98`, `Report3.cards`; emulated
+  with its calls recorded, `verify_pc98_report3.py cards` 2000 / 0; fixtures
+  "report_cards"; drawn by DebriefView "adv_cards"):
+  - **Only n == 0 shows nothing** (a negative n fades and draws kabe0.gcp, no card). Fade
+    0, kabe0.gcp at (0, 0), fade 100. x = (0xB8 / n) / 8 × 8 + 8, y = 0x88 / n + 8; each
+    card steps x by ((0x270 − 2(x − 8) − 0x100) / max(n − 1, 1)) / 8 × 8 and y by
+    (0x180 − 2y − 0x70) / max(n − 1, 1) (C division): the cards overlap, each new one over
+    the last one's lower rows.
+  - A card for list byte u (the unit U = DS:0x6E5 + 0x37u, its crew C = DS:0x186 + 16 ×
+    (signed) U+0xB): a framed window 0x1D × 6 of 16 px at (x, y), cleared; face.ask entry
+    (signed) C+1 at (x + 8, y + 8); an unframed 0x10 × 5 window (12 px font) at (x + 0x70,
+    y + 0x10): "%s\n  %s\n" given and family names (DS:0x56A2 / 0x56EE by (signed) C+0);
+    at (8, 2) C+6 bit 0 "%aEF行方不明", else bit 1 "%a4F  負傷  ", else U+0xD ≠ 0 "  帰還   "
+    else "  救出   "; at (0, 3) "%a7F" and the machine (DS:0x597A by (signed) U+0xC); at
+    (8, 4) U+0xD ≠ 0 and U+0 bit 0 clear: "  帰還" if C+6 bits 0–1 are clear else
+    "%aEF行方不明", else "%a4F  破壊"; a click.
+  - Both windows are filled with DS:0x5D51's pattern (rows 0 6 0 6… / 6 0 6 0…, kabe0's
+    colours). A crew byte U+0xB of 0x80–0xE7 puts C at DS:0xF986–0xFFF6 (0xE0–0xE7 the
+    stack's top: undefined); a listed unit's crew byte is its own number.
+  - *The windows* (60F:97A(frame, x, y, cols, rows, line px, font)): Plus Dash's
+    ui_window_create record (code 0x70 | font << 2 | 1; +0x12 the fill pattern, DS:0x5D59's
+    zeros by default); a frame prints from +8 px and draws the frame at its first print,
+    an unframed one fills itself with its pattern (e59:18E).
+  - *The pictures* (8FC:9(name, index, x, y, …)): a .gcp name with index −1 is the file,
+    another index that entry of the same name's .pck (M_CLR3.GCP 2: M_CLR3.PCK's only
+    picture, mission 3's "CAMPAIGN COMPLETE."); a .ask name its .pck's sprite (FACE.PCK,
+    96 × 96, drawn in kabe0's palette).
+  - *The RMES lines* after the mission's picture go to the text layer over the picture
+    dimmed to 50 (ESC* clears only that layer): RMESn ids 0x20 + 6 × mission + 0 / 2 / 4
+    (part 3: 0x26–0x36) and the next one (empty in part 3), as written (7 CRs, a 5-space
+    full-width indent).
 - *The save* a09:561 / a09:375 is 154B:566 / 37A with the image at **DS:0x8A** (BRIEFn's
   less 0x92, as MAKEINIT's): `verify_pc98_report3.py saves` 1000 cases 0 bad, every read
   code met.

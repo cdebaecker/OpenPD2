@@ -929,10 +929,16 @@ func _adv_control(code: int) -> void:
 		_adv_report(code)
 
 
-## REPORTn's screens as main runs them (Report3.MainHooks), kept in order for the scene.
-## The pictures, music, lists and score / ending screens are not drawn yet (A11 step 5):
-## the RMES lines, the message box and the fatal boxes are shown as lines.
+## REPORTn's screens as main runs them (Report3.MainHooks), kept in order for DebriefView:
+## ["music", n], ["adv_picture", dir, index, RMES ids] (a picture, its click and the two
+## lines main prints after it), ["adv_cards", Report3.cards' operations] (made when main
+## calls result: the data segment as 356:1B1C reads it). The unlock lists, the return
+## messages, the score screens and the ending are not drawn yet (A11 step 5): the notes and
+## boxes are kept as lines.
 class AdvReportHooks extends Report3.MainHooks:
+	var ds: PackedByteArray
+	var screens := []
+	var texts := []                   # the notes and boxes, shown as lines
 	var log := []
 
 	func unlock(kind: String, idx: Array) -> void:
@@ -940,21 +946,30 @@ class AdvReportHooks extends Report3.MainHooks:
 
 	func note(text: PackedByteArray) -> void:
 		log.append(["note", text])
+		texts.append(["note", text])
 
 	func returned(kind: String, crew: int) -> void:
 		log.append(["return", kind, crew])
 
 	func picture(name: String, mode: int) -> void:
-		log.append(["picture", name, mode])
+		var dir := name.get_basename().to_lower()
+		if dir == "kabe0":
+			return                        # (the pass's background: its lists are not drawn yet)
+		if dir.begins_with("m_clr"):
+			dir = "m_clr"
+		screens.append(["adv_picture", [dir, maxi(mode, 0), []]])
 
 	func music(n: int) -> void:
-		log.append(["music", n])
+		screens.append(["music", n])
 
 	func lines(a: int, b: int) -> void:
-		log.append(["lines", a, b])
+		for i in range(screens.size() - 1, -1, -1):
+			if screens[i][0] == "adv_picture":
+				screens[i][1][2] = [a, b]
+				break
 
 	func result(crews: Array) -> void:
-		log.append(["result", crews])
+		screens.append(["adv_cards", Report3.cards(ds, crews.size(), crews)])
 
 	func score() -> void:
 		log.append(["score"])
@@ -963,7 +978,7 @@ class AdvReportHooks extends Report3.MainHooks:
 		log.append(["ending", k])
 
 	func box(text: String) -> void:
-		log.append(["box", text])
+		texts.append(["box", text])
 
 
 func _adv_report(code: int) -> void:
@@ -978,6 +993,7 @@ func _adv_report(code: int) -> void:
 	var before := SaveFiles.adv_disk()
 	var disk := before.duplicate(true)
 	var hk := AdvReportHooks.new()
+	hk.ds = ds
 	hk.play_safe = true
 	var now := SaveFiles.dos_now()
 	var r := Report3.main(ds, disk, (code + 0xB0) & 0xFF, hk, now, true)
@@ -990,13 +1006,17 @@ func _adv_report(code: int) -> void:
 		log_hook.call("adv report 0x%X -> %d" % [code, r])
 		for e in hk.safe_log:
 			log_hook.call("play safe %s" % str(e))
-	for e in hk.log:
+	if not hk.screens.is_empty() and not auto_react and not _headless():
+		var dv := DebriefView.new()
+		dv.battle = self
+		dv.screens = hk.screens
+		var under := _screen_under()
+		_win_root().add_child(dv)
+		await dv.play()
+		dv.queue_free()
+		under.queue_free()
+	for e in hk.texts:
 		match str(e[0]):
-			"lines":
-				for id in [int(e[1]), int(e[2])]:
-					var t := GameData.debrief_text(campaign, id)
-					if t != "":
-						show_line(t, true)
 			"box":                        # ("temp file data error.": the save's read failed)
 				show_line(str(e[1]) if GameData.language == "ja" else ui("UI_ADV_REPORT_READ"), true)
 			"note":                       # (DS:0x825B: a crew the pass could not release)

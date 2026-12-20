@@ -168,6 +168,40 @@ func adv_report_ds(campaign: String) -> PackedByteArray:
 	return ds
 
 
+## A REPORTn string by its address in REPORTn's data segment: its translation (exe.csv
+## "report<part>.<ADDR>") or the Shift-JIS bytes as they are (sjis_text); a crew's given /
+## family name or a machine's name (REPORT3's pointer tables DS:0x56A2 / 0x56EE / 0x597A)
+## by its index in the part's name tables (translated as tables() does).
+func report_text(campaign: String, addr: int) -> String:
+	var ds := _report_cached(campaign)
+	if ds.is_empty():
+		return ""
+	if language != "ja":
+		for t in [[0x56A2, 38, "crew", 0], [0x56EE, 38, "crew", 1], [0x597A, 32, "machine", -1]]:
+			for i in int(t[1]):
+				if (ds[t[0] + 2 * i] | ds[t[0] + 2 * i + 1] << 8) == addr:
+					var tb := tables(campaign)
+					return str(tb.crew_names[i][t[3]]) if t[2] == "crew" else str(tb.machine_names[i])
+		var tr := _translated("exe", "report%s.%X" % [campaign.trim_prefix("adv"), addr])
+		if tr != "":
+			return tr
+	var b := PackedByteArray()
+	var a := addr
+	while a < 0x10000 and ds[a] != 0:
+		b.append(ds[a])
+		a += 1
+	return sjis_text(campaign, b)
+
+
+var _report_ds_cache := {}
+
+
+func _report_cached(campaign: String) -> PackedByteArray:
+	if not _report_ds_cache.has(campaign):
+		_report_ds_cache[campaign] = adv_report_ds(campaign)
+	return _report_ds_cache[campaign]
+
+
 ## TACTICSn's world (Brief3.world_from_tactics) on data segment ds, with the part's PC-98
 ## records; null without the import
 func adv_tactics_world(campaign: String, ds: PackedByteArray) -> Pd2World:
@@ -272,6 +306,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"map_chg": doc.get("map_chg", []).map(func(e): return Marshalls.base64_to_raw(e)),
 			"data_image": [int(doc.data_image[0]), Marshalls.base64_to_raw(doc.data_image[1])] if doc.has("data_image") else [],
 			"report_image": [int(doc.report_image[0]), Marshalls.base64_to_raw(doc.report_image[1])] if doc.get("report_image", []).size() == 2 else [],
+			"report_palette": doc.get("report_palette", []).map(func(c): return Color8(int(c[0]), int(c[1]), int(c[2]))),
 			# Advanced (adv1-3): the records as the PC-98 programs keep them (BRIEFn's armament)
 			"launchers_pc98": _join(doc.get("launchers_pc98", [])),
 			"ammo_pc98": _join(doc.get("ammo_pc98", [])),

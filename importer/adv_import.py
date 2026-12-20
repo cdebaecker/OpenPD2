@@ -302,6 +302,38 @@ def export_plan_pictures(part, by_name, out):
                 f.write(_bmp_pal(info['w'], info['h'], bytes(v + 10 for v in px), pal))
 
 
+def export_report_pictures(part, by_name, out):
+    """REPORTn's pictures (8FC:9: a .gcp name with index -1 is the file, another index that
+    entry of the same name's .pck; a .ask name its .pck's sprite), as the debrief view
+    reads them (images/<dir>/NN.bmp): single, m_fail, gameover, kabe0, score_g (00), the
+    cleared mission's M_CLRn.PCK entries (m_clr, by index: part 3 has only entry 2) and
+    FACE.PCK's faces (face, by the crew's face byte; KABE0.GCP's palette, the screen's
+    when the result cards draw them). 8-bit BMPs with the 16 colours at indices 0-15."""
+    def pic(d):
+        h, planes = gcp.decode(d)[:2]
+        w, ht, px = gcp.to_indexed(h, planes)
+        return w, ht, px, list(gcp.palette_rgb(h)) + [(0, 0, 0)] * 240
+
+    def put(kind, i, w, h, px, pal):
+        d = os.path.join(out, 'adv%d' % part, 'images', kind)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, '%02d.bmp' % i), 'wb') as f:
+            f.write(_bmp_pal(w, h, px, pal))
+    for name in ('SINGLE', 'M_FAIL', 'GAMEOVER', 'KABE0', 'SCORE_G'):
+        if name + '.GCP' in by_name:
+            put(name.lower(), 0, *pic(by_name[name + '.GCP']))
+    clr = 'M_CLR%d.PCK' % part
+    for i, c in enumerate(pd2dt.split_pck(by_name[clr]) if clr in by_name else []):
+        if gcp.is_gcp(c):
+            put('m_clr', i, *pic(c))
+    if 'FACE.PCK' in by_name and 'KABE0.GCP' in by_name:
+        pal = list(gcp.palette_rgb(gcp.parse_header(by_name['KABE0.GCP']))) + [(0, 0, 0)] * 240
+        for i, c in enumerate(pd2dt.split_pck(by_name['FACE.PCK'])):
+            if gcp.is_sprite(c):
+                info, px = gcp.decode_sprite(c, pd2dt.lzss)
+                put('face', i, info['w'], info['h'], px, pal)
+
+
 def export_shell(files, out):
     """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
     kinds (DS:0x158) and the start question ("%sキャンペーン：%sを始めます")."""
@@ -343,6 +375,8 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         'data_image': [0, b64(ds)],             # [DS offset, bytes], as pd2_import's
         # REPORTn's data segment (the debrief's record and name tables, rand's seed)
         'report_image': [0, b64(data_segment(report))] if report else [],
+        # KABE0.GCP's 16 colours: REPORTn's screen under the result cards (their faces, windows)
+        'report_palette': [list(c) for c in gcp.palette_rgb(gcp.parse_header(by_name['KABE0.GCP']))] if 'KABE0.GCP' in by_name else [],
         # the name table's parts by those indices, keyed as pd2_import's
         **named_lists([_str(ds, q) for q in ptrs]),
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
@@ -481,6 +515,7 @@ def main():
                       files.get('REPORT%d.EXE' % part))
         export_missions(part, by_name, a.out, pal)
         export_plan_pictures(part, by_name, a.out)
+        export_report_pictures(part, by_name, a.out)
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)
     export_shell(files, a.out)
