@@ -329,6 +329,7 @@ func _raw_tables(campaign: String) -> Dictionary:
 			"data_image": [int(doc.data_image[0]), Marshalls.base64_to_raw(doc.data_image[1])] if doc.has("data_image") else [],
 			"report_image": [int(doc.report_image[0]), Marshalls.base64_to_raw(doc.report_image[1])] if doc.get("report_image", []).size() == 2 else [],
 			"report_palette": doc.get("report_palette", []).map(func(c): return Color8(int(c[0]), int(c[1]), int(c[2]))),
+			"score_palette": doc.get("score_palette", []).map(func(c): return Color8(int(c[0]), int(c[1]), int(c[2]))),
 			# Advanced (adv1-3): the records as the PC-98 programs keep them (BRIEFn's armament)
 			"launchers_pc98": _join(doc.get("launchers_pc98", [])),
 			"ammo_pc98": _join(doc.get("ammo_pc98", [])),

@@ -934,8 +934,8 @@ func _adv_control(code: int) -> void:
 ## lines main prints after it), ["adv_cards", Report3.cards' operations] (made when main
 ## calls result: the data segment as 356:1B1C reads it), ["adv_list", [kind, entries, the
 ## data segment then]] (the unlock lists), ["adv_box", [text address, %s addresses, red]]
-## (the note and the return messages). The score screens and the ending are not drawn yet
-## (A11 step 5); the boxes are kept as lines.
+## (the note and the return messages), ["adv_score", Report3.score's operations] (the crews'
+## score screens), ["adv_ending", Report3.ending's operations]; the boxes are kept as lines.
 class AdvReportHooks extends Report3.MainHooks:
 	var ds: PackedByteArray
 	var screens := []
@@ -982,9 +982,11 @@ class AdvReportHooks extends Report3.MainHooks:
 
 	func score() -> void:
 		log.append(["score"])
+		screens.append(["adv_score", Report3.score(ds)])
 
 	func ending(k: int) -> void:
 		log.append(["ending", k])
+		screens.append(["adv_ending", Report3.ending(k)])
 
 	func box(text: String) -> void:
 		texts.append(["box", text])
@@ -1034,7 +1036,6 @@ func _adv_report(code: int) -> void:
 							else ui("UI_ADV_REPORT_NOTE"), true)
 	if r == -2:
 		show_line(Report3.fault, true)
-	show_line(ui("UI_ADV_REPORT_TODO") % ("0x%02X" % code), true)
 	after_lines(_adv_to_brief if r == 0x80 else _to_title)
 
 

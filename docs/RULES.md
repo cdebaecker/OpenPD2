@@ -4719,6 +4719,58 @@ argv[1][0] + 0x50 back (no argument: returns 0).
   past the table: only with a damaged save) shifts the bytes up to there, and the game saves
   under the name the shift left ("AVEDATA.TMP" in a drawn case): the model reads the name the
   same way.
+- *The score screens* c74:3 (main's score(), after the pass; `report_score_pc98`,
+  `Report3.score`; `verify_pc98_report3.py score` 300 / 0 with the formatter 792:0, sprintf,
+  the long math and the record helpers run as they are): fade 0 and score_g.gcp (its palette
+  the screen's), then for each crew i 0–63 (C = DS:0x186 + 16i) with C+4 at most the signed
+  word DS:0x47DB and C+2 = 0:
+  - fade 0; the five fields filled in colour 0xB (e17:E: (0xF8, 0x68)–(0x24F, 0x80),
+    (0x100, 0xCE)–(0x207, 0xFF), (0xF8, 0x10C)–(0x23F, 0x126), (0xF8, 0x134)–(0x23F, 0x14C),
+    (0xF8, 0x159)–(0x23F, 0x17A), corners in); chara.ask and score_n.ask entry (signed) C+1
+    at (0x50, 0x76) and (0xF8, 0x68) (sprites drawn whole, no see-through colour); fade 100.
+  - Eight windows (60F:97A flags 0, font 1, filled with DS:0x8986's pattern: solid colour
+    0xB), one text each from 792:0 (BRIEFn's formatter, `fmt_1161`, same code): the ratings
+    C+0xA (0x190, 0x80), +0xB (0x190, 0x90), +0xD (0x238, 0x80), +0xC (0x238, 0x90), 2 × 1
+    cells of 16 px, "%2x" of the signed byte (" 0" by "%2d" for 0); the shots, hits and the
+    four kills' sum at x 0x118 / 0x160 / 0x1B0, y 0xB0, 5 × 1 of 12 px, "%5l"; the hit rate
+    at (0x210, 0xB0), 7 × 1 of 12 px: hits × 10000 / shots in 32 bits (0 with no shot),
+    sprintf "%3ld" of rate / 100 and "%02ld" of the rest, then "%3s.%2s%%" (past 999.99 %
+    only the first 3 digits).
+  - The combat record is (signed) C+0xF's 13 B at DS:0x58B (bc1:5CB–62E the kills by kind,
+    bytes; 68D / 6EC the shots and hits, words); a negative index gives zeros.
+  - The kills' marks (score_p.ask; `score_marks_pc98`): each count splits into 100s / 50s /
+    10s / 5s / ones. Row 0 from x 0x100: 100s entry 0, 50s 1, 10s 2 (0x20 on, y 0xD6), 5s 3
+    and ones 4 (0x18 on, y 0xD9; from 3 ones on alternating y 0xCE / 0xE8, moving on after
+    each lower one). Rows 1–3 from x 0xF8 (100s entry e = 5 / 0xD / 0x15 at y 0x110 / 0x137
+    / 0x160): 100s e and 50s e + 1 (0x40 on), one 10s picture e + 6 − tens, the 5s e + 6
+    (0x28 on) at y + 3 / + 4 / + 3, the ones e + 7: up to 2 after 8 px, 0x30 on at the 5s'
+    y; from 3 on alternating (0x10C / 0x119, 0x134 / 0x141, 0x159 / 0x16A), 0x28 on after
+    each lower one. Pd2.exe 0x468490 has the same rows (Plus Dash's score cards now use
+    `Report3.score_marks`: rows 2–3 had row 1's offsets).
+  - A click; the next crew.
+  - **Original bug, copied**: "%3ld" goes into 4 bytes at bp−0xE, so from a rate of 1000 %
+    on (one shot counts once and every unit an area shot hits counts a hit: an area shot
+    hitting 10+ units) its 5th byte on runs into the "chara.ask" copy at bp−0xA. Every later
+    crew's face name is then "" / "5" / "56" / "567": neither .ask nor .gcp, 8FC:9 draws
+    nothing and the last face drawn stays.
+  - The eight windows a crew are never freed (60F:24, 26 B each in the near heap from
+    DS:0xB49A to 0x200 below the stack, about 18 KB). The game's 27 player crews take 5.6
+    KB; past about 55 passing crews (not in play) 60F:24 would print "memory empty" and
+    exit 1.
+- *The ending* c3d:3(k) (main's ending(0) at the part's end, after the score screens;
+  `report_ending_pc98`, `Report3.ending`; `verify_pc98_report3.py ending` k 0 / 1 / 2 /
+  0xFFFF: 0 bad): fade 0 and the graphic planes cleared (d4f:1C7); apd_stf0, apd_stf1,
+  apd_stf2, apd_stf3.gcp, each faded in (532:9A: steps of 5 a vsync), held 0xF0 vsyncs
+  (60F:909(0xF0, 0): no skip), faded out and cleared; then DS:0x88A4's 16 colours (532:F
+  at brightness 0; colours 0-3 black, 6, 10, 15 grey levels), fade 100 and the staff roll:
+  S_ROLL.ASK (579:0: its LZSS stream after the 4-byte size, 0x22 bytes of plane B then 0x22
+  of R a line, 272 px wide, 1600 lines) moves up one line a vsync (c3d:342 shifts planes B
+  and R up 80 bytes), the stream's next line written at byte column 0x17 (x 0xB8) of the
+  bottom line, 0x608 times (its last 56 lines never show); fade 0, ad_end.pck entry 5
+  ("Please try the next campaign."), fade 100, 0xF0 vsyncs, a click, fade 200 (white: a
+  level above 100 moves each colour c to c + (15 − c) × (level − 100) / 100) and a clear.
+  k ≠ 0 would put ad_end entries 0 / 1 / 2 after apd_stf1 / 2 / 3, 3 after the roll and 4
+  ("The end.") last, but c3d:3's one caller passes 0, so part 3 ends on "next campaign".
 - *The save* a09:561 / a09:375 is 154B:566 / 37A with the image at **DS:0x8A** (BRIEFn's
   less 0x92, as MAKEINIT's): `verify_pc98_report3.py saves` 1000 cases 0 bad, every read
   code met.

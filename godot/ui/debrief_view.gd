@@ -46,6 +46,7 @@ func _gui_input(ev: InputEvent) -> void:
 
 
 var _over: Array = []          # pictures drawn over _pic: [texture, x, y]
+var _vram: Array = []          # REPORT3's score screens, drawn in order: [Rect2, colour] / [texture, x, y]
 var _roll: Variant = null      # [texture, t]: the staff roll
 var _skip := false
 
@@ -373,11 +374,16 @@ func _picture(dir: String, i: int) -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, W, H), Color.BLACK)
-	var mod := Color(_bright, _bright, _bright)
+	var mod := Color(minf(_bright, 1.0), minf(_bright, 1.0), minf(_bright, 1.0))
 	if _pic:
 		draw_texture(_pic, Vector2.ZERO, mod)
 	for o in _over:
 		if o[0]:
+			draw_texture(o[0], Vector2(o[1], o[2]), mod)
+	for o in _vram:
+		if o[0] is Rect2:
+			draw_rect(o[0], Color(o[1]) * mod)
+		elif o[0]:
 			draw_texture(o[0], Vector2(o[1], o[2]), mod)
 	if _roll != null and _roll[0]:
 		# the staff roll: the picture's top at y 0x16C - t, shown in the band y 0x24 .. 0x16B
@@ -389,6 +395,15 @@ func _draw() -> void:
 		if y1 > y0:
 			draw_texture_rect_region(tex, Rect2(0xC0, y0, tex.get_width(), y1 - y0),
 				Rect2(0, y0 - top, tex.get_width(), y1 - y0), mod)
+	if _adv_roll != null and _adv_roll[0]:
+		# REPORT3's roll: line j of the picture at y 400 - t + j, x 0xB8 (planes B / R moved
+		# up a line a vsync, the next line written at the bottom)
+		var rt: Texture2D = _adv_roll[0]
+		var t: int = _adv_roll[1]
+		var j0 := maxi(t - 400, 0)
+		if t > j0:
+			draw_texture_rect_region(rt, Rect2(0xB8, 400 - t + j0, rt.get_width(), t - j0),
+				Rect2(0, j0, rt.get_width(), t - j0), mod)
 	if not _card.is_empty():
 		var c: Color = _card.fill
 		for r in CARD_RECTS:
@@ -396,6 +411,8 @@ func _draw() -> void:
 		for p in _card.pics:
 			if p[0]:
 				draw_texture(p[0], Vector2(p[1], p[2]))
+	if _bright > 1.0:                 # (REPORT3's 532:9A above 100: c + (15 - c) x (level - 100) / 100)
+		draw_rect(Rect2(0, 0, W, H), Color(1, 1, 1, minf(_bright - 1.0, 1.0)))
 
 
 # --- the score cards (0x468490) ------------------------------------------------------
@@ -411,71 +428,6 @@ func _tex(path: String) -> Texture2D:
 		return null
 	var img := Image.load_from_file(path)
 	return ImageTexture.create_from_image(img) if img else null
-
-
-func _marks(pics: Array, n: int, x0: int, y: int, e: int) -> void:
-	## a kill count's marks (score_p.pac): 100s entry e, 50s e + 1 (0x40 apart), the 10s one
-	## picture e + 6 - tens, 5s e + 6 (0x28 apart, 3 px lower), the ones e + 7 (0x30 apart
-	## after 8 px, or from 3 on in two staggered rows 7 px up / 10 px down, 0x28 apart)
-	var root: String = GameData.ROOT
-	var pic := func(i: int) -> Texture2D: return _tex("%s/images/score_p/%02d.bmp" % [root, i])
-	var x := x0
-	for _i in n / 100:
-		pics.append([pic.call(e), x, y])
-		x += 0x40
-	var r := n % 100
-	for _i in r / 50:
-		pics.append([pic.call(e + 1), x, y])
-		x += 0x40
-	r %= 50
-	if r / 10:
-		pics.append([pic.call(e + 6 - r / 10), x, y])
-		x += 0x40
-	r %= 10
-	for _i in r / 5:
-		pics.append([pic.call(e + 6), x, y + 3])
-		x += 0x28
-	r %= 5
-	if r < 3:
-		x += 8
-		for _i in r:
-			pics.append([pic.call(e + 7), x, y + 3])
-			x += 0x30
-	else:
-		for i in r:
-			if i & 1 == 0:
-				pics.append([pic.call(e + 7), x, y - 4])
-			else:
-				pics.append([pic.call(e + 7), x, y + 9])
-				x += 0x28
-
-
-func _marks_first(pics: Array, n: int) -> void:
-	## the first row (0x471610's count) from x 0x100: 100s entry 0, 50s 1, 10s 2 (0x20
-	## apart, y 0xD6), 5s 3 and the ones 4 (0x18 apart, y 0xD9; from 3 on two rows 0xCE /
-	## 0xE8)
-	var root: String = GameData.ROOT
-	var pic := func(i: int) -> Texture2D: return _tex("%s/images/score_p/%02d.bmp" % [root, i])
-	var x := 0x100
-	for k in [[n / 100, 0], [(n % 100) / 50, 1], [(n % 50) / 10, 2]]:
-		for _i in k[0]:
-			pics.append([pic.call(k[1]), x, 0xD6])
-			x += 0x20
-	for _i in (n % 10) / 5:
-		pics.append([pic.call(3), x, 0xD9])
-		x += 0x18
-	var r := n % 5
-	if r < 3:
-		for _i in r:
-			pics.append([pic.call(4), x, 0xD9])
-			x += 0x18
-	else:
-		for i in r:
-			if i & 1 == 0:
-				pics.append([pic.call(4), x, 0xCE])
-			else:
-				pics.append([pic.call(4), x, 0xE8])
-				x += 0x18
 
 
 func _cards() -> void:
@@ -508,10 +460,9 @@ func _cards() -> void:
 		var shots: int = cb.call(4) | cb.call(5) << 8
 		var hits: int = cb.call(6) | cb.call(7) << 8
 		var kills := [cb.call(0), cb.call(1), cb.call(2), cb.call(3)]
-		_marks_first(pics, kills[0])
-		_marks(pics, kills[1], 0xF8, 0x110, 5)
-		_marks(pics, kills[2], 0xF8, 0x137, 0xD)
-		_marks(pics, kills[3], 0xF8, 0x160, 0x15)
+		for row in 4:                   # (0x468490's rows: Report3.score_marks, REPORT3 c74:3's)
+			for m in Report3.score_marks(kills[row], row):
+				pics.append([_tex("%s/images/score_p/%02d.bmp" % [root, m[0]]), m[1], m[2]])
 		_card = {"fill": fill, "pics": pics}
 		queue_redraw()
 		var stat := [[400, 0x80, 0xA], [400, 0x90, 0xB], [0x238, 0x80, 0xD], [0x238, 0x90, 0xC]]
@@ -624,6 +575,118 @@ func _adv_cards(ops: Array) -> void:
 				await tw.print_text(SortieView.fmt(t, []))
 			"click":
 				await _click()
+
+
+func _adv_vram_put(item: Array, box: Rect2) -> void:
+	## an opaque draw on the score screen: what it hides wholly goes (VRAM keeps the rest:
+	## a face not drawn again stays)
+	_vram = _vram.filter(func(o): return not box.encloses(o[0] if o[0] is Rect2 else
+		(Rect2(o[1], o[2], o[0].get_width(), o[0].get_height()) if o[0] else Rect2())))
+	_vram.append(item)
+
+
+func _adv_score(ops: Array) -> void:
+	## REPORT3 c74:3's score screens (Report3.score's operations): score_g in its 16
+	## colours, then per crew the fields filled in colour 0xB, the face (chara) and name
+	## (score_n), a fade in, eight windows filled with colour 0xB (font 1) and their texts,
+	## the kill marks (score_p), a click. A name 8FC:9 cannot load ("" / "5": the rate's
+	## overflow) draws nothing and the last face stays.
+	var camp: String = battle.campaign
+	var pal: Array = GameData.tables(camp).get("score_palette", [])
+	var col := func(i: int) -> Color: return pal[i] if i < pal.size() else Color.BLACK
+	var solid := []
+	for _r in 2:
+		solid.append([0xB, 0xB, 0xB, 0xB, 0xB, 0xB, 0xB, 0xB])
+	var tw: GameWindow = null
+	for op in ops:
+		match str(op[0]):
+			"fade":
+				await _fade(int(op[1]) / 100.0)
+			"picture":
+				var nm := str(op[1])
+				if nm == "score_g.gcp":
+					_clear_windows()
+					_vram = []
+					var b := _bright
+					_picture("score_g", 0)
+					_bright = b
+				elif nm.ends_with(".ask") and int(op[2]) >= 0:
+					var t := _tex("%s/%s/images/%s/%02d.bmp" % [GameData.ROOT, camp, nm.get_basename(), int(op[2])])
+					if t:
+						_adv_vram_put([t, int(op[3]), int(op[4])], Rect2(int(op[3]), int(op[4]), t.get_width(), t.get_height()))
+				queue_redraw()
+			"rect":
+				var r := Rect2(int(op[1]), int(op[2]), int(op[3]) - int(op[1]) + 1, int(op[4]) - int(op[2]) + 1)
+				_adv_vram_put([r, col.call(int(op[6]))], r)
+				queue_redraw()
+			"window":
+				if int(op[2]) == 0x190 and int(op[3]) == 0x80:
+					_clear_windows()            # (a crew's first window: the last crew's are drawn over)
+				var gw := GameWindow.new()
+				gw.cols = int(op[4])
+				gw.rows = int(op[5])
+				gw.lh = int(op[6])
+				gw.framed = false
+				gw.pattern = solid
+				gw.pal16 = pal
+				gw.code = ((int(op[7]) & 3) << 2) | 0x71
+				gw.waits = not battle._headless()
+				gw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				gw.position = Vector2(int(op[2]), int(op[3]))
+				gw._layout()
+				add_child(gw)
+				tw = gw
+			"text":
+				if tw:
+					await tw.print_text(str(op[1]))
+			"click":
+				adv_score_shown += 1
+				await _click()
+	_vram = []
+	_clear_windows()
+
+
+var adv_score_shown := 0               # (the score screens shown: the shot probe waits on it)
+
+
+var _adv_roll: Variant = null          # [texture, lines in]: REPORT3's staff roll
+
+
+func _adv_ending(ops: Array) -> void:
+	## REPORT3 c3d:3's ending (Report3.ending's operations): the pictures at (0, 0), the
+	## waits in vsyncs (56.4 a second, no skip), the staff roll a line a vsync, a click and
+	## the fade to white
+	var camp: String = battle.campaign
+	for op in ops:
+		match str(op[0]):
+			"fade":
+				await _fade(int(op[1]) / 100.0)
+			"clear":
+				_blank()
+				_adv_roll = null
+			"picture":
+				var nm := str(op[1]).get_basename()
+				_adv_roll = null
+				var b := _bright
+				_picture(nm, maxi(int(op[2]), 0))
+				_bright = b
+			"wait":
+				await _sleep(int(int(op[1]) * 1000 / 56.42))
+			"roll":
+				var rt := _tex("%s/%s/images/roll/00.bmp" % [GameData.ROOT, camp])
+				_adv_roll = [rt, 0]
+				if battle._headless() or rt == null:
+					_adv_roll[1] = int(op[2])
+					queue_redraw()
+					continue
+				var t0 := Time.get_ticks_msec()
+				while int(_adv_roll[1]) < int(op[2]) and is_inside_tree():
+					await get_tree().process_frame
+					_adv_roll[1] = mini(int((Time.get_ticks_msec() - t0) * 56.42 / 1000.0), int(op[2]))
+					queue_redraw()
+			"click":
+				await _click()
+	_bright = 1.0
 
 
 var _adv_on_kabe := false
@@ -875,6 +938,10 @@ func play() -> void:
 				await _adv_picture(data)
 			"adv_cards":
 				await _adv_cards(data)
+			"adv_score":
+				await _adv_score(data)
+			"adv_ending":
+				await _adv_ending(data)
 			"adv_list":
 				await _adv_list(data)
 			"adv_box":

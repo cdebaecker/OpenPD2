@@ -605,3 +605,160 @@ static func cards(ds: PackedByteArray, n: int, units: Array) -> Array:
 		x += dx
 		y += dy
 	return ops
+
+
+# --- the score screens (c74:3) ------------------------------------------------------------
+
+## c74:3's five fields (e17:E(x1, y1, x2, y2, 0, 0xB, 2): filled in colour 0xB, corners in)
+const SCORE_RECTS := [[0xF8, 0x68, 0x24F, 0x80], [0x100, 0xCE, 0x207, 0xFF], [0xF8, 0x10C, 0x23F, 0x126],
+	[0xF8, 0x134, 0x23F, 0x14C], [0xF8, 0x159, 0x23F, 0x17A]]
+## the kill rows after the first: [score_p entry of the 100s, y, the 5s' y, the ones' upper /
+## lower y from 3 on] (the offsets differ by row, as Pd2.exe 0x468490's)
+const SCORE_ROWS := [[5, 0x110, 0x113, 0x10C, 0x119], [0xD, 0x137, 0x13B, 0x134, 0x141],
+	[0x15, 0x160, 0x163, 0x159, 0x16A]]
+
+
+static func score_marks(n: int, row: int) -> Array:
+	## rules.score_marks_pc98: a kill count's marks on row 0-3 as [score_p entry, x, y]
+	## (100s / 50s / 10s / 5s / ones; Plus Dash's score cards use them too)
+	var out := []
+	var h := n / 100
+	var f := (n % 100) / 50
+	var t := (n % 50) / 10
+	var v := (n % 10) / 5
+	var o := n % 5
+	if row == 0:
+		var x := 0x100
+		for k in [[h, 0], [f, 1], [t, 2]]:
+			for _i in k[0]:
+				out.append([k[1], x, 0xD6])
+				x += 0x20
+		for _i in v:
+			out.append([3, x, 0xD9])
+			x += 0x18
+		if o > 2:
+			for i in o:
+				if i % 2 == 0:
+					out.append([4, x, 0xCE])
+				else:
+					out.append([4, x, 0xE8])
+					x += 0x18
+		else:
+			for _i in o:
+				out.append([4, x, 0xD9])
+				x += 0x18
+		return out
+	var r: Array = SCORE_ROWS[row - 1]
+	var e: int = r[0]
+	var x := 0xF8
+	for k in [[h, e], [f, e + 1]]:
+		for _i in k[0]:
+			out.append([k[1], x, r[1]])
+			x += 0x40
+	if t:
+		out.append([e + 6 - t, x, r[1]])
+		x += 0x40
+	for _i in v:
+		out.append([e + 6, x, r[2]])
+		x += 0x28
+	if o > 2:
+		for i in o:
+			if i % 2 == 0:
+				out.append([e + 7, x, r[3]])
+			else:
+				out.append([e + 7, x, r[4]])
+				x += 0x28
+	else:
+		x += 8
+		for _i in o:
+			out.append([e + 7, x, r[2]])
+			x += 0x30
+	return out
+
+
+static func score_record(ds: PackedByteArray, c: int) -> Array:
+	## bc1:5CB-62E / 68D / 6EC (rules.score_record_pc98): [kills[4], shots, hits] from the
+	## crew's combat record (signed) c + 0xF (13 B at DS:0x58B); a negative one gives zeros
+	var r := _s8(ds[(c + 0xF) & 0xFFFF])
+	if r < 0:
+		return [[0, 0, 0, 0], 0, 0]
+	var a := 0x58B + 13 * r
+	return [[ds[a], ds[a + 1], ds[a + 2], ds[a + 3]], _g16(ds, a + 4), _g16(ds, a + 6)]
+
+
+static func score(ds: PackedByteArray) -> Array:
+	## c74:3 (rules.report_score_pc98): the crews' score screens as the operations it does:
+	## ["fade", v], ["picture", name, index, x, y], ["rect", x1, y1, x2, y2, 0, 0xB, 2],
+	## ["window", 0, x, y, cols, rows, line px, 1] (filled with DS:0x8986: solid colour
+	## 0xB) then its ["text", t], ["click"]. Per crew (C+4 <= the signed word DS:0x47DB,
+	## C+2 == 0): fields, face (chara.ask) and name (score_n.ask), the ratings, shots,
+	## hits, kills, hit rate, the kill marks (score_p.ask), a click. Original bug kept: the
+	## rate's "%3ld" (4 bytes at bp-0xE) runs into the chara.ask copy from 1000 % on, so
+	## the later faces' name is "" / "5" / "56" / "567" and nothing is drawn.
+	var ops := [["fade", 0], ["picture", "score_g.gcp", -1, 0, 0]]
+	var chara := "chara.ask".to_ascii_buffer()     # (its copy at bp-0xA, after the rate's at bp-0xE)
+	chara.append(0)
+	var step := _s16(_g16(ds, 0x47DB))
+	for i in 64:
+		var c := 0x186 + 16 * i
+		if ds[c + 4] > step or ds[c + 2] != 0:
+			continue
+		ops.append(["fade", 0])
+		for r in SCORE_RECTS:
+			ops.append(["rect"] + r + [0, 0xB, 2])
+		var face := _s8(ds[c + 1])
+		var nm := chara.slice(0, maxi(chara.find(0), 0)).get_string_from_ascii()
+		ops.append(["picture", nm, face, 0x50, 0x76])
+		ops.append(["picture", "score_n.ask", face, 0xF8, 0x68])
+		ops.append(["fade", 100])
+		for st in [[0x190, 0x80, 0xA], [0x190, 0x90, 0xB], [0x238, 0x80, 0xD], [0x238, 0x90, 0xC]]:
+			var v := _s8(ds[c + int(st[2])])
+			ops.append(["window", 0, st[0], st[1], 2, 1, 0x10, 1])
+			ops.append(["text", Brief3.fmt_1161("%2x" if v else "%2d", [v])])
+		var rec := score_record(ds, c)
+		var kills: Array = rec[0]
+		var shots: int = rec[1]
+		var hits: int = rec[2]
+		for k in [[0x118, shots], [0x160, hits], [0x1B0, kills[0] + kills[1] + kills[2] + kills[3]]]:
+			ops.append(["window", 0, k[0], 0xB0, 5, 1, 0xC, 1])
+			ops.append(["text", Brief3.fmt_1161("%5l", [k[1]])])
+		var rate := hits * 10000 / shots if shots else 0
+		var s1 := str(rate / 100)
+		s1 = " ".repeat(maxi(0, 3 - s1.length())) + s1
+		if s1.length() > 3:
+			var raw := s1.to_ascii_buffer()
+			raw.append(0)
+			for j in raw.size() - 4:
+				chara[j] = raw[4 + j]
+		ops.append(["window", 0, 0x210, 0xB0, 7, 1, 0xC, 1])
+		ops.append(["text", Brief3.fmt_1161("%3s.%2s%%", [s1, "%02d" % (rate % 100)])])
+		for row in 4:
+			for m in score_marks(kills[row], row):
+				ops.append(["picture", "score_p.ask"] + m)
+		ops.append(["click"])
+	return ops
+
+
+static func ending(k: int) -> Array:
+	## c3d:3(k) (rules.report_ending_pc98): the ending as its operations: ["fade", v] (above
+	## 100 towards white), ["clear"], ["picture", name, index] (at (0, 0)), ["wait", vsyncs],
+	## ["palette", DS:0x88A4], ["roll", "s_roll.ask", lines] (a line up a vsync), ["click"].
+	## main passes k = 0 only: ad_end entries 0-4 are never shown.
+	var ops := [["fade", 0], ["clear"]]
+	var show := func(name: String, i: int, lead: bool) -> Array:
+		return ([["fade", 0]] if lead else []) + [["picture", name, i], ["fade", 100], ["wait", 0xF0], ["fade", 0], ["clear"]]
+	ops += show.call("apd_stf0.gcp", -1, false) + show.call("apd_stf1.gcp", -1, false)
+	if k:
+		ops += show.call("ad_end.gcp", 0, true)
+	ops += show.call("apd_stf2.gcp", -1, false)
+	if k:
+		ops += show.call("ad_end.gcp", 1, true)
+	ops += show.call("apd_stf3.gcp", -1, false)
+	if k:
+		ops += show.call("ad_end.gcp", 2, true)
+	ops += [["palette", 0x88A4], ["fade", 100], ["roll", "s_roll.ask", 0x608]]
+	if k:
+		ops += show.call("ad_end.gcp", 3, true)
+	ops += [["fade", 0], ["picture", "ad_end.gcp", 4 if k else 5], ["fade", 100], ["wait", 0xF0], ["click"],
+		["fade", 200], ["clear"]]
+	return ops

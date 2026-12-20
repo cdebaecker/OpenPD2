@@ -6,7 +6,8 @@ extends SceneTree
 ## three rounds marked for the next mission in the record tables, two crews in the save,
 ## then the first box after them (a return message) as <prefix>_box.png.
 ## The files it touches in user://adv are put back.
-## godot --path engine/godot -s tests/adv_report_shot.gd -- lines.png cards.png [ja|en|fr] [list]
+## (a fifth argument) the first score screen (c74:3) with a combat record for its crew.
+## godot --path engine/godot -s tests/adv_report_shot.gd -- lines.png cards.png [ja|en|fr] [list] [score.png]
 
 const KEEP := ["SAVEDATA.TMP", "CLEARINF.BIN", "stamps.json"]
 
@@ -85,6 +86,15 @@ func _run(gd, args: Array) -> bool:
 			for i in t[4]:
 				ds[int(t[0]) + int(t[1]) * int(i) + int(t[2])] = 0
 				ds[int(t[0]) + int(t[1]) * int(i) + int(t[3])] = L
+	if args.size() > 4:                    # a combat record for the first crew shown on the score screens
+		for i in 64:
+			var c := 0x186 + 16 * i
+			var r: int = ds[c + 0xF]
+			if ds[c + 2] == 0 and r < 0x80:
+				var a := 0x58B + 13 * r
+				for j in 8:
+					ds[a + j] = [123, 57, 13, 3, 200, 0, 57, 0][j]
+				break
 	B3.save_write(ds, disk, B3.HANDOVER, sf.dos_now(), R3.BASE)
 	var r: int = R3.main(ds, disk, (0x80 + 0xB0) & 0xFF, hk, sf.dos_now(), true)
 	print("adv_report_shot: exit 0x%X, L %d, screens %s, log %s" % [r, L, hk.screens.map(func(s): return s[0]), str(hk.log).left(300)])
@@ -144,7 +154,7 @@ func _run(gd, args: Array) -> bool:
 	if shot < kinds.size() or shot == 0:
 		return false
 	if not hk.screens.any(func(e): return e[0] == "adv_box"):
-		return true
+		return await _score_shot(dv, args, t0, ds, b)
 	while Time.get_ticks_msec() - t0 < 150000:        # the first box after the lists (<prefix>_box.png)
 		await process_frame
 		frame += 1
@@ -155,7 +165,35 @@ func _run(gd, args: Array) -> bool:
 			await RenderingServer.frame_post_draw
 			root.get_texture().get_image().save_png("%s_box.png" % args[3])
 			print("saved %s_box.png" % args[3])
-			return true
+			return await _score_shot(dv, args, t0, ds, b)
 		if frame % 30 == 0:
+			dv._go = true
+	return false
+
+
+func _score_shot(dv0, args: Array, t0: int, ds: PackedByteArray, b) -> bool:
+	## (a fifth argument) the first crew's score screen (c74:3: main shows it only at the
+	## part's end, so played here on its own from the data segment) once its texts are out
+	if args.size() < 5:
+		return true
+	dv0.queue_free()
+	var dv = load("res://ui/debrief_view.gd").new()
+	dv.battle = b
+	dv.screens = [["adv_score", load("res://core/report3.gd").score(ds)]]
+	b._win_root().add_child(dv)
+	dv.play()
+	var frame := 0
+	while Time.get_ticks_msec() - t0 < 240000:
+		await process_frame
+		frame += 1
+		var gws: Array = dv.get_children().filter(func(c): return c.has_method("print_text"))
+		if gws.size() >= 8 and dv._vram.size() > 8 and not dv._vram.is_empty():
+			for i in 60:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png(args[4])
+			print("saved %s" % args[4])
+			return true
+		if frame % 30 == 0 and gws.size() < 8:
 			dv._go = true
 	return false

@@ -302,13 +302,14 @@ def export_plan_pictures(part, by_name, out):
                 f.write(_bmp_pal(info['w'], info['h'], bytes(v + 10 for v in px), pal))
 
 
-def export_report_pictures(part, by_name, out):
+def export_report_pictures(part, by_name, out, report=None):
     """REPORTn's pictures (8FC:9: a .gcp name with index -1 is the file, another index that
     entry of the same name's .pck; a .ask name its .pck's sprite), as the debrief view
     reads them (images/<dir>/NN.bmp): single, m_fail, gameover, kabe0, score_g (00), the
     cleared mission's M_CLRn.PCK entries (m_clr, by index: part 3 has only entry 2) and
     FACE.PCK's faces (face, by the crew's face byte; KABE0.GCP's palette, the screen's
-    when the result cards draw them). 8-bit BMPs with the 16 colours at indices 0-15."""
+    when the result cards draw them); CHARA / SCORE_N / SCORE_P.PCK's sprites (chara,
+    score_n, score_p; SCORE_G.GCP's palette, the score screens'). 8-bit BMPs with the 16 colours at indices 0-15."""
     def pic(d):
         h, planes = gcp.decode(d)[:2]
         w, ht, px = gcp.to_indexed(h, planes)
@@ -332,6 +333,35 @@ def export_report_pictures(part, by_name, out):
             if gcp.is_sprite(c):
                 info, px = gcp.decode_sprite(c, pd2dt.lzss)
                 put('face', i, info['w'], info['h'], px, pal)
+    # the ending (c3d:3): APD_STF0-3.GCP (apd_stf0 .. 3, entry 0), AD_END.PCK's pictures (ad_end
+    # by entry) and S_ROLL.ASK's staff roll (roll 00: 0x22 bytes of plane B then 0x22 of R a
+    # line, 272 px wide, its LZSS stream after the 4-byte size) in REPORTn's DS:0x88A4 colours
+    for i in range(4):
+        if 'APD_STF%d.GCP' % i in by_name:
+            put('apd_stf%d' % i, 0, *pic(by_name['APD_STF%d.GCP' % i]))
+    for i, c in enumerate(pd2dt.split_pck(by_name['AD_END.PCK']) if 'AD_END.PCK' in by_name else []):
+        if gcp.is_gcp(c):
+            put('ad_end', i, *pic(c))
+    if 'S_ROLL.ASK' in by_name and report:
+        ds = data_segment(report)
+        pal = [tuple(17 * ds[0x88A4 + 3 * i + j] for j in range(3)) for i in range(16)] + [(0, 0, 0)] * 240
+        b = pd2dt.lzss(by_name['S_ROLL.ASK'][4:])
+        w, h = 0x22 * 8, len(b) // 0x44
+        px = bytearray(w * h)
+        for y in range(h):
+            for x in range(w):
+                m = 0x80 >> (x & 7)
+                px[y * w + x] = (1 if b[y * 0x44 + (x >> 3)] & m else 0) | (2 if b[y * 0x44 + 0x22 + (x >> 3)] & m else 0)
+        put('roll', 0, w, h, px, pal)
+    if 'SCORE_G.GCP' in by_name:
+        # the score screens' sprites (c74:3: chara / score_n by the crew's face byte, score_p
+        # the kill marks), drawn whole (no see-through colour) in score_g's palette
+        pal = list(gcp.palette_rgb(gcp.parse_header(by_name['SCORE_G.GCP']))) + [(0, 0, 0)] * 240
+        for kind in ('CHARA', 'SCORE_N', 'SCORE_P'):
+            for i, c in enumerate(pd2dt.split_pck(by_name[kind + '.PCK']) if kind + '.PCK' in by_name else []):
+                if gcp.is_sprite(c):
+                    info, px = gcp.decode_sprite(c, pd2dt.lzss)
+                    put(kind.lower(), i, info['w'], info['h'], px, pal)
 
 
 def export_shell(files, out):
@@ -377,6 +407,7 @@ def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, 
         'report_image': [0, b64(data_segment(report))] if report else [],
         # KABE0.GCP's 16 colours: REPORTn's screen under the result cards (their faces, windows)
         'report_palette': [list(c) for c in gcp.palette_rgb(gcp.parse_header(by_name['KABE0.GCP']))] if 'KABE0.GCP' in by_name else [],
+        'score_palette': [list(c) for c in gcp.palette_rgb(gcp.parse_header(by_name['SCORE_G.GCP']))] if 'SCORE_G.GCP' in by_name else [],
         # the name table's parts by those indices, keyed as pd2_import's
         **named_lists([_str(ds, q) for q in ptrs]),
         # the plan screen's texts (BRIEF3's for every part until BRIEFING / BRIEF2 are read)
@@ -515,7 +546,7 @@ def main():
                       files.get('REPORT%d.EXE' % part))
         export_missions(part, by_name, a.out, pal)
         export_plan_pictures(part, by_name, a.out)
-        export_report_pictures(part, by_name, a.out)
+        export_report_pictures(part, by_name, a.out, files.get('REPORT%d.EXE' % part))
         export_messages(part, by_name, a.out)
     export_save(files, by_name, a.out)
     export_shell(files, a.out)
