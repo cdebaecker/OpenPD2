@@ -3671,6 +3671,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
 | P18 | the debrief's groups (REPORT3 main 0x46B, step 2) | a group whose count lists a member b71:2C1 cannot find (a unit whose +0xB is not its slot's number, a count above its members) is gone round for ever | N (a save the programs wrote keeps them in step) | that group left as it is |
 | P20 | the area map's status list (TACTICS3 ovseg 18 0x3388) | a group 0–22 of type 5–7 (+2 bits 1–3): the type text runs past 歩陸砲空輸 into the formats after it, and the status text is a local never written (the 5-entry pointer table read past: the saved BP and the return address give the call sign's buffer) | N (the groups' types are 0–4) | the list stops at that row |
+| P21 | part 3's radio text arguments (TACTICS3 ovseg 21 0x20D through 3E0:3) | a call sign past DS:0x10A's three entries (a crew's +5 / 2 above 2): the next words are other data read as string pointers; or a crew record the script reads as missing | not checked (the crews' +5 values) | the argument printed empty |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4061,6 +4062,28 @@ first group with members and +2 bits 4–5 set that lists it drops it: the playe
 712:2B6) for a status below 3, else ovseg 18 0x598D, which hands groups below **23** (Plus
 Dash: 20) to the player's drop and otherwise empties the slot and takes the unit off the map.
 `tools/pc98_scripts.py` lists the tables.
+
+**Part 3's radio calls** (read 2026-12-21). A talk whose speaker is a constant (0x15, 8, 0x12,
+0x16, 1–3) pushes that portrait to ovseg 21 0x0 as it is; every talk whose speaker is a
+variable (a crew number, the lowest crew of a group, the caller) goes through ovseg 21
+0x400 first (`rules.adv_talk_face`, `AdvScripts.talk_face`): −1 gives 0, any other value is
+taken as a **unit** number and gives that unit's crew's portrait (`_radio_face_pc98`), which
+draws random(100) for name ids 0 and 2–0x15. The scripts pass crew numbers there as unit
+numbers (the original's own mix-up, kept). Before 2026-12-21 the model and the emulation
+both left 0x400 out (stubbed), so the random draws were missing; now emulated real (p3m1
+command 32, turn 138, over 23; p3m2 / p3m3 likewise, 0 bad). In the battle scene the
+windows are `battle.AdvMissionHooks`: ovseg 21 0x0 opens the radar first when DS:0x8FEE is
+0 (ovseg 18 0x3127(0): `Flight.grid_init`), 0x20D prints and waits at its '@', 0x34E(−1)
+closes every group (the model's "wait"), Plus Dash's radio windows standing in (the same
+places by code); 5AC:5CE / 5F5 notes; ovseg 18 0xDFC(text, 2, 4, DS:0x5E3C 実行 / 中止) the
+question (1: cancelled); CAE:A4A and 144E:21D through `Turn.center_pc98` / `refresh_pc98`;
+the flight turn (ovseg 18 0xFF5) the PC‑98 engine (`Flight.flight_turn` on `w.pc98`, the
+easy option `w.adv_easy`). The text arguments: `("sign", n)` DS:0x10A's **three** call
+signs (ｼﾙﾊﾞｰﾌｫｯｸｽ, ｸﾞﾚｲﾊｳﾝﾄﾞ, ﾌﾞﾙｰｳﾙﾌ; n past 2 reads other data's words as pointers: P21),
+`("name" / "name2", n)` DS:0x5756 / 0x57A2, `("rank", r)` DS:0x5DA8 (BRIEFn's ranks). The
+turn loop's mission end hook (DS:0xCA, `over`) runs in the scene since then. Not drawn: the
+explosion windows (ovseg 14 0x278: Plus Dash's bomb frames; ovseg 12 0xA43, ovseg 0 0x194B:
+a log line) and ovseg 18 0x4856 (not read).
 
 **Part 3, mission 1** (ovseg 23; `MISSION_SCRIPTS_ADV[(3, 1)]`, emulated 4000 cases over
 the eight hooks, `tools/verify_pc98_p3.py`; the map patches real, the windows stubbed).

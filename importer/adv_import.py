@@ -200,6 +200,8 @@ TACTICS_TEXT_PTRS = {1: {0x517838: 0x8958, 0x517850: 0x895A}, 2: {0x517838: 0x88
 AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7E4's area code)
               # the battle screen's hidden spot 24 (7E4:4D8: 5AC:5F5 on the version line)
               'version': {1: 0x890E, 2: 0x8870, 3: 0x8878},
+              # part 3's call signs for the scripts' radio (DS:0x10A's three pointers)
+              'sign.0': {3: 0x110}, 'sign.1': {3: 0x11B}, 'sign.2': {3: 0x125},
               # part 3's mission menu entries (ovseg 23 0xA, ovseg 25 0xA: DS:0x6040's texts)
               'p3m1.0': {3: 0x9350}, 'p3m1.1': {3: 0x935F}, 'p3m3': {3: 0x956C}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,

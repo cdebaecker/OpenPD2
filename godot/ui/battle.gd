@@ -1448,7 +1448,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		var m: int = battle.adv_tactics_hooks.m
 		if m == 0:
 			return 0
-		var r: Variant = AdvScripts.run(w, battle.adv_tactics_rng, m, "menu", AdvScripts.Hooks.new(), u)
+		var r: Variant = AdvScripts.run(w, battle.adv_tactics_rng, m, "menu", battle.adv_tactics_hooks.mission_hooks(), u)
 		battle.adv_mission_label = battle.adv_mission_entry(m, r)
 		return 1 if (r is Array or int(r)) else 0
 
@@ -1456,7 +1456,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		var m: int = battle.adv_tactics_hooks.m
 		if m == 0:
 			return 0
-		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "command", AdvScripts.Hooks.new(), u))
+		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "command", battle.adv_tactics_hooks.mission_hooks(), u))
 
 
 class AdvAiHooks extends AiTurnHooks:
@@ -1867,7 +1867,7 @@ class AdvStatusHooks extends Action.StatusHooks:
 		var m: int = battle.adv_tactics_hooks.m
 		if m == 0:
 			return -1
-		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "place", AdvScripts.Hooks.new(), uu))
+		return int(AdvScripts.run(w, battle.adv_tactics_rng, m, "place", battle.adv_tactics_hooks.mission_hooks(), uu))
 
 	func short_ap(ap: int) -> void:
 		cmd.short_ap(ap)
@@ -1967,9 +1967,13 @@ class AdvFireHooks extends Action.FireCmdHooks:
 	## (ovseg 6 0x0), the notes (5AC:5F5), the boxes (5AC:492 on 0x1EE, 7E4:2672 default no),
 	## the target list (ovseg 6 0x138F, A13), the click on the marked hexes (7E4:4D8 mode 2),
 	## the debug hit chance (ovseg 7 0x0: WMES 0x211), the redraws, the magazine items
-	## (adv_item_check / adv_item_use; 0x7E2: MES 0x1AE). No beep (A12).
+	## (adv_item_check / adv_item_use; 0x7E2: MES 0x1AE); the wait before an indirect shot's
+	## question (5AC:8E5(10, 1): 10 vertical syncs, battle.pc98_wait).
 	var battle
 	var w: Pd2World
+
+	func beep() -> void:
+		battle.pc98_wait(10)
 
 	func pick_weapon(u: int, mode: int) -> int:
 		return battle.ask_weapon(u, mode, 0)
@@ -2117,6 +2121,7 @@ func adv_react(u: int, flag: int, fire: AiHooks, easy: bool, cands: Variant = nu
 	var rh := AdvReactionHooks.new()
 	rh.battle = self
 	rh.fire = fire
+	adv_react_beeped = false              # (0x163D's [bp - 8]: 0 at each round)
 	var r := Action.reactions_pc98(tw, adv_tactics_rng, list, u, flag, rh, easy)
 	call_deferred("_adv_reaction_close")
 	if tw.fault.begins_with("undefined"):
@@ -2129,11 +2134,54 @@ func adv_react(u: int, flag: int, fire: AiHooks, easy: bool, cands: Variant = nu
 
 
 var adv_look_wait := false      # 7E4:4D8 mode 6: the reaction menu's look at the map, until a click
+var adv_react_beeped := false   # (ovseg 0 0x163D's first-menu flag)
+var _buzzer: AudioStreamPlayer = null
+
+const PC98_VSYNC_HZ := 56.4     # (the CRTV interrupt that counts TACTICS's DS:0x8336 down)
+
+
+func pc98_wait(n: int) -> void:
+	## n vertical syncs on a worker thread (5AC:8E5(n, 1), 11E3:349 / 358); no wait with
+	## auto_react, headless or on the main thread
+	if auto_react or _headless() or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return
+	OS.delay_msec(int(round(1000.0 * n / PC98_VSYNC_HZ)))
+
+
+func pc98_beep(n: int) -> void:
+	## res 115C:18C (n 3) / 19A (n 1), the PC-98 buzzer: each beep 3 vertical syncs on (port
+	## 0x37 = 6), off (7), then 10 syncs; the tone is the machine's own (not set by TACTICS:
+	## a 2 kHz square here)
+	if auto_react or _headless() or OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return
+	for i in n:
+		call_deferred("_buzz")
+		pc98_wait(13)
+
+
+func _buzz() -> void:
+	if _buzzer == null:
+		_buzzer = AudioStreamPlayer.new()
+		var wav := AudioStreamWAV.new()
+		wav.format = AudioStreamWAV.FORMAT_8_BITS
+		wav.mix_rate = 22050
+		var len := int(22050 * 3 / PC98_VSYNC_HZ)
+		var data := PackedByteArray()
+		data.resize(len)
+		for i in len:
+			data[i] = 40 if (i * 2000 * 2 / 22050) % 2 == 0 else 216    # (signed 8-bit: +40 / -40)
+		wav.data = data
+		_buzzer.stream = wav
+		add_child(_buzzer)
+	_buzzer.play()
 
 
 func adv_reaction_menu(units: Array, t: int) -> int:
 	## ovseg 0 0x145A (worker thread): the reactors' menu; -2 look, 0 ignore t, 1 wait, k >= 2
 	## units[k - 2]. auto_react / the main thread: 1 (wait); scripted: its answer.
+	if not adv_react_beeped:              # (115C:19A before the round's first menu)
+		adv_react_beeped = true
+		pc98_beep(1)
 	if not scripted.is_empty():
 		return scripted.pop_front()
 	if auto_react or OS.get_thread_caller_id() == OS.get_main_thread_id():
@@ -2147,7 +2195,7 @@ func adv_reaction_menu(units: Array, t: int) -> int:
 
 func _adv_open_reaction_menu(units: Array, t: int) -> void:
 	## 0x163D marks t (10B2:15D) and centres it (CAE:A4A; 115C:19A's beep before the first
-	## menu: no sounds yet); 0x12A1 marks the reactors and lists them after "ignore this unit"
+	## menu: adv_reaction_menu); 0x12A1 marks the reactors and lists them after "ignore this unit"
 	## (DS:0x88C2) and "wait and see" (0x88C4), each "%b%12s　%8s %8s" (DS:0x88EC: 0x7F, the
 	## machine's code, the pilot's names by 7E4:EE6); 0x145A puts the 32-column window at the
 	## mouse: x & ~7 - 0x50, y - 0x30, neither below 0; y + 16 min(n, 12) + 16 past 400 comes
@@ -2525,6 +2573,138 @@ class AdvArmsHooks extends Turn.ArmsHooks:
 		ph.command(u, 0)
 
 
+class AdvMissionHooks extends AdvScripts.Hooks:
+	## Part 3's mission scripts' windows in the battle scene (worker thread). The radio is
+	## TACTICS3 ovseg 21: 0x0 (a portrait; with the radar closed, DS:0x8FEE = 0, ovseg 18
+	## 0x3127(0) opens it first: Flight.grid_init), 0x20D (a line, waiting at its '@'), 0x34E(-1)
+	## (every group's windows closed), with Plus Dash's radio windows (RadarView: the same
+	## places by code); the notes res 5AC:5CE / 5F5 as the session's (5CE's other branch,
+	## 6A4 by B84:19D, not read); the question ovseg 18 0xDFC(text, 2, 4, DS:0x5E3C 実行 /
+	## 中止); the view res CAE:A4A and 144E:21D through Turn's forms; the flight turn the
+	## PC-98 engine (Flight.flight_turn on w.pc98, the easy option w.adv_easy). Not drawn:
+	## the explosion windows (ovseg 14 0x278, 12 0xA43, 0 0x194B: Plus Dash's bomb frames
+	## for the first, a log line for the others) and ovseg 18 0x4856 (not read, as Plus Dash's
+	## speech window). With no scene (battle null) only the flight turn and the view's state.
+	var battle = null
+	var w: Pd2World
+
+	func _init(w_: Pd2World, battle_ = null) -> void:
+		w = w_
+		battle = battle_
+		var fh := BattleFlightHooks.new() if battle != null else Flight.Hooks.new()
+		if battle != null:
+			fh.battle = battle
+		fh.easy = w.adv_easy
+		flight = fh
+
+	func _st() -> Dictionary:
+		return Turn.input_state_pc98(battle.adv_tactics_st) if battle != null else {"view": [1, 1], "selected": -1}
+
+	func _in():
+		return battle.adv_input_hooks() if battle != null else Turn.InputHooks.new()
+
+	func _arg(a: Variant) -> Variant:
+		## the scripts' arguments: ["sign", n] DS:0x10A's three call signs (past them a
+		## pointer of other data: undefined, safe_hit), ["name" / "name2", n] DS:0x5756 /
+		## 0x57A2 (given / family names), ["rank", r] DS:0x5DA8 (BRIEFn's ranks), ["num", n]
+		if not a is Array:
+			return a
+		var n: Variant = a[1]
+		if n == null:
+			w.safe_hit("P21", "a script's text argument with no crew record")
+			return ""
+		match str(a[0]):
+			"sign":
+				if int(n) < 0 or int(n) > 2:
+					w.safe_hit("P21", "call sign %d past DS:0x10A's three" % int(n))
+					return ""
+				return GameData.adv_area_text(battle.campaign, "sign.%d" % int(n))
+			"name":
+				return battle._adv_row_arg(["given", int(n)])
+			"name2":
+				return battle._adv_row_arg(["given", int(n) + 38])
+			"rank":
+				var rk: Array = GameData.adv_brief_ranks(battle.campaign)
+				return str(rk[int(n)]) if int(n) >= 0 and int(n) < rk.size() else ""
+		return n
+
+	func _text(msg: int, args: Array) -> String:
+		var a := []
+		for x in args:
+			a.append(_arg(x))
+		return battle.msg(msg, a)
+
+	func talk(who: Variant, colour: int, extra: Variant = null) -> void:
+		if not w.radar:
+			Flight.grid_init(w, flight, 0)
+		if battle != null:
+			battle.call_deferred("radar_face", int(who), colour, int(extra) if extra != null else int(who))
+
+	func text(msg: int, colour: int, args := []) -> void:
+		if battle == null:
+			return
+		var t := _text(msg, args)
+		battle.say(t.replace("@", "\n").strip_edges())
+		if battle.auto_react or battle._headless():
+			battle.call_deferred("radar_say", t, colour)
+			return
+		battle.call_deferred("radar_say_wait", t, colour)
+		battle.waiting_on = "radar_say_wait"
+		battle.react_sem.wait()
+		battle.waiting_on = ""
+
+	func wait() -> void:
+		if battle != null:
+			battle.call_deferred("radar_close", -1)
+
+	func line(msg: int) -> void:
+		if battle != null:
+			battle.call_deferred("note_box", battle.msg(msg))
+
+	func line2(msg: int, args := []) -> void:
+		if battle != null:
+			battle.call_deferred("note_box", _text(msg, args))
+
+	func confirm(msg: int, n: int) -> int:
+		if battle == null:
+			return 0
+		var labels := [GameData.exe_text(battle.campaign, 0x510454), GameData.exe_text(battle.campaign, 0x51045C)]
+		return int(battle.ask_order(battle.msg(msg, [n]), labels, 4))
+
+	func explosion(x: int, y: int) -> void:
+		if battle != null:
+			battle.say(battle.uif("UI_BLAST", [x, y]))
+			battle.anim_view(-1, -1, x, y)
+			battle.anim_player(0x417410, x, y)
+
+	func explosion_kill() -> void:
+		pass
+
+	func explosion_ground(x: int, y: int) -> void:
+		if battle != null:
+			battle.say(battle.uif("UI_BLAST", [x, y]))
+
+	func flight_turn() -> Variant:
+		return null
+
+	func radar_open() -> void:
+		Flight.grid_init(w, flight, 0)
+
+	func scroll(x: int, y: int) -> void:
+		Turn.center_pc98(w, _st(), _in(), x, y)
+
+	func refresh() -> void:
+		Turn.refresh_pc98(w, _st(), _in())
+
+	func redraw_hex(_x: int, _y: int) -> void:
+		if battle != null:
+			battle.call_deferred("_adv_redraw")
+
+	func map_redraw() -> void:
+		if battle != null:
+			battle.call_deferred("_adv_redraw")
+
+
 class AdvStartHooks extends Turn.LoopHooks:
 	## rules.BattleStartHooks / BattleLoopHooks (the loop's player turn not wired yet): part 3's mission hooks (AdvScripts, its boxes not drawn yet) and
 	## the big passes' models without their displays
@@ -2535,6 +2715,11 @@ class AdvStartHooks extends Turn.LoopHooks:
 	var si := 0                         # 1476:73's SI, the third debug file's fopen (AiTurn's)
 	var battle = null                   # the scene, once the turn loop runs in it
 
+	## res 115C:18C (3 beeps, before the player's turn) / 19A (1, the turn skipped)
+	func beep(n: int) -> void:
+		if battle != null:
+			battle.pc98_beep(n)
+
 	## ovseg 1 0x913 with the scene's screen (none: 0xC0, the loop's end)
 	func player_turn(_st: Dictionary) -> int:
 		if battle == null:
@@ -2544,13 +2729,26 @@ class AdvStartHooks extends Turn.LoopHooks:
 		ph.w = w
 		return Turn.player_turn_pc98(w, ph)
 
+	var _mh: AdvMissionHooks = null
+
+	## the scripts' windows (AdvMissionHooks), made again when the scene comes
+	func mission_hooks() -> AdvMissionHooks:
+		if _mh == null or _mh.battle != battle:
+			_mh = AdvMissionHooks.new(w, battle)
+		return _mh
+
 	func turn(stage: int) -> int:
 		if m == 0:
 			return 0
-		return AdvScripts.run(w, rng, m, "turn", AdvScripts.Hooks.new(), stage, Turn.TACTICS_TURN_STACK.get(stage, 0))
+		return AdvScripts.run(w, rng, m, "turn", mission_hooks(), stage, Turn.TACTICS_TURN_STACK.get(stage, 0))
 
 	func redo() -> int:
-		return AdvScripts.run(w, rng, m, "redo", AdvScripts.Hooks.new()) if m else 0
+		return AdvScripts.run(w, rng, m, "redo", mission_hooks()) if m else 0
+
+	## the loop's mission end hook (DS:0xCA by mission: rules.BattleLoopHooks.over)
+	func over() -> void:
+		if m:
+			AdvScripts.run(w, rng, m, "over", mission_hooks())
 
 	func airdrop() -> void:
 		Drop.airdrop(w, rng)

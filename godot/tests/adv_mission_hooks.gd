@@ -1,0 +1,69 @@
+extends SceneTree
+## Advanced part 3: the mission scripts' windows in the battle scene (battle.AdvMissionHooks):
+## the radio (a portrait, a line with a call sign, the windows closed), the notes, the
+## question, the view's scroll and refresh, and the flight turn through the PC-98 engine,
+## then each mission's turn hook (stages 0, 1) on the started battle. auto_react: nothing
+## waits. Prints what was said and the radar's state; fails on a fault or a script error.
+## godot --headless --path engine/godot -s tests/adv_mission_hooks.gd
+
+func _init() -> void:
+	await process_frame
+	var bw: Pd2World = root.get_node("GameData").adv_brief3_world(3)
+	if bw == null:
+		print("adv_mission_hooks: no import")
+		quit(1)
+		return
+	var b = load("res://ui/battle.tscn").instantiate()
+	b.campaign = "adv3"
+	b.carry = {"adv_world": bw}
+	root.add_child(b)
+	await process_frame
+	var lines := []
+	b.log_hook = func(t): lines.append(t)
+	b.adv_loop = false
+	b._adv_to_tactics(0)
+	var tw: Pd2World = b.adv_tactics_w
+	if tw == null or b.adv_battle_end != -1:
+		print("adv_mission_hooks: no start")
+		quit(1)
+		return
+	b.auto_react = true
+	b.w = tw                              # (as _adv_battle_scene: TACTICS's world in the scene)
+	b._scene_setup(false)                 # (the scene's map and view)
+	b.view_w = null
+	await process_frame
+	var rng: Pd2Random = b.adv_tactics_rng
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var radar0: int = tw.radar
+	hk.talk(0x15, 0xA)
+	var radar1: int = tw.radar
+	hk.text(0xA1, 0xA, [["sign", 0]])
+	hk.text(0xA7, 0xA, [["name", 1], ["name2", 1], ["rank", 3]])
+	hk.wait()
+	hk.line2(0x84)
+	var q: int = hk.confirm(0x87, 15)
+	hk.scroll(30, 30)
+	var view: Array = b.adv_tactics_st.get("view", [])
+	hk.refresh()
+	var radar2: int = tw.radar
+	var ft := AdvScripts._flight_turn(tw, rng, hk)
+	await process_frame
+	print("adv_mission_hooks: radar %d -> %d (talk) -> %d (refresh), question %d, view %s, flight turn %d, fault '%s'" % [
+			radar0, radar1, radar2, q, view, ft, tw.fault])
+	var ok: bool = radar1 == 1 and radar2 == 0 and q == 0 and tw.fault == ""
+	for m in [1, 2, 3]:
+		for stage in [0, 1]:
+			var res: Variant = AdvScripts.run(tw, rng, m, "turn", hk, stage, Turn.TACTICS_TURN_STACK.get(stage, 0))
+			print("  mission %d turn %d: %s, fault '%s'" % [m, stage, str(res), tw.fault])
+			ok = ok and tw.fault == ""
+			tw.fault = ""
+		var o: Variant = AdvScripts.run(tw, rng, m, "over", hk)
+		print("  mission %d over: %s" % [m, str(o)])
+	await process_frame
+	b._buzz()                             # (the PC-98 buzzer's sound, built and played once)
+	var wav = b._buzzer.stream if b._buzzer else null
+	print("adv_mission_hooks: buzzer %s, %d samples" % [wav != null, wav.data.size() if wav else 0])
+	ok = ok and wav != null and wav.data.size() == int(22050 * 3 / b.PC98_VSYNC_HZ)
+	print("adv_mission_hooks: said %s" % [lines.slice(0, 12)])
+	print("adv_mission_hooks " + ("ok" if ok else "FAILED"))
+	quit(0 if ok else 1)

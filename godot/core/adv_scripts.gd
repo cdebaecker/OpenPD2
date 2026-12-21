@@ -43,8 +43,12 @@ class Hooks:
 	func explosion_ground(x: int, y: int) -> void: # ovseg 0 0x194B
 		pass
 
-	func flight_turn() -> int:                     # ovseg 18 0xFF5
+	## ovseg 18 0xFF5, the flight engine's turn: an int as its result, or null to run the
+	## PC-98 engine (Flight.flight_turn on w.pc98) with `flight`'s windows
+	func flight_turn() -> Variant:                 # ovseg 18 0xFF5
 		return 0
+
+	var flight = null                              # Flight.Hooks for flight_turn's null
 
 	func radar_open() -> void:                     # ovseg 18 0x3127
 		pass
@@ -69,6 +73,19 @@ class Hooks:
 
 
 # --- shared ------------------------------------------------------------------------
+
+## TACTICS ovseg 21 0x400(who), the portrait a radio call passes on when the speaker is not
+## a constant (the constants 0x15, 8, 0x12, 0x16 and 1-3 are pushed as they are): -1 gives
+## 0, else unit who's crew's (Flight._radio_face_pc98, random(100) for some). rules.adv_talk_face
+static func talk_face(w: Pd2World, rng: Pd2Random, who: int) -> int:
+	who = Pd2World.s16(who & 0xFFFF) if who >= 0 else who
+	if who == -1:
+		return 0
+	if who < 0 or who >= w.units.size() / Pd2World.UNIT:
+		w.fault = "the radio portrait of unit %d (past the units)" % who
+		return 0
+	return Flight._radio_face_pc98(w, rng, who)
+
 
 static func s8(v: int) -> int:
 	return Pd2World.s8(v)
@@ -280,16 +297,23 @@ static func _p3m1_caller(w: Pd2World) -> int:
 	return c
 
 
-static func _p3m1_end(w: Pd2World, hooks: Hooks, msg: int, code: int) -> void:
+static func _p3m1_end(w: Pd2World, hooks: Hooks, msg: int, code: int, rng: Pd2Random = null) -> void:
 	var g := first_alive(w)
-	hooks.talk(min_crew(w, g), 0xA)
+	hooks.talk(talk_face(w, rng, min_crew(w, g)), 0xA)
 	hooks.text(msg, 0xA)
 	hooks.wait()
 	w.set_ds8(0x50ADF2, code)
 
 
 static func p3m1_speech(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
-	return hooks.flight_turn()
+	return _flight_turn(w, rng, hooks)
+
+
+static func _flight_turn(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
+	var r: Variant = hooks.flight_turn()
+	if r != null:
+		return int(r)
+	return Flight.flight_turn(w, rng, hooks.flight if hooks.flight != null else Flight.Hooks.new())
 
 
 ## 0xA: 0, or [1, variant, AP] (rules.p3m1_menu)
@@ -315,13 +339,13 @@ static func p3m1_command(w: Pd2World, rng: Pd2Random, u: int, hooks: Hooks) -> i
 		return 0
 	w.setb(u, 0xE, w.ub(u, 0xE) - cost)
 	if found:
-		hooks.talk(w.sb(u, 0xB), 0xA)
+		hooks.talk(talk_face(w, rng, w.sb(u, 0xB)), 0xA)
 		hooks.text(0xA1, 0xA)
 		hooks.wait()
 		orb(w, 0x50AD56, 1)
 		hooks.refresh()
 	elif Vector2i(w.ub(u, 9), w.ub(u, 10)) == P3M1_DEVICE:
-		hooks.talk(w.sb(u, 0xB), 0xA)
+		hooks.talk(talk_face(w, rng, w.sb(u, 0xB)), 0xA)
 		hooks.text(0xA2, 0xA)
 		hooks.wait()
 		orb(w, 0x50AD56, 0x80)
@@ -346,7 +370,7 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 		if w.ds8(0x50AD52) & 1 and not w.ds8(0x50AD54) & 1:
 			var n := players_on_map(w)
 			if n and p3m1_targets(w):
-				hooks.talk(_p3m1_caller(w), 0xA)
+				hooks.talk(talk_face(w, rng, _p3m1_caller(w)), 0xA)
 				hooks.text(0xA4 if n == 1 else 0xA5, 0xA)
 				hooks.wait()
 				orb(w, 0x50AD54, 1)
@@ -365,7 +389,7 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 					d = e
 				hooks.radar_open()
 				hooks.text(0xA6, 0x3B)
-				hooks.talk(c, 0xA)
+				hooks.talk(talk_face(w, rng, c), 0xA)
 				var cr: Variant = crew_row(w, c)
 				if w.fault != "":
 					return 0
@@ -383,7 +407,7 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 						hooks.text(0xAD, 0xA, [["name", null if cr == null else s8(cr[0])]])
 					else:
 						hooks.text(0xAE, 0xA)
-					hooks.talk(d, 0x2B, 0)
+					hooks.talk(talk_face(w, rng, d), 0x2B, 0)
 					hooks.text(0xAF, 0x2B)
 				hooks.wait()
 				w.set_ds8(0x50AD56, (w.ds8(0x50AD56) & 0xC1) | 8 | 0x40)
@@ -434,15 +458,15 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 		if gone:
 			break
 	if gone:
-		_p3m1_end(w, hooks, 0xB0, 0x82)
+		_p3m1_end(w, hooks, 0xB0, 0x82, rng)
 		return 0
 	if p3m1_targets(w) == 0:
 		var f := w.ds8(0x50AD56)
 		if not f & 0x40:
-			_p3m1_end(w, hooks, 0xB1, 0x83)
+			_p3m1_end(w, hooks, 0xB1, 0x83, rng)
 			return 0
 		if f & 1:
-			_p3m1_end(w, hooks, 0xB2, 0x80)
+			_p3m1_end(w, hooks, 0xB2, 0x80, rng)
 			return 0
 	if not w.ds8(0x50AD4E) & 1:
 		group_scan_pc98(w)
@@ -461,15 +485,15 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 
 static func p3m1_over(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 	if p3m1_targets(w):
-		_p3m1_end(w, hooks, 0xB0, 0x82)
+		_p3m1_end(w, hooks, 0xB0, 0x82, rng)
 	elif not w.ds8(0x50AD56) & 0x40:
-		_p3m1_end(w, hooks, 0xB1, 0x83)
+		_p3m1_end(w, hooks, 0xB1, 0x83, rng)
 	elif w.ds8(0x50AD56) & 1:
-		_p3m1_end(w, hooks, 0xB2, 0x80)
+		_p3m1_end(w, hooks, 0xB2, 0x80, rng)
 	return 0
 
 
-static func p3m1_place(w: Pd2World, u: int, hooks: Hooks) -> int:
+static func p3m1_place(w: Pd2World, u: int, hooks: Hooks, _rng: Pd2Random = null) -> int:
 	if not Vector2i(w.ub(u, 9), w.ub(u, 10)) in P3M1_CHARGE:
 		return -1
 	if w.ds8(0x50AD5B) & 0xF == 1:
@@ -498,10 +522,10 @@ const P3M2_SITES := 0x93B2
 const P3M2_TEMPLATES := 0x93C2
 
 
-static func _p3m2_hq(w: Pd2World, hooks: Hooks, c: int, lines: Array) -> void:
+static func _p3m2_hq(w: Pd2World, hooks: Hooks, c: int, lines: Array, rng: Pd2Random = null) -> void:
 	hooks.talk(0x15, 0xA)
 	hooks.text(0xA1, 0xA, [sign_of(w, c)])
-	hooks.talk(c, 0x2B, 0)
+	hooks.talk(talk_face(w, rng, c), 0x2B, 0)
 	hooks.text(0xA2, 0x2B, [sign_of(w, c)])
 	for m in lines:
 		hooks.text(m, 0xA)
@@ -518,9 +542,9 @@ static func _p3m2_hq_alone(w: Pd2World, hooks: Hooks, lines: Array) -> void:
 	hooks.wait()
 
 
-static func _p3m2_win(w: Pd2World, hooks: Hooks) -> void:
+static func _p3m2_win(w: Pd2World, hooks: Hooks, rng: Pd2Random = null) -> void:
 	var c := caller(w)
-	hooks.talk(c, 0xA)
+	hooks.talk(talk_face(w, rng, c), 0xA)
 	hooks.text(0xAA, 0xA, [sign_of(w, c)])
 	hooks.talk(0x15, 0x2B, 0)
 	for mc in [[0xAB, 0x2B], [0xAC, 0xA], [0xAD, 0x2B], [0xAE, 0xA], [0xAF, 0x2B], [0xB0, 0xA],
@@ -653,18 +677,18 @@ static func p3m2_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 		if not w.ds8(0x50AD7E) & 1 and bits(w, 0x50AD4E, 1, 0x1F) >= 8 and not w.ds8(f76) & 0xC0:
 			var c := caller(w)
 			if c != 0xFF:
-				_p3m2_hq(w, hooks, c, [0xB3, 0xB4])
+				_p3m2_hq(w, hooks, c, [0xB3, 0xB4], rng)
 			orb(w, 0x50AD7E, 1)
 		if not w.ds8(0x50AD80) & 1 and w.ds8(f76) & 0xC0 and players_on_map(w):
-			_p3m2_hq(w, hooks, caller(w), [0xB5, 0xB6, 0xB7])
+			_p3m2_hq(w, hooks, caller(w), [0xB5, 0xB6, 0xB7], rng)
 			orb(w, 0x50AD80, 1)
-		hooks.flight_turn()
+		_flight_turn(w, rng, hooks)
 	elif stage == 1:
 		var c := caller(w)
 		if w.ds8(f7a) & 0x40 and bits(w, f7a, 1, 0x1F) == 0 and c != 0xFF:
 			w.set_ds8(0x50ADF2, 0x83)
 			if players_on_map(w):
-				_p3m2_hq(w, hooks, c, [0xA5])
+				_p3m2_hq(w, hooks, c, [0xA5], rng)
 			else:
 				_p3m2_hq_alone(w, hooks, [0xA7, 0xA9])
 		elif _p3m2_site(w, 1) == 2 and _p3m2_site(w, 2) == 2 and _p3m2_site(w, 3) == 2:
@@ -679,7 +703,7 @@ static func p3m2_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 					break
 			if bits(w, f76, 1, 0x1F) == 0 and n == 0 and not foe:
 				if players_on_map(w):
-					_p3m2_win(w, hooks)
+					_p3m2_win(w, hooks, rng)
 				else:
 					_p3m2_hq_alone(w, hooks, [0xB8, 0xB9])
 					w.set_ds8(0x50ADF2, 0x83)
@@ -736,7 +760,7 @@ static func p3m2_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 		if not w.ds8(0x50AD7C) & 1 and w.ds8(f7a) & 0x80:
 			var c2 := caller(w)
 			if c2 != 0xFF:
-				_p3m2_hq(w, hooks, c2, [0xA3])
+				_p3m2_hq(w, hooks, c2, [0xA3], rng)
 			orb(w, 0x50AD7C, 1)
 	if w.ds8(0x50AD4E) & 1 and players_on_map(w) == 0:
 		if bits(w, f7a, 1, 0x1F) == 0 and w.ds8(f7a) & 0x40:
@@ -764,11 +788,11 @@ static func p3m2_over(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 		if (G(w, g, 0x16) == 5 and G(w, g, 0x17) == 10) or G(w, g, 0x16) == 0xFF:
 			n += 1
 	if bits(w, 0x50AD76, 1, 0x1F) == 0 and n == 0 and t == 0:
-		_p3m2_win(w, hooks)
+		_p3m2_win(w, hooks, rng)
 	return 0
 
 
-static func p3m2_place(w: Pd2World, u: int, hooks: Hooks) -> int:
+static func p3m2_place(w: Pd2World, u: int, hooks: Hooks, _rng: Pd2Random = null) -> int:
 	for s in [1, 2, 3]:
 		if w.sb(u, 9) == word(w, P3M2_SITES + 4 * s) and w.sb(u, 10) == word(w, P3M2_SITES + 4 * s + 2):
 			if bomb_on(w, s):
@@ -962,7 +986,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 		if not w.ds8(A + 0x6A) & 0x40 and not w.ds8(A + 0xF1) and _both(w):
 			var c2 := caller(w)
 			if c2 != 0xFF:
-				hooks.talk(c2, 0xA)
+				hooks.talk(talk_face(w, rng, c2), 0xA)
 				hooks.text(0xDA, 0xA)
 				_pair(hooks, 1, 0x12, 0x2B)
 				hooks.text(0xDB, 0x2B)
@@ -1017,7 +1041,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 				if c != 0xFF:
 					var other := 0x16 if w.ds8(A + 0x4E) & 0x40 else 8
 					var first := (w.ds8(A + 0x4E) & 0x40) != 0
-					hooks.talk(c, 0xA)
+					hooks.talk(talk_face(w, rng, c), 0xA)
 					hooks.text(0xB8, 0xA)
 					_pair(hooks, 2, other, 0x2B)
 					if w.mission_turn <= 0x12:
@@ -1037,12 +1061,12 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 			_pair(hooks, 2, 0x12, 0x2A)
 			hooks.text(0xC4, 0x2A)
 			if _both(w):
-				hooks.talk(c, 0xB)
+				hooks.talk(talk_face(w, rng, c), 0xB)
 				hooks.text(0xE0, 0xB)
 				hooks.text(0xC6, 0x2A)
 			else:
 				hooks.text(0xDF, 0x2A)
-				hooks.talk(c, 0xB)
+				hooks.talk(talk_face(w, rng, c), 0xB)
 				hooks.text(0xC7 if (w.ds8(s9) | w.ds8(s10)) & 0x80 else 0xC9, 0xB)
 				hooks.text(0xC8, 0x2A)
 			hooks.wait()
@@ -1050,7 +1074,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 			orb(w, f66, 0x40)
 			_pair(hooks, 1, 8, 0x2A)
 			hooks.text(0xCA, 0x2A)
-			hooks.talk(c, 0xB)
+			hooks.talk(talk_face(w, rng, c), 0xB)
 			for mc in [[0xCB, 0xB], [0xCC, 0x2A], [0xCD, 0x2A], [0xCE, 0xB]]:
 				hooks.text(mc[0], mc[1])
 			hooks.wait()
@@ -1075,7 +1099,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 			hooks.wait()
 			w.set_ds8(A + 0xF2, 0x82)
 			return 0
-		hooks.flight_turn()
+		_flight_turn(w, rng, hooks)
 	elif stage == 1:
 		if w.ds8(f66) & 0x40:
 			for s in range(1, 9):
@@ -1105,7 +1129,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 				Ai.group_retarget(w, g, w.ds16(A + 0x95), w.ds16(A + 0x97), true)
 				setG(w, g, 2, (G(w, g, 2) & 0x0F) | 0x10)
 				setG(w, g, 0x1C, 10)
-			hooks.talk(c, 0xA)
+			hooks.talk(talk_face(w, rng, c), 0xA)
 			hooks.text(0xD5, 0xA)
 			_pair(hooks, 1, 8, 0x2B)
 			for mc in [[0xD6, 0x2B], [0xD7, 0xA], [0xD8, 0x2B]]:
@@ -1197,7 +1221,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 	for mc in [[0xA2, 0xB], [0xA3, 0x2A], [0xA4, 0xB]]:
 		hooks.text(mc[0], mc[1])
 	hooks.talk(3, 0x2A, 1)
-	hooks.talk(second, 0x2A, 0)
+	hooks.talk(talk_face(w, rng, second), 0x2A, 0)
 	hooks.text(0xA5, 0x2A)
 	hooks.talk(0x12, 0xB)
 	hooks.text(0xA6, 0xB)
@@ -1220,7 +1244,7 @@ static func p3m3_over(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 	return 0
 
 
-static func p3m3_place(w: Pd2World, u: int, hooks: Hooks) -> int:
+static func p3m3_place(w: Pd2World, u: int, hooks: Hooks, rng: Pd2Random = null) -> int:
 	var s := 0
 	for t in range(1, 11):
 		if Vector2i(w.sb(u, 9), w.sb(u, 10)) == _p3m3_xy(w, t):
@@ -1235,7 +1259,7 @@ static func p3m3_place(w: Pd2World, u: int, hooks: Hooks) -> int:
 			_pair(hooks, 2, 8, 0x2A)
 			hooks.text(0xAB, 0x2A)
 			hooks.text(0xE1, 0x2A)
-			hooks.talk(c, 0xB)
+			hooks.talk(talk_face(w, rng, c), 0xB)
 			hooks.text(0xE2, 0xB)
 			hooks.wait()
 			hooks.refresh()
@@ -1283,7 +1307,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: Hooks,
 		"over":
 			return [p3m1_over, p3m2_over, p3m3_over][m - 1].call(w, rng, hooks)
 		"place":
-			return [p3m1_place, p3m2_place, p3m3_place][m - 1].call(w, arg, hooks)
+			return [p3m1_place, p3m2_place, p3m3_place][m - 1].call(w, arg, hooks, rng)
 		"redo":
 			return [p3m1_redo, p3m2_redo, p3m3_redo][m - 1].call(w, hooks)
 		"blast":
