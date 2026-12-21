@@ -806,6 +806,7 @@ func _adv_battle_start() -> int:
 	var df := _adv_debug_files()
 	var debug: int = df[0]
 	tw.adv_easy = debug & 2 != 0                  # (the easy option: DS:0x9ABF bit 1)
+	tw.adv_debug = debug
 	var hk := AdvStartHooks.new()
 	hk.w = tw
 	hk.rng = trng
@@ -2394,6 +2395,7 @@ func adv_system_menu() -> int:
 		return 0
 	adv_tactics_debug = int(r[1])
 	adv_tactics_w.adv_easy = adv_tactics_debug & 2 != 0
+	adv_tactics_w.adv_debug = adv_tactics_debug
 	call_deferred("_adv_redraw")
 	if str(r[0]) == "exit":
 		return 0x81
@@ -2578,13 +2580,17 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 	## TACTICS3 ovseg 21: 0x0 (a portrait; with the radar closed, DS:0x8FEE = 0, ovseg 18
 	## 0x3127(0) opens it first: Flight.grid_init), 0x20D (a line, waiting at its '@'), 0x34E(-1)
 	## (every group's windows closed), with Plus Dash's radio windows (RadarView: the same
-	## places by code); the notes res 5AC:5CE / 5F5 as the session's (5CE's other branch,
-	## 6A4 by B84:19D, not read); the question ovseg 18 0xDFC(text, 2, 4, DS:0x5E3C 実行 /
+	## places by code); the notes res 5AC:5CE / 5F5 as the session's (5CE takes 5F5 when the
+	## PAL98 palette driver, signature "pal98 grb", is resident with a brightness above 0,
+	## B84:19D; else 6A4 prints on the text screen: no driver, or a line while faded out,
+	## which no part 3 script does); the question ovseg 18 0xDFC(text, 2, 4, DS:0x5E3C 実行 /
 	## 中止); the view res CAE:A4A and 144E:21D through Turn's forms; the flight turn the
-	## PC-98 engine (Flight.flight_turn on w.pc98, the easy option w.adv_easy). Not drawn:
-	## the explosion windows (ovseg 14 0x278, 12 0xA43, 0 0x194B: Plus Dash's bomb frames
-	## for the first, a log line for the others) and ovseg 18 0x4856 (not read, as Plus Dash's
-	## speech window). With no scene (battle null) only the flight turn and the view's state.
+	## PC-98 engine (Flight.flight_turn on w.pc98, the easy option w.adv_easy); the speech
+	## window ovseg 18 0x4856 (AdvScripts.speech_window_pc98) on the radar. The explosion
+	## windows (ovseg 14 0x278, 0 0x194B: Plus Dash's bomb frames; 12 0xA43: its kill frames,
+	## 0x420CD0, at the record's target), none with the debug word's bit 4; their state, the
+	## hex clears, is AdvScripts'. With no scene (battle null) only the flight turn and the
+	## view's state.
 	var battle = null
 	var w: Pd2World
 
@@ -2674,21 +2680,51 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 	func explosion(x: int, y: int) -> void:
 		if battle != null:
 			battle.say(battle.uif("UI_BLAST", [x, y]))
+			if not w.adv_debug & 0x10:           # (the window's own test: DS:0x9ABF bit 4)
+				battle.anim_view(-1, -1, x, y)
+				battle.anim_player(0x417410, x, y)
+
+	## ovseg 12 0xA43 at the record's target: Plus Dash's kill frames (0x420CD0)
+	func explosion_kill(x: int, y: int) -> void:
+		if battle != null and not w.adv_debug & 0x10:
 			battle.anim_view(-1, -1, x, y)
-			battle.anim_player(0x417410, x, y)
+			battle.anim_player(0x420CD0, x, y)
 
-	func explosion_kill() -> void:
-		pass
-
+	## ovseg 0 0x194B: the explosion window again on its own record (Plus Dash's bomb frames)
 	func explosion_ground(x: int, y: int) -> void:
-		if battle != null:
+		if battle != null and w.on_map(x, y):
 			battle.say(battle.uif("UI_BLAST", [x, y]))
+			if not w.adv_debug & 0x10:
+				battle.anim_view(-1, -1, x, y)
+				battle.anim_player(0x417410, x, y)
 
 	func flight_turn() -> Variant:
 		return null
 
 	func radar_open() -> void:
 		Flight.grid_init(w, flight, 0)
+
+	## ovseg 18 0x4856 runs (AdvScripts.speech_window_pc98) with these windows
+	func speech_window() -> Variant:
+		return null
+
+	func air_report() -> void:                    # 0x3388: the status list (the radar's)
+		if battle != null:
+			flight.air_report()
+
+	func message(msg: int) -> void:               # 0xDFC(msg, 0): a box and its click
+		if battle != null:
+			var t: String = battle.msg(msg)
+			battle.say(t.replace("@", "\n").strip_edges())
+			battle.script_window(battle.order_message.bind(t))
+
+	func radar_close() -> void:                   # 0x37A1
+		if battle != null:
+			battle.call_deferred("radar_hide")
+
+	func ui_wait(n: int) -> void:                 # res 11E3:349 / 358: n vertical syncs
+		if battle != null:
+			battle.pc98_wait(n)
 
 	func scroll(x: int, y: int) -> void:
 		Turn.center_pc98(w, _st(), _in(), x, y)
@@ -2771,8 +2807,13 @@ class AdvStartHooks extends Turn.LoopHooks:
 		for i in w.sensors.size() - 0xA3:       # the 42nd entry is the block's +0 .. +4 (7E4:3301 writes it)
 			w.ds[i] = w.sensors[0xA3 + i]
 
+	## res 7E4:2FD4 (AdvScripts.timed_explosives_pc98): the mission's blast hook by entry
 	func bombs() -> void:
-		Turn.timed_explosives(w, rng, null, debug)
+		w.adv_debug = debug
+		AdvScripts.timed_explosives_pc98(w, rng, m, mission_hooks())
+		if w.fault != "":
+			print("timed explosives: ", w.fault)
+			w.fault = ""
 
 	func support(side: int) -> void:
 		Turn.support_fire(w, side)          # ovseg 22 0x1666

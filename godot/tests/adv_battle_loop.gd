@@ -16,6 +16,8 @@ func _init() -> void:
 		print("adv_battle_loop: no import")
 		quit(1)
 		return
+	ProbeSortie.landed(bw)                # (a new campaign has no sortie: the approach's speech window
+	                                      #  would end the battle at once with 0x82)
 	var b = load("res://ui/battle.tscn").instantiate()
 	b.campaign = "adv3"
 	b.carry = {"adv_world": bw}

@@ -37,7 +37,7 @@ class Hooks:
 	func explosion(x: int, y: int) -> void:        # ovseg 14 0x278
 		pass
 
-	func explosion_kill() -> void:                 # ovseg 12 0xA43
+	func explosion_kill(x: int, y: int) -> void:   # ovseg 12 0xA43 (the record's target)
 		pass
 
 	func explosion_ground(x: int, y: int) -> void: # ovseg 0 0x194B
@@ -53,8 +53,30 @@ class Hooks:
 	func radar_open() -> void:                     # ovseg 18 0x3127
 		pass
 
-	func speech_window() -> void:                  # ovseg 18 0x4856
+	## ovseg 18 0x4856: null runs it (speech_window_pc98), else its answer stands
+	func speech_window() -> Variant:
+		return 0
+
+	# speech_window_pc98's and timed_explosives_pc98's own calls
+	func air_report() -> void:                     # ovseg 18 0x3388
 		pass
+
+	## the mission's speech hook (DS:0x8A): null runs the script (the flight turn)
+	func speech() -> Variant:
+		return null
+
+	func message(msg: int) -> void:                # ovseg 18 0xDFC(msg, 0)
+		pass
+
+	func radar_close() -> void:                    # ovseg 18 0x37A1
+		pass
+
+	func ui_wait(n: int) -> void:                  # res 11E3:349 / 358 (n ticks)
+		pass
+
+	## the mission's blast hook (DS:0xFA) for entry i: null runs the script
+	func blast(i: int) -> Variant:
+		return null
 
 	func scroll(x: int, y: int) -> void:           # res CAE:A4A
 		pass
@@ -305,6 +327,141 @@ static func _p3m1_end(w: Pd2World, hooks: Hooks, msg: int, code: int, rng: Pd2Ra
 	w.set_ds8(0x50ADF2, code)
 
 
+# --- the explosion windows' state (rules.adv_blast_clear and its callers) -------------
+
+## ovseg 14 0x278's state: with the debug word's bit 4 clear (w.adv_debug, DS:0x9ABF), a
+## unit on (x, y) (res 10B2:49) at condition 0 has the hex emptied (res 10B2:7F)
+static func blast_clear(w: Pd2World, x: int, y: int) -> void:
+	if w.adv_debug & 0x10:
+		return
+	var o := occ(w, x, y)
+	if o != -1 and w.ub(o, 0xD) == 0:
+		Action.clear_hex(w, x, y)
+
+
+## ovseg 14 0x278, the explosion window
+static func explosion(w: Pd2World, hooks: Hooks, x: int, y: int) -> void:
+	hooks.explosion(x, y)
+	blast_clear(w, x, y)
+
+
+## ovseg 0 0x194B, a mine's blast: on the map its record's init refreshes (res 144E:21D),
+## then the explosion window again
+static func explosion_ground(w: Pd2World, hooks: Hooks, x: int, y: int) -> void:
+	hooks.explosion_ground(x, y)
+	if w.on_map(x, y):
+		hooks.refresh()
+		blast_clear(w, x, y)
+
+
+## ovseg 12 0xA43, a kill's animation on the record's target: with the debug word's bit 4
+## clear, the unit on (tx, ty) has its own hex (+9, +10) emptied (ovseg 13 0xE9E, 10B2:7F)
+static func explosion_kill(w: Pd2World, hooks: Hooks, tx: int, ty: int) -> void:
+	hooks.explosion_kill(tx, ty)
+	if w.adv_debug & 0x10:
+		return
+	var o := occ(w, tx, ty)
+	if o != -1:
+		var q := w.pos(o)
+		Action.clear_hex(w, q.x, q.y)
+
+
+## TACTICS3 res 7E4:2FD4, the 15 timed explosives at the turn start (rules.timed_explosives_pc98)
+static func timed_explosives_pc98(w: Pd2World, rng: Pd2Random, m: int, hooks: Hooks) -> int:
+	hooks.refresh()
+	var b := w.bombs
+	for i in 15:
+		var x := s8(b[4 * i])
+		var y := s8(b[4 * i + 1])
+		if x != -1 and w.on_map(x, y) and s8(b[4 * i + 2]) > 0:
+			b[4 * i + 2] = (b[4 * i + 2] - 1) & 0xFF
+		elif x == 0 or x >= 0x48:
+			b[4 * i] = 0xFF
+		if not (w.on_map(x, y) and b[4 * i + 2] == 0):
+			continue
+		var tgt := Vector2i(x, y)
+		for j in 7:
+			var hp := Vector2i(x, y) if j == 0 else MissionScripts.hex_step(x, y, j - 1)
+			if not w.on_map(hp.x, hp.y):
+				continue
+			explosion(w, hooks, hp.x, hp.y)
+			var o := occ(w, hp.x, hp.y)
+			if o != -1:
+				var d := s16(_p3m3_damage(w, rng, o))
+				if w.ub(o, 0xD) - d <= 0:
+					tgt = hp
+					explosion_kill(w, hooks, tgt.x, tgt.y)
+				if d:
+					_p3m3_apply(w, rng, o, d)
+			if w.F[hp.x + MAP * hp.y] >> 6:
+				explosion_ground(w, hooks, hp.x, hp.y)
+				w.F[hp.x + MAP * hp.y] &= 0x3F
+				if o != -1 and in_play(w, o) and unit_class(w, o) < 2:
+					var d := s16(_p3m3_damage(w, rng, o))
+					if w.ub(o, 0xD) - d <= 0:
+						explosion_kill(w, hooks, tgt.x, tgt.y)
+					_p3m3_apply(w, rng, o, d)
+			if w.fault != "":
+				return 0
+		if b[4 * i + 3] != 0xFF and hooks.blast(i) == null:
+			if m < 1 or m > 3:
+				w.fault = "mission %d: the blast table read past its entries" % m
+				return 0
+			run(w, rng, m, "blast", hooks, i)
+		b[4 * i] = 0xFF
+	return 0
+
+
+## TACTICS3 ovseg 18 0x4856, the scripts' speech window (rules.speech_window_pc98)
+static func speech_window_pc98(w: Pd2World, rng: Pd2Random, m: int, hooks: Hooks) -> int:
+	hooks.radar_open()
+	while true:
+		hooks.air_report()
+		if hooks.speech() == null:
+			p3m1_speech(w, rng, hooks)                 # (the three missions' speech hooks: the flight turn)
+		var landed := 0
+		var flying := 0
+		for g in [0, 2, 4]:
+			if G(w, g, 5):
+				if not G(w, g, 3) & 1:
+					flying += 1
+				elif G(w, g + 1, 5):
+					landed += 1
+		if not landed and not flying:
+			hooks.message(0x1D)
+			w.set_ds8(0x50ADF2, 0x82)
+			hooks.radar_close()
+			return 0
+		hooks.ui_wait(20)
+		var found := 0xFF
+		for g in [1, 3, 5]:
+			if _landing_ready(w, g):
+				found = g
+				break
+		if found == 0xFF:
+			for g in [0, 2, 4]:
+				if G(w, g, 0x21) & 0xF0 in [0x70, 0x80] and _landing_ready(w, g):
+					found = g
+					break
+		if found != 0xFF:
+			hooks.radar_close()
+			return found
+		w.mission_turn = (w.mission_turn + 1) & 0xFFFF
+		if w.fault != "":
+			return 0
+	return 0
+
+
+static func _landing_ready(w: Pd2World, g: int) -> bool:
+	return Flight.group_alive(w, g) > 0 and G(w, g, 2) & 0x30 == 0x20 and not G(w, g, 2) & 0xC0
+
+
+## missions 1 and 2's call of ovseg 18 0x4856 (its answer unused)
+static func _speech_window(w: Pd2World, rng: Pd2Random, hooks: Hooks, m: int) -> void:
+	if hooks.speech_window() == null:
+		speech_window_pc98(w, rng, m, hooks)
+
+
 static func p3m1_speech(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 	return _flight_turn(w, rng, hooks)
 
@@ -470,7 +627,7 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 			return 0
 	if not w.ds8(0x50AD4E) & 1:
 		group_scan_pc98(w)
-		hooks.speech_window()
+		_speech_window(w, rng, hooks, 1)
 		var t := (w.start_time + w.mission_turn) & 0xFFFF
 		var off := 0x28 if t == 0x10A else (0x50 if t >= 0x10B else 0)
 		if off:
@@ -770,7 +927,7 @@ static func p3m2_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 			w.set_ds8(0x50ADF2, 0x82)
 	elif not w.ds8(0x50AD4E) & 1:
 		group_scan_pc98(w)
-		hooks.speech_window()
+		_speech_window(w, rng, hooks, 2)
 		set5(w, 0x50AD8C, first_alive(w) / 2)
 		orb(w, 0x50AD4E, 1)
 	elif stage == 0 and bits(w, 0x50AD4E, 1, 0x1F) < 10:
@@ -911,28 +1068,33 @@ static func _p3m3_apply(w: Pd2World, rng: Pd2Random, u: int, d: int) -> void:
 		Action.destroy_pc98(w, u)
 
 
-## 0x1A99: the computer's charge at site s (rules._p3m3_charge)
+## 0x1A99: the computer's charge at site s (rules._p3m3_charge): its record's init
+## refreshes (res 144E:21D); a first damage reaching a unit's condition moves the record's
+## target there before the kill (the second damage's kill on the last target)
 static func _p3m3_charge(w: Pd2World, rng: Pd2Random, s: int, hooks: Hooks) -> void:
 	var sp := _p3m3_xy(w, s)
+	hooks.refresh()
+	var tgt := sp
 	hooks.scroll(sp.x, sp.y)
 	var p := sp
 	for k in 6:
 		if w.on_map(p.x, p.y):
-			hooks.explosion(p.x, p.y)
+			explosion(w, hooks, p.x, p.y)
 			var u := occ(w, p.x, p.y)
 			if u != -1:
 				var d := s16(_p3m3_damage(w, rng, u))
 				if w.ub(u, 0xD) - d <= 0:
-					hooks.explosion_kill()
+					tgt = p
+					explosion_kill(w, hooks, tgt.x, tgt.y)
 				if d:
 					_p3m3_apply(w, rng, u, d)
 			if w.F[p.x + MAP * p.y] >> 6:
-				hooks.explosion_ground(p.x, p.y)
+				explosion_ground(w, hooks, p.x, p.y)
 				w.F[p.x + MAP * p.y] &= 0x3F
 				if u != -1 and in_play(w, u) and unit_class(w, u) < 2:
 					var d := s16(_p3m3_damage(w, rng, u))
 					if w.ub(u, 0xD) - d <= 0:
-						hooks.explosion_kill()
+						explosion_kill(w, hooks, tgt.x, tgt.y)
 					_p3m3_apply(w, rng, u, d)
 		if w.fault != "":
 			return

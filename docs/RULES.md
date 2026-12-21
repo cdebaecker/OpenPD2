@@ -2846,6 +2846,27 @@ around it, in direction order 0–5. On each hex that is on the map:
 0x51F158 by mission number, with the entry's index; mission 1's, 0x49A6F0, does nothing).
 Then the entry is cleared.
 
+**PC‑98 (TACTICS3 res 7E4:2FD4, read in the code; `rules.timed_explosives_pc98`,
+`AdvScripts.timed_explosives_pc98`; emulated 300 / 300 states, missions 1–3, `verify_bombs`
+in `tools/verify_pc98_p3.py`).** The same countdown, order and damage (round 12, mode 4),
+with these differences:
+- the record's start (ovseg 12 0x761) refreshes the view (res 144E:21D) first, every turn;
+- the explosion window, ovseg 14 0x278, has no skip: it returns at once only with the debug
+  word's bit 4 (DS:0x9ABF, the system menu's toggle, `w.adv_debug`); otherwise its end
+  empties the hex of a unit at condition 0;
+- a kill (condition less damage below 1) moves the record's target to this hex and plays
+  ovseg 12 0xA43 there: unless bit 4, the unit standing at that target has **its own** hex
+  emptied (ovseg 13 0xE9E);
+- the mines go off in every campaign (no DASH gate): the ground blast (ovseg 0 0x194B, its
+  own record: a refresh, the window, 0xA80) on the hex, the mine cleared, then a unit in play
+  of class below 2 takes the damage again, the kill at the record's last target, applied even
+  at 0;
+- the blast hook is DS:0xFA by DS:0x143 (part 3's missions 1–3), then x = 0xFF.
+
+In the battle scene the windows are Plus Dash's frames: the bomb's (0x417410) for ovseg 14
+0x278 and 0 0x194B, the kill's (0x420CD0) at the record's target for 12 0xA43; none with
+bit 4.
+
 ### 5.16 Items and sensors: Emulated
 
 **Using an item.** A pocket round with ammo +8 bit 5 set can be used from the machine status
@@ -3671,7 +3692,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P16 | the move map (TACTICS3 ovseg 0 0x41A / 0x3A) | its 256 nodes in use, the next push runs exit(1): the game ends to DOS | R? (256 hexes waiting at once; not met in the emulated maps) | no map: the move entry does nothing; the AI's move ends with 0 |
 | P18 | the debrief's groups (REPORT3 main 0x46B, step 2) | a group whose count lists a member b71:2C1 cannot find (a unit whose +0xB is not its slot's number, a count above its members) is gone round for ever | N (a save the programs wrote keeps them in step) | that group left as it is |
 | P20 | the area map's status list (TACTICS3 ovseg 18 0x3388) | a group 0–22 of type 5–7 (+2 bits 1–3): the type text runs past 歩陸砲空輸 into the formats after it, and the status text is a local never written (the 5-entry pointer table read past: the saved BP and the return address give the call sign's buffer) | N (the groups' types are 0–4) | the list stops at that row |
-| P21 | part 3's radio text arguments (TACTICS3 ovseg 21 0x20D through 3E0:3) | a call sign past DS:0x10A's three entries (a crew's +5 / 2 above 2): the next words are other data read as string pointers; or a crew record the script reads as missing | not checked (the crews' +5 values) | the argument printed empty |
+| P21 | part 3's radio text arguments (TACTICS3 ovseg 21 0x20D through 3E0:3) | a call sign past DS:0x10A's three entries (a crew's +5 / 2 above 2): the next words are other data read as string pointers; or a crew record the script reads as missing | reachable only through P7's crew 0xFF (mission 2's retreat call with groups 0, 2, 4 dead and other player units on the map): a sortie's crews keep +5 = their group, the speakers come from groups 0, 2, 4 (§3 part 3) | the argument printed empty |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4081,9 +4102,28 @@ the flight turn (ovseg 18 0xFF5) the PC‑98 engine (`Flight.flight_turn` on `w.
 easy option `w.adv_easy`). The text arguments: `("sign", n)` DS:0x10A's **three** call
 signs (ｼﾙﾊﾞｰﾌｫｯｸｽ, ｸﾞﾚｲﾊｳﾝﾄﾞ, ﾌﾞﾙｰｳﾙﾌ; n past 2 reads other data's words as pointers: P21),
 `("name" / "name2", n)` DS:0x5756 / 0x57A2, `("rank", r)` DS:0x5DA8 (BRIEFn's ranks). The
-turn loop's mission end hook (DS:0xCA, `over`) runs in the scene since then. Not drawn: the
-explosion windows (ovseg 14 0x278: Plus Dash's bomb frames; ovseg 12 0xA43, ovseg 0 0x194B:
-a log line) and ovseg 18 0x4856 (not read).
+turn loop's mission end hook (DS:0xCA, `over`) runs in the scene since then, and the timed
+explosives are the PC‑98 routine (§5.15) with the blast hooks. The call sign past 2 (P21)
+is only reached through crew 0xFF (P7): the sortie gives every crew its group in +5 (the
+split moves a transport's pilots to the odd partner, +5 = g + 1) and the speakers come from
+groups 0, 2 and 4, so a real crew's sign is 0–2; mission 2's "all retreat" call (+0x80
+unset) takes the caller unchecked, 0xFF when groups 0, 2 and 4 are dead while other player
+units stand on the map. The notes' other branch, 5AC:6A4, prints on the text screen
+(escape codes, `\x1b[31;7m` …) when B84:19D answers 0: the PAL98 palette driver
+("pal98 grb", B84:1ED) not resident, or its brightness 0 (a fade out: only the loads, which
+run no note). The port always has the palette, so 5F5's window stands.
+
+**The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
+`AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's
+turn scripts call it while the approach is not flown (block +0x4E bit 0): the radar opens
+(0x3127(0)); then each pass: a 20-tick timer (11E3:349), the status list (0x3388), the
+mission's speech hook (DS:0x8A by DS:0x143: the flight turn, ovseg 18 0xFF5), and a count of
+groups 0, 2 and 4: flying (+5 set, +3 bit 0 clear) or landed (bit 0 set and its partner,
+g + 1, has members). None of either: MES 0x1D, the end code 0x82 (DS:0x48F3) and the radar
+closed (0x37A1); the return is an unset local. Otherwise the timer runs out (11E3:358(1)),
+then the landing group 0x4912 (groups 1, 3, 5 in that order, `Flight.group_alive` on PC‑98):
+one found closes the radar and returns it; else the mission turn counts one more and the
+window goes round again. A new campaign's battle with no sortie so ends at once with 0x82.
 
 **Part 3, mission 1** (ovseg 23; `MISSION_SCRIPTS_ADV[(3, 1)]`, emulated 4000 cases over
 the eight hooks, `tools/verify_pc98_p3.py`; the map patches real, the windows stubbed).

@@ -12,6 +12,8 @@ func _init() -> void:
 		print("adv_system_menu: no import")
 		quit(1)
 		return
+	ProbeSortie.landed(bw)                # (a new campaign has no sortie: the approach's speech window
+	                                      #  would end the battle at once with 0x82)
 	var tac := "user://adv/" + Brief3.TAC_SYS
 	var had := FileAccess.file_exists(tac)
 	var kept := FileAccess.get_file_as_bytes(tac) if had else PackedByteArray()

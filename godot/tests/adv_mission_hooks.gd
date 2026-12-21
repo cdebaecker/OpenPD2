@@ -13,6 +13,8 @@ func _init() -> void:
 		print("adv_mission_hooks: no import")
 		quit(1)
 		return
+	ProbeSortie.landed(bw)                # (a new campaign has no sortie: the approach's speech window
+	                                      #  would end the battle at once with 0x82)
 	var b = load("res://ui/battle.tscn").instantiate()
 	b.campaign = "adv3"
 	b.carry = {"adv_world": bw}
@@ -24,7 +26,7 @@ func _init() -> void:
 	b._adv_to_tactics(0)
 	var tw: Pd2World = b.adv_tactics_w
 	if tw == null or b.adv_battle_end != -1:
-		print("adv_mission_hooks: no start")
+		print("adv_mission_hooks: no start (end %d), block +0x4E 0x%X, said %s" % [b.adv_battle_end, tw.ds[0x4E] if tw else -1, lines])
 		quit(1)
 		return
 	b.auto_react = true
@@ -59,6 +61,37 @@ func _init() -> void:
 			tw.fault = ""
 		var o: Variant = AdvScripts.run(tw, rng, m, "over", hk)
 		print("  mission %d over: %s" % [m, str(o)])
+	tw.bombs[0] = 30                      # (a charge going off at (30, 30), its blast hook run)
+	tw.bombs[1] = 30
+	tw.bombs[2] = 1
+	tw.bombs[3] = 1
+	var be := AdvScripts.timed_explosives_pc98(tw, rng, 1, hk)
+	var turn0 := tw.mission_turn
+	var k0 := -1                          # (group 0 flying, group 1 of one unit on the map ready to land)
+	for k in 64:
+		if tw.ub(k, 0xD) and tw.ub(k, 0) & 4 and not tw.ub(k, 0) & 1:
+			k0 = k
+			break
+	if k0 == -1:
+		k0 = 0
+		tw.units[0] = tw.units[0] | 4
+		tw.units[0xD] = 100
+	AdvScripts.setG(tw, 0, 5, 1)
+	AdvScripts.setG(tw, 0, 6, k0)
+	for i in range(1, 16):
+		AdvScripts.setG(tw, 0, 6 + i, 0xFF)
+	AdvScripts.setG(tw, 0, 3, 0)
+	AdvScripts.setG(tw, 0, 2, 0)
+	AdvScripts.setG(tw, 1, 5, 1)
+	AdvScripts.setG(tw, 1, 6, k0)
+	for i in range(1, 16):
+		AdvScripts.setG(tw, 1, 6 + i, 0xFF)
+	AdvScripts.setG(tw, 1, 2, 0x20)
+	tw.set_ds8(0x50ADF2, 0)
+	var sw := AdvScripts.speech_window_pc98(tw, rng, 1, hk)
+	print("adv_mission_hooks: explosives %d (entry 0 now %d), speech window %d, mission turn %d -> %d, end code 0x%X, fault '%s'" % [
+			be, tw.bombs[0], sw, turn0, tw.mission_turn, tw.ds8(0x50ADF2), tw.fault])
+	ok = ok and tw.fault == "" and tw.bombs[0] == 0xFF and sw == 1
 	await process_frame
 	b._buzz()                             # (the PC-98 buzzer's sound, built and played once)
 	var wav = b._buzzer.stream if b._buzzer else null

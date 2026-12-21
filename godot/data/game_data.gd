@@ -242,7 +242,10 @@ func adv_tactics_world(campaign: String, ds: PackedByteArray) -> Pd2World:
 	var t := _raw_tables(campaign)
 	if ds.is_empty() or t.get("machines", PackedByteArray()).is_empty():
 		return null
-	return Brief3.world_from_tactics(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+	var w := Brief3.world_from_tactics(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+	if w != null:
+		w.map_chg = tables(campaign).get("map_chg", [])     # (the PC-98 MAP_CHG.PCK: the scripts' map patches)
+	return w
 
 
 ## The mission names' bytes as BRIEF3 has them (DS:0x5E79; its save copies them to DS:0x122)

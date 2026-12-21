@@ -61,6 +61,7 @@ var pc98_raw := []                  # PC-98: [launchers 96 x 17 B, rounds 96 x 1
 var pc98_static := {}                # PC-98: the program's own data the part-3 scripts read (TACTICS3 DS address -> bytes)
 var start_time := 0                  # PC-98: the operation's start hour (TACTICS3 DS:0x157, rules w.start_time)
 var adv_easy := false                # PC-98: the easy option (TACTICS3 DS:0x9ABF bit 1, rules w.adv_easy)
+var adv_debug := 0                   # PC-98: the debug word DS:0x9ABF (bit 4: no explosion windows; rules w.adv_debug)
 var adv_label := ""                  # PC-98 part 3 mission 3: the menu label's AP figure (rules w.adv_label)
 var scenario := PackedByteArray()    # DS:0x50DE41: the mission's SCN_MIS record (0x1C6 B, 0x4DD2F0)
 var stock := PackedByteArray()       # DS:0x506654: the base's stock (machines, launchers, rounds)

@@ -43,6 +43,8 @@ func _init() -> void:
 		print("adv_battle_start: no import")
 		quit(1)
 		return
+	ProbeSortie.landed(bw)                # (a new campaign has no sortie: the approach's speech window
+	                                      #  would end the battle at once with 0x82)
 	var scene = load("res://ui/battle.tscn")
 	var b = scene.instantiate()
 	b.campaign = "adv3"
