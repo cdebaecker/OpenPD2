@@ -191,7 +191,10 @@ static func melee(w: Pd2World, rng: Pd2Random, a: int, b: int, alert := 0, easy 
 		if use:
 			b_n = 3
 			var n := w.pocket_count(a, k) - 1
-			w.setb(a, 0x1C + 2 * k, (w.ub(a, 0x1C + 2 * k) & 0xC0) | (n & 0x3F))
+			if w.pc98:                  # (7E4:148A: units 0-253 only)
+				Action.pocket_count_set_pc98(w, a, k, n)
+			else:
+				w.setb(a, 0x1C + 2 * k, (w.ub(a, 0x1C + 2 * k) & 0xC0) | (n & 0x3F))
 		if not w.pc98 and w.pocket_count(a, k) == 0:
 			w.setb(a, 0x1B + 2 * k, 0xFF)
 	var a_n := 3 if (w.ub(a, 1) & 0xC0) == 0x80 else 4

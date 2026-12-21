@@ -5366,7 +5366,11 @@ instruction by instruction, with three differences from Plus Dash:
   +13). A player attacker is asked MES 0x1A7 with two buttons (7E4:2672, the cursor on
   "no"): only button 0 ("yes") uses the weapon; any other answer, a cancel included, keeps it.
 - **An emptied pocket stays:** 7E4:148A only sets the count; Plus Dash's clear to 0xFF is
-  missing, so the pocket holds its round with 0 left.
+  missing, so the pocket holds its round with 0 left. 7E4:148A (and the round-id setter
+  7E4:1455) also write nothing for a unit outside 0–253: unit 254, which TACTICS never puts
+  in play, would keep its count (the getters and the id clear 7E4:1439 have no bound;
+  `rules._pocket_count_set_pc98`, `Action.pocket_count_set_pc98`; found by `verify_pc98_p3
+  melee` 800, now 658 / 0).
 - **Easy mode** is the debug word's bit 1 (DS:0x9ABF), the alert the block's +0xF1
   (DS:0x48F2), the kill records DS:0x63F (7E4:3717: the same columns as KILL_COLUMN) and
   the experience 758:33B / 409, saturating at 255.

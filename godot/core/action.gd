@@ -2123,8 +2123,14 @@ class StatusHooks extends CmdHooks:
 		return -1
 
 
+## TACTICS res 7E4:148A (rules._pocket_count_set_pc98): pocket p's count, units 0-253 only
+static func pocket_count_set_pc98(w: Pd2World, u: int, p: int, n: int) -> void:
+	if u >= 0 and u < 0xFE:
+		w.setb(u, 0x1C + 2 * p, (w.ub(u, 0x1C + 2 * p) & 0xC0) | (n & 0x3F))
+
+
 static func _pocket_take(w: Pd2World, u: int, p: int) -> void:
-	w.setb(u, 0x1C + 2 * p, (w.ub(u, 0x1C + 2 * p) & 0xC0) | ((w.pocket_count(u, p) - 1) & 0x3F))
+	pocket_count_set_pc98(w, u, p, w.pocket_count(u, p) - 1)
 	if w.pocket_count(u, p) == 0:
 		w.setb(u, 0x1B + 2 * p, 0xFF)
 
