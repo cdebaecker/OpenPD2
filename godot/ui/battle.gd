@@ -882,6 +882,9 @@ func _adv_battle_scene() -> void:
 	adv_loop_on = true
 	busy = true
 	view_w = w.duplicate_world()
+	var v0: Array = adv_tactics_st.get("view", [0, 0])   # (BRIEFn's DS:0x9ABA / 0x9ABC: the view TACTICS starts on)
+	if int(v0[0]) > 0 or int(v0[1]) > 0:
+		set_view_origin(maxi(int(v0[0]), 1), maxi(int(v0[1]), 1))
 	adv_view_cell = map_view_cells().position
 	adv_thread = Thread.new()
 	adv_thread.start(_adv_loop_run)
@@ -1184,7 +1187,9 @@ class AdvInputHooks extends Turn.InputHooks:
 		pass
 
 	func help() -> void:
-		battle.call_deferred("say", battle.ui("UI_ADV_NOT_READ"))   # (5AC:5F5(DS:0x8878))
+		## 5AC:5F5 on the version line (part 3 DS:0x8878: "POWER DoLLS 2' Turbo TACTICS for
+		## Canpaign1 Version 1.0 96/03/27 00:44:00"), a note as the session's
+		battle.call_deferred("note_box", GameData.adv_area_text(battle.campaign, "version"))
 
 	func weapons(u: int) -> void:
 		battle.call_deferred("info_windows", u)
