@@ -754,7 +754,7 @@ static func radar_redraw(w: Pd2World, hooks: Hooks, pc98 := false) -> int:
 static func refresh_panels(w: Pd2World) -> void:
 	if w.radar == 1:
 		w.radar = 0
-		_grid_clear(w, 256)
+		_grid_clear(w, w.grid.size() if w.grid.size() else 256)     # (PC-98's grid is 225 bytes)
 
 
 ## a new, cleared grid of n bytes (PC-98's is 15 x 15)

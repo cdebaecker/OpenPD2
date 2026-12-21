@@ -103,6 +103,10 @@ class SandboxHooks extends AiTurnHooks:
 	func anim_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> bool:
 		return battle.anim_frame(player, x, y, i, dy, dx, anim_rec)
 
+	func window_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> void:
+		if anims:                       # a PC-98 record's window (no skip): Plus Dash's frames
+			battle.anim_frame(player, x, y, i, dy, dx, anim_rec)
+
 	func shown(u: int) -> void:
 		battle.step_shown(u)
 
@@ -10044,6 +10048,10 @@ class BattleItemHooks extends Item.Hooks:
 	func anim_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> bool:
 		return battle.anim_frame(player, x, y, i, dy, dx, anim_rec)
 
+	func window_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> void:
+		if anims:                       # a PC-98 record's window (no skip): Plus Dash's frames
+			battle.anim_frame(player, x, y, i, dy, dx, anim_rec)
+
 	## the throw's question was asked on the main thread before (answer 0 = yes)
 	var battle
 
@@ -11188,6 +11196,10 @@ class BattleStrikeHooks extends Strike.Hooks:
 
 	func anim_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> bool:
 		return battle.anim_frame(player, x, y, i, dy, dx, anim_rec)
+
+	func window_frame(player: int, x: int, y: int, i: int, dy: int, dx: int) -> void:
+		if anims:                       # a PC-98 record's window (no skip): Plus Dash's frames
+			battle.anim_frame(player, x, y, i, dy, dx, anim_rec)
 
 	## The strike executor (0x4E37A0) in the battle: a striker flying in draws the reaction
 	## fire of the live hooks (flag 10), the radio goes through the flight engine's, the

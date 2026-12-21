@@ -3880,6 +3880,39 @@ kind 8: no waits), the interception's explosion (0x41CA70), the other hit / miss
 - 0x4E5AA0 (another copy of the strike's fire) is dead code. Its only caller, 0x4E4CB0,
   is reached by a thunk (0x4013BB) that nothing calls, and no pointer to either is stored.
 
+**PC‑98: the records' windows (TACTICS ovseg 12, the same code and offsets in parts 1 and 3;
+read in the code; `rules.pc98_windows`, `pc98_record_kind`, `window_shooter_pc98`,
+`window_hit_pc98` / `window_miss_pc98`; Godot `Action.window_*_pc98`).** Advanced has no
+アニメ option: every shot's record opens its windows, which can't be skipped (the wait
+5AC:8E5 is timed by the vertical sync and reads no click). Only the debug word's bit 4
+(DS:0x9B2D part 1, DS:0x9ABF part 3, `w.adv_debug`) turns them off. Their state:
+- **0x761(s, slot, rec)**, the start: the refresh (res 144E:21D) first, always; then the
+  record. Its kind is the raw launcher's **+9 bits 1–4** (Plus Dash's is +9 >> 4, another
+  field), its four window bytes from DS:0x8F48 (part 1: 0x8FDE). +6 is the shooter's x when
+  it is in play (ovseg 2 0x928), else −1. Without a shooter (s = −1) arg 0 is kind 9 (the
+  mine step), 1 kind 10, 2 kind 4 (the item area).
+- **0x893**, the shooter: with +6 not −1 the record's unit +0xE turns to face the target
+  (7E4:22FE, the same direction as Plus Dash's), one step at a time the shorter way, with
+  waits. The facing is the **+4 word's bits 6–8** (Plus Dash: +5 bits 0–2). The item area
+  writes its user's x into +6 but leaves +0xE at −1, so **unit −1 turns**: the 55 bytes
+  before the unit table, the combat records (DS:0x762), take the facing bits.
+- **0x983 hit / 0x9E3 miss** on the target hex: kinds 0 and 1 (hit) or 0, 1, 2, 5 (miss)
+  with a unit on the hex (10B2:49) play 6 (kind 0) or 12 frames, each drawing **random(12)
+  then random(3)** (13A8:6, the game's RNG). Other kinds up to 9 play frames that draw
+  nothing; kinds past 9 nothing.
+- **0xA43**, a kill at the target: the unit there has **its own** hex emptied (13 0xE9E).
+  0x951 (the flight, kind 8) and 0xA80 (the end) change nothing.
+Callers: the fire resolution (ovseg 5 0x1781: start, shooter, a hit on smoke, a hit and an
+empty hex as Plus Dash's animations, the miss when not stopped or stopped and missed, the
+kill before the credit, a mine's ground blast through ovseg 0 0x194B), the mine step (ovseg 0
+0x19E4: 0x761(−1, 0), the blast window 14 0x278 before the damage, 0xA43 on a kill), the item
+area (ovseg 9 0x613), mission 3's script and the timed explosives (§5.15), and the support
+strike (ovseg 22 0x2D9, part of PC-98's strike executor, not modelled yet: the port runs Plus
+Dash's executor). Emulated with the windows running in the emulator (their drawing helpers
+patched out): `verify_pc98 fire` / `steps` / the AI suites, `verify_pc98_p3 itemcmd` (295 /
+0) and `steps` (77 / 0), with the debug bit at random. The Godot scene shows them with Plus
+Dash's players (display), with no click skip.
+
 ### 5.26 The sounds and the music (display / audio): Code; the debrief's order Emulated
 
 Every call to Pd2.exe's sound and music code, read in the decompilation and the
@@ -5531,9 +5564,9 @@ right click nothing.
   mine rules always apply); a mine set off hurts a unit there of **class below 2** (Plus Dash:
   3), with the PC-98 damage (ovseg 5 0x961) and hit (0xD88); the damage in 16-bit words
   (class 200's product by 100 − armour, the others' quotient and the condition factors keep
-  their low word); easy mode is the debug word's bit 1. The animations (ovseg 12, with the
-  option 0x10 clear) draw no random number; a kill's (0xA43) empties the hex the removal
-  empties anyway.
+  their low word); easy mode is the debug word's bit 1. The record's windows (ovseg 12, kind 4,
+  §5.25's PC-98 paragraph) draw no random number, but unit −1 (the combat records) turns to
+  the first hex, and a kill's (0xA43) empties that unit's hex.
 Emulated (`verify_pc98_p3 itemcmd`, the click and question scripted, the animations and
 growth logged, the marks at each view): 600 cases, 592 agree, 0 differ, 8 skipped (kill
 credits for crew records past the test world's 26). Unit −1 off the grid (the sensor search's

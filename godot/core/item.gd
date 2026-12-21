@@ -189,10 +189,13 @@ static func hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, u: int) -> int:
 ## 0x4ED380: u's pocket p round (warhead wh) thrown at (x, y), over pts or the single hex.
 ## PC-98 (w.pc98; TACTICS3 ovseg 9 0x613): mines always (no campaign flag), a mine set off
 ## hurts class below 2 only, no animations but hooks.kill(), the view after smoke and at the end.
+## Its record (0x761(-1, 2), kind 4: windows that draw no random number) refreshes the panels
+## whatever the debug word; with the windows (Action.pc98_windows) unit -1 turns to the first
+## hex, a kill's window empties that unit's hex and a mine's blast on the map clears a wreck.
 static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, y: int, pts: Variant, hooks: Hooks, easy := false) -> int:
 	var pc := w.pc98
-	if not pc:
-		Flight.refresh_panels(w)      # (0x40F590's first call: ui_refresh_panels)
+	Flight.refresh_panels(w)          # (0x40F590's first call / PC-98 0x761's 144E:21D)
+	var win := pc and Action.pc98_windows(w)
 	var side := 0 if w.sb(u, 0x36) < 3 else 3
 	var self_hit := false
 	var anims := hooks.anims and not pc
@@ -200,6 +203,9 @@ static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, 
 		hooks.anim_rec = [4, w.pos(u).x, w.pos(u).y, x, y, -1]   # (display: 0x40F590(-1, 2))
 		var first: Vector2i = pts[0] if pts != null and not (pts as Array).is_empty() else Vector2i(x, y)
 		Action.anim_shooter(w, rng, hooks, -1, w.sb(u, 9), 4, first.x, first.y, false)   # unit -1 turns
+	elif win:                           # (the same on PC-98: 0x893 turns unit -1)
+		var first: Vector2i = pts[0] if pts != null and not (pts as Array).is_empty() else Vector2i(x, y)
+		Action.window_shooter_pc98(w, hooks, -1, w.sb(u, 9), first.x, first.y)
 	var hexes: Array = pts if pts != null else [Vector2i(x, y)]
 	for q in hexes:
 		var tx: int = q.x
@@ -233,16 +239,20 @@ static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, 
 						Action.anim_kill(w, rng, hooks, tx, ty)
 					elif pc:
 						hooks.kill()
+						if win:
+							Action.window_kill_pc98(w, rng, hooks, tx, ty)
 					Melee.kill_credit(w, u, o)
 				if hit(w, rng, o, dmg, u) == 1:
 					self_hit = true
 		if (pc or not w.campaign) and not laid and (wh < 3 or wh == Action.MINE_WARHEAD) and tx + MAP * ty >= 0 \
 				and Action.mine_at(w, tx, ty):
 			hooks.mine_blast(tx, ty)
-			if w.on_map(tx, ty) and not pc:
-				Flight.refresh_panels(w)      # (0x473330 -> 0x40F590's first call: ui_refresh_panels)
+			if w.on_map(tx, ty):
+				Flight.refresh_panels(w)      # (0x473330 -> 0x40F590's first call / 0x194B's 0x761)
 			if anims:
 				Action.anim_bomb(w, rng, hooks, tx, ty)
+			elif win and w.on_map(tx, ty):
+				Action.window_blast_pc98(w, rng, hooks, tx, ty)    # (ovseg 0 0x194B -> 14 0x278)
 			w.F[tx + MAP * ty] &= 0x3F
 			if o != -1 and w.unit_class(o) < (2 if pc else 3):
 				var dmg2 := Fire.fire_damage(w, rng, -1, 12, o, 4, easy)
@@ -251,6 +261,8 @@ static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, 
 						Action.anim_kill(w, rng, hooks, tx, ty)
 					elif pc:
 						hooks.kill()
+						if win:
+							Action.window_kill_pc98(w, rng, hooks, tx, ty)
 				if Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy, pc) == "destroyed":
 					Action.destroy(w, o)
 	if self_hit:

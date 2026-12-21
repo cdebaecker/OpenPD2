@@ -962,6 +962,9 @@ static func lay_explosive(w: Pd2World, u: int, p: int, ap: int, hooks: Hooks) ->
 		if res != 0:
 			return 0
 		var q := w.pos(u)
+		if q.x + MAP * q.y < 0 or q.x + MAP * q.y >= MAP * MAP:
+			w.fault = "lay_explosive: a mine off the layer"     # (the game writes past the layer)
+			return 0
 		_take_round(w, u, p)
 		w.F[q.x + MAP * q.y] |= (2 if w.sb(u, 0x36) > 2 else 1) << 6
 		return 1

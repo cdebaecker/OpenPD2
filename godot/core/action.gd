@@ -133,12 +133,19 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 	var kind := w.launcher(w.launcher_id(s, slot), 8) >> 5
 	var shooter_dies := false
 	var choice := Callable(hooks, "intercept_choice")
-	var anims := hooks.anims
+	var anims := hooks.anims and not w.pc98
 	var akind := w.launcher(w.launcher_id(s, slot), 9) >> 4       # 0x40F590: the record's kind
 	if anims:
 		hooks.anim_rec = [akind, sp.x if w.active(s) else -1, sp.y, pts[0].x, pts[0].y, s]   # (display: the record)
 	var skipped := anims and anim_shooter(w, rng, hooks, s, sp.x if w.active(s) else -1, akind,
 			pts[0].x, pts[0].y)                         # the shooter's (0x40F730)
+	var win := w.pc98 and pc98_windows(w)              # (PC-98: ovseg 12's windows, no skip)
+	var pk := 0
+	if win:
+		pk = pc98_record_kind(w, s, slot)
+		if hooks.has_method("window_frame"):    # (display: Plus Dash's players for the record)
+			hooks.anim_rec = [akind, sp.x if w.active(s) else -1, sp.y, pts[0].x, pts[0].y, s]
+		window_shooter_pc98(w, hooks, s, W.s8(w.ub(s, 9)) if AdvScripts.in_play(w, s) != 0 else -1, pts[0].x, pts[0].y)
 	var rec: Vector2i = pts[0]      # the record's target hex (0x40F710): the first, re-aimed below
 	for p in pts:
 		var tx: int = p.x
@@ -150,6 +157,8 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 			rec = Vector2i(tx, ty)
 			if anims and not skipped:
 				skipped = anim_hit(w, rng, hooks, akind, tx, ty)
+			elif win:
+				window_hit_pc98(w, rng, hooks, pk, tx, ty)
 			if w.on_map(tx, ty):
 				w.F[tx + MAP * ty] |= 1
 			continue
@@ -174,9 +183,13 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 				var hit := Fire.roll_hit(rng, terms)
 				if anims and (blocked == 0 or (blocked == 1 and not hit)):
 					anim_miss(w, rng, hooks, akind, tx, ty)
+				elif win and (blocked == 0 or (blocked == 1 and not hit)):
+					window_miss_pc98(w, rng, hooks, pk, tx, ty)
 				if blocked == 1 and hit:
 					if anims and not skipped:
 						skipped = anim_hit(w, rng, hooks, akind, tx, ty)
+					elif win:
+						window_hit_pc98(w, rng, hooks, pk, tx, ty)
 					count(w, s, c_hits, true)
 					var dmg := Fire.fire_damage(w, rng, s, slot, o, mode, easy)
 					if dmg and FIRE_GROW.has(mode):
@@ -184,6 +197,8 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 					if w.ub(o, 0xD) - dmg <= 0:
 						if anims:
 							anim_kill(w, rng, hooks, tx, ty)
+						elif win:
+							window_kill_pc98(w, rng, hooks, tx, ty)
 						var i := W.s8(w.ucrew(s, 15))
 						if i >= 0:
 							var col: int = KILL_COLUMN.get(w.umachine(o, 0) & 15, 3)
@@ -208,24 +223,30 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 					blocked = 1
 			elif anims and not skipped:
 				skipped = anim_hit(w, rng, hooks, akind, tx, ty)
+			elif win:
+				window_hit_pc98(w, rng, hooks, pk, tx, ty)
 		if not campaign and not blocked and (wh < 3 or wh == MINE_WARHEAD) and mine_at(w, tx, ty):
 			hooks.mine_blast(tx, ty)
 			if w.on_map(tx, ty):
 				Flight.refresh_panels(w)      # (0x473330 -> 0x40F590's first call: ui_refresh_panels)
 			if anims and w.on_map(tx, ty):
 				anim_bomb(w, rng, hooks, tx, ty)        # 0x473330 -> 0x417410
+			elif win and w.on_map(tx, ty):
+				window_blast_pc98(w, rng, hooks, tx, ty)   # (ovseg 0 0x194B -> 14 0x278)
 			w.F[tx + MAP * ty] &= 0x3F
 			if o != -1 and w.unit_class(o) < 2:
 				var dmg2 := Fire.fire_damage(w, rng, -1, 12, o, 4, easy)
 				if anims and w.ub(o, 0xD) - dmg2 < 1:     # (the shot's record: not re-aimed here)
 					anim_kill(w, rng, hooks, rec.x, rec.y)
+				elif win and w.ub(o, 0xD) - dmg2 < 1:
+					window_kill_pc98(w, rng, hooks, rec.x, rec.y)
 				var mine_res := Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy)
 				if w.fault != "":
 					return 0
 				if mine_res == "destroyed":
 					hooks.destroy(o)
-	if anims and hooks.has_method("anim_close"):
-		hooks.anim_close()                  # 0x410510 (display: a split window closes)
+	if (anims or win and hooks.has_method("window_frame")) and hooks.has_method("anim_close"):
+		hooks.anim_close()                  # 0x410510 (display: a split window closes; PC-98 0xA80)
 	if shooter_dies:
 		hooks.destroy(s)
 	return 0
@@ -400,6 +421,107 @@ static func anim_bomb(w: Pd2World, rng: Pd2Random, hooks: Object, x: int, y: int
 	var o := Strike._occupant(w, x, y)
 	if o != -1 and w.ub(o, 0xD) == 0:
 		anim_clear_hex(w, x, y)
+
+
+# --- the PC-98 records' windows (TACTICS ovseg 12; rules.pc98_windows, window_*_pc98) -----
+# The record's kind (0x761) is the raw launcher's +9 bits 1-4; none of the windows runs with
+# the debug word's bit 4 (w.adv_debug), and none can be cut short by a click. Their frames
+# go to hooks.window_frame when the hooks have it (the scene: Plus Dash's players; display).
+
+## The records' windows run: the debug word's bit 4 clear
+static func pc98_windows(w: Pd2World) -> bool:
+	return not (w.adv_debug & 0x10)
+
+
+## ovseg 12 0x761(s, slot): the record's kind
+static func pc98_record_kind(w: Pd2World, s: int, slot: int) -> int:
+	return (Item._pc98_table_byte(w, Item.PC98_MACHINES + 32 * 31 + 17 * w.launcher_id(s, slot) + 9) >> 1) & 0xF
+
+
+static func _win_frames(w: Pd2World, rng: Pd2Random, hooks: Object, player: int, x: int, y: int, jitter: bool) -> void:
+	for i in int(ANIM_FRAMES[player]):
+		var dy := 0
+		var dx := 0
+		if jitter:
+			dy = rng.r16(12)
+			dx = rng.r16(3)
+		if hooks != null and hooks.has_method("window_frame"):
+			hooks.call("window_frame", player, x, y, i, dy, dx)     # (no skip on PC-98)
+
+
+## ovseg 12 0x893 (rules.window_shooter_pc98): the record's +0xE k and +6 sx; unless sx is
+## -1, unit k (any index; -1 is the 55 bytes before the units) turns to face (tx, ty), its
+## facing the +4 word's bits 6-8 (12 0x70D / 0x63C)
+static func window_shooter_pc98(w: Pd2World, hooks: Object, k: int, sx: int, tx: int, ty: int) -> void:
+	var show: bool = hooks != null and hooks.has_method("window_frame")
+	if show and hooks.has_method("anim_view"):
+		hooks.anim_view(k, sx, tx, ty)          # (display: the view framed, Plus Dash's window)
+	if sx == -1:
+		return
+	var d := Ai.ai_direction(W.s8(_ub_any(w, k, 9)), W.s8(_ub_any(w, k, 10)), tx, ty)
+	if d == -1:
+		return
+	var f := _ub_any(w, k, 4) | _ub_any(w, k, 5) << 8
+	var u := f >> 6 & 7
+	var delta := d - u
+	var step := -1 if delta + (6 if delta < 0 else 0) > 3 else 1
+	var i := 0
+	if show:
+		hooks.call("window_frame", 0x410020, tx, ty, i, 0, 0)
+	while u != d:
+		u += step
+		if u > 5:
+			u = 0
+		if u < 0:
+			u = 5
+		f = f & 0xFE3F | (u & 7) << 6
+		w.mem_write(0x506C93 + 55 * k + 4, f & 0xFF)
+		w.mem_write(0x506C93 + 55 * k + 5, f >> 8)
+		i += 1
+		if show:
+			hooks.call("window_frame", 0x410020, tx, ty, i, 0, 0)
+
+
+## ovseg 12 0x983 at the record's target: kinds 0 / 1 with a unit on the hex (10B2:49) draw
+## random(12) and random(3) a frame for 6 / 12 frames (13 0x72E / 0xAE6)
+static func window_hit_pc98(w: Pd2World, rng: Pd2Random, hooks: Object, kind: int, x: int, y: int) -> void:
+	if kind > 9:
+		return
+	if kind <= 1:
+		if AdvScripts.occ(w, x, y) != -1:
+			_win_frames(w, rng, hooks, 0x4200D0 if kind == 0 else 0x4206D0, x, y, true)
+	else:
+		_win_frames(w, rng, hooks, 0x419BE0 if kind < 9 else 0x4180C0, x, y, false)
+
+
+## ovseg 12 0x9E3: kinds 0 (6 frames) and 1, 2, 5 (12) with a unit on the hex, drawing as
+## the hit's (13 0x90A / 0xCC2)
+static func window_miss_pc98(w: Pd2World, rng: Pd2Random, hooks: Object, kind: int, x: int, y: int) -> void:
+	if kind > 9:
+		return
+	if kind in [0, 1, 2, 5]:
+		if AdvScripts.occ(w, x, y) != -1:
+			_win_frames(w, rng, hooks, 0x4203D0 if kind == 0 else 0x4209D0, x, y, true)
+	else:
+		_win_frames(w, rng, hooks, 0x419E20 if kind < 9 else 0x4180C0, x, y, false)
+
+
+## ovseg 12 0xA43 at the record's target (AdvScripts.explosion_kill's state): the unit on
+## (tx, ty) has its own hex emptied
+static func window_kill_pc98(w: Pd2World, rng: Pd2Random, hooks: Object, tx: int, ty: int) -> void:
+	var o := AdvScripts.occ(w, tx, ty)
+	if o == -1:
+		return
+	_win_frames(w, rng, hooks, 0x420CD0, tx, ty, false)
+	var q := w.pos(o)
+	clear_hex(w, q.x, q.y)
+
+
+## ovseg 0 0x194B -> ovseg 14 0x278 (AdvScripts.blast_clear): a unit at condition 0 on the
+## hex loses it
+static func window_blast_pc98(w: Pd2World, rng: Pd2Random, hooks: Object, x: int, y: int) -> void:
+	_win_frames(w, rng, hooks, 0x417410, x, y, false)
+	AdvScripts.blast_clear(w, x, y)
 
 
 ## clear_hex (0x46ED80) less its redraw: on the map or its edge rows / columns.
@@ -604,10 +726,15 @@ static func step_mine_blast(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int,
 	hooks.mine_blast(x, y)
 	if w.on_map(x, y):
 		Flight.refresh_panels(w)      # (0x473330 -> 0x40F590's first call: ui_refresh_panels)
-	if hooks.anims:                      # (rules.step_mine_blast: anime_bomb, the kill's; no shooter)
+	var win := w.pc98 and pc98_windows(w)          # (PC-98: 0x761(-1, 0) aimed at (x, y))
+	if hooks.anims and not w.pc98:       # (rules.step_mine_blast: anime_bomb, the kill's; no shooter)
 		if hooks.has_method("anim_view"):
 			hooks.anim_view(-1, -1, x, y)      # 0x40F730's framing for a record without a shooter
 		anim_bomb(w, rng, hooks, x, y)
+	elif win:
+		if hooks.has_method("window_frame") and hooks.has_method("anim_view"):
+			hooks.anim_view(-1, -1, x, y)
+		window_blast_pc98(w, rng, hooks, x, y)  # (ovseg 14 0x278)
 	var res := 0
 	var dmg := Fire.fire_damage(w, rng, -1, 12, u, 4, easy)
 	if mmode == 0:
@@ -616,8 +743,10 @@ static func step_mine_blast(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int,
 		Ai.spend_ap(w, u, 2)
 	if w.ub(u, 0xD) - dmg <= 0:
 		res = 1
-		if hooks.anims:
+		if hooks.anims and not w.pc98:
 			anim_kill(w, rng, hooks, x, y)
+		elif win:
+			window_kill_pc98(w, rng, hooks, x, y)
 	if dmg and Fire.apply_hit(w, rng, u, dmg, -1, 12, easy) == "destroyed":
 		hooks.destroy(u)
 	toggle_mine(w, x, y, u)
