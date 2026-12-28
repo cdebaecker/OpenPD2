@@ -306,8 +306,11 @@ static func intercept_candidates(w: Pd2World, t: int) -> int:
 ## stands in for the player's prompt. Returns INTERCEPTED, DECOYED or NOT_STOPPED.
 ## With hooks.anims: the interceptor's shot (0x40F730) before the rolls and a shot-down
 ## missile's explosion (0x41CA70), display only (rules.intercept).
-static func intercept(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, player_choice := Callable(), hooks: Object = null, rec_sx := -2) -> int:
-	var anims: bool = hooks != null and hooks.get("anims") == true
+## pc98_aim (PC-98 with the records' windows: the caller's record aim x, -1 none): the
+## interceptor's own record turns t toward intercept_aim before the rolls (ovseg 5 0x1221).
+## pc98: no Plus Dash animations.
+static func intercept(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, player_choice := Callable(), hooks: Object = null, rec_sx := -2, pc98_aim := -1, pc98 := false) -> int:
+	var anims: bool = hooks != null and hooks.get("anims") == true and not pc98
 	var flight := anims and hooks.has_method("anim_flight")
 	if flight:
 		hooks.anim_flight(0)                    # 0x410160 stage 0 (display)
@@ -332,6 +335,16 @@ static func intercept(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, pl
 		var p_track := maxi(15, mini(100, w.launcher(lid, 5) + sq))
 		var p_kill := maxi(15, mini(100, sq + ((w.launcher(lid, 6) + w.ammo(w.ammo_id(t, chosen), 2)) & 0xFF)))
 		var tp := w.pos(t)
+		if pc98_aim != -1:
+			var paim := Action.intercept_aim(w, s, t, rec_sx, true)
+			var psaved: Variant = null
+			var frame: bool = hooks != null and hooks.has_method("window_frame")
+			if frame:                           # (display: the interceptor's record)
+				psaved = hooks.get("anim_rec")
+				hooks.set("anim_rec", [w.launcher(lid, 9) >> 4, tp.x, tp.y, paim.x, paim.y, t])
+			Action.window_shooter_pc98(w, hooks, t, pc98_aim, paim.x, paim.y)
+			if frame:
+				hooks.set("anim_rec", psaved)
 		if anims:                    # the interceptor's shot (0x40F730; its skip not looked at)
 			var aim := Action.intercept_aim(w, s, t, rec_sx)
 			var saved: Variant = hooks.get("anim_rec")

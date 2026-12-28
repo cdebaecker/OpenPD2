@@ -442,9 +442,12 @@ static func hit(w: Pd2World, rng: Pd2Random, s: int, t: int, slot: int) -> int:
 	return c if rng.r16(100) < c else 0
 
 
-## 0x4E2300: a type 3 / 4 group's order-2 damage.
+## 0x4E2300: a type 3 / 4 group's order-2 damage. PC-98 (TACTICS ovseg 22 0x173D): the
+## product kept in a signed word before the division.
 static func damage(w: Pd2World, s: int, slot: int, t: int) -> int:
 	var ga := Move.final_attack(w, s, slot, false)
+	if w.pc98:
+		return W.s16((100 - w.umachine(t, 4)) * ga) / 100
 	return ((100 - w.umachine(t, 4)) * ga) / 100
 
 
@@ -536,6 +539,109 @@ static func fire(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: int,
 				w.memory[3 * i + 2] = 0xFF
 			w.memory[3 * i] = 0xFF
 			w.memory[3 * i + 1] = 0xFF
+	return 0
+
+
+## The PC-98 strike's layer reads have no bounds (rules._strike_layer_pc98): a hex off the
+## layer (a type-5 strike at a unit destroyed since its order: (-1, -1)) reads other memory.
+## Play-safe P22 takes it as empty; else the port faults.
+static func _layer_pc98(w: Pd2World, x: int, y: int, what: String) -> bool:
+	if x + MAP * y >= 0 and x + MAP * y < MAP * MAP:
+		return true
+	if w.safe_hit("P22", "strike: %s read off the layer at (%d, %d)" % [what, x, y]):
+		return false
+	w.fault = "strike: %s read off the layer (%d, %d)" % [what, x, y]
+	return false
+
+
+## TACTICS ovseg 22 0x2D9(area, s, slot, x, y), the PC-98 strike fire (rules.strike_fire_pc98):
+## Plus Dash's steps with ovseg 12's windows, PC-98's damage and hit (0xD88 destroys but the
+## shooter), no campaign flag (the mines always), the AI memory wipe without its third byte.
+static func fire_pc98(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: int, pts: Variant, hooks: Hooks, easy := false) -> int:
+	Flight.refresh_panels(w)          # (0x761: res 144E:21D)
+	var win := Action.pc98_windows(w)
+	var hexes: Array = pts if pts != null else [Vector2i(x, y)]
+	var pk := 0
+	if win:
+		pk = Action.pc98_record_kind(w, s, slot)
+		var first: Vector2i = hexes[0]
+		Action.window_shooter_pc98(w, hooks, s, w.sb(s, 9) if AdvScripts.in_play(w, s) != 0 else -1, first.x, first.y)
+	w.events.append(["grow", s, "ATTACK", 1])
+	Action.count(w, s, 4, true)
+	var wh := w.warhead(s, slot)
+	var side := 3 if w.sb(s, 0x36) >= 3 else 0
+	var kind := w.launcher(w.launcher_id(s, slot), 8) >> 5
+	var choice := Callable(hooks, "intercept_choice")
+	var rec: Vector2i = hexes[0]
+	for p in hexes:
+		var tx: int = p.x
+		var ty: int = p.y
+		var on_layer := _layer_pc98(w, tx, ty, "the occupancy")
+		if w.fault != "":
+			return 0
+		var o := (w.O[tx + MAP * ty] - 1) if on_layer else -1     # (10B2:49, for every warhead)
+		var laid := false
+		if wh == Action.SMOKE_WARHEAD:
+			rec = Vector2i(tx, ty)
+			if win and on_layer:
+				Action.window_hit_pc98(w, rng, hooks, pk, tx, ty)
+			if w.on_map(tx, ty):            # (10B2:1D5)
+				w.F[tx + MAP * ty] |= 1
+			continue
+		if o != -1:
+			var res := Fire.intercept(w, rng, s, slot, o, choice, hooks, -1, rec.x if win else -1, true) if kind == Fire.MISSILE_KIND else Fire.NOT_STOPPED
+			rec = Vector2i(tx, ty)
+			var h := hit(w, rng, s, o, slot)
+			if res != Fire.NOT_STOPPED or not h:
+				if win and res != Fire.INTERCEPTED:
+					Action.window_miss_pc98(w, rng, hooks, pk, tx, ty)
+				w.events.append(["grow", o, "DEF", 1])
+			else:
+				if win:
+					Action.window_hit_pc98(w, rng, hooks, pk, tx, ty)
+				Action.count(w, s, 6, true)
+				var dmg := Fire.fire_damage_pc98(w, rng, s, slot, o, 0, easy)
+				if dmg:
+					w.events.append(["grow", s, "ATTACK", 1])
+					if w.ub(o, 0xD) - dmg <= 0:
+						if win:
+							Action.window_kill_pc98(w, rng, hooks, rec.x, rec.y)
+						Melee.kill_credit(w, s, o)
+					if Fire.apply_hit(w, rng, o, dmg, s, slot, easy, true) == "destroyed" and o != s:
+						Action.destroy_pc98(w, o)       # (0xD88 leaves the shooter to its caller: 1)
+		elif w.on_map(tx, ty):
+			rec = Vector2i(tx, ty)
+			if wh == Action.MINE_WARHEAD:
+				if not Action.mine_at(w, tx, ty):
+					Action.lay_mine(w, tx, ty, side)
+					laid = true
+			elif win:
+				Action.window_hit_pc98(w, rng, hooks, pk, tx, ty)
+		if not laid and (wh < 3 or wh == Action.MINE_WARHEAD) and on_layer and Action.mine_at(w, tx, ty):
+			hooks.mine_blast(tx, ty)
+			if w.on_map(tx, ty):
+				Flight.refresh_panels(w)      # (0x194B's own record: 0x761)
+				if win:
+					Action.window_blast_pc98(w, rng, hooks, tx, ty)
+			w.F[tx + MAP * ty] &= 0x3F
+			if o != -1 and AdvScripts.unit_class(w, o) < 2:
+				var dmg2 := Fire.fire_damage(w, rng, -1, 12, o, 4, easy)
+				if win and w.ub(o, 0xD) - dmg2 <= 0:
+					Action.window_kill_pc98(w, rng, hooks, rec.x, rec.y)
+				if Fire.apply_hit(w, rng, o, dmg2, -1, 12, easy, true) == "destroyed":
+					Action.destroy_pc98(w, o)
+		for i in 40:                        # (the memory at far segment 0x158: x, y; +2 untouched)
+			if AdvScripts.in_play(w, i) != 0:
+				if W.s8(w.memory[3 * i]) != tx or W.s8(w.memory[3 * i + 1]) != ty:
+					continue
+				if w.memory[3 * i] == w.ub(i, 9) and w.memory[3 * i + 1] == w.ub(i, 10):
+					continue
+				if rng.r16(100) >= 50:
+					continue
+			w.memory[3 * i] = 0xFF
+			w.memory[3 * i + 1] = 0xFF
+	if win and hooks.has_method("window_frame") and hooks.has_method("anim_close"):
+		hooks.anim_close()                  # (0xA80: the record's end, display)
 	return 0
 
 
@@ -691,7 +797,7 @@ static func fly(w: Pd2World, rng: Pd2Random, u: int, slot: int, hooks: Hooks) ->
 	var dy := w.ub(u, 8)
 	var rr := w.weapon_range(u, slot) & 0xFF
 	var p := w.pos(u)
-	var pts := path(w, p.x, p.y, dx, dy)
+	var pts := path(w, p.x, p.y, dx, dy, w.pc98)      # (PC-98: res 7E4:388C, no stop at the aim)
 	w.setb(u, 0, w.ub(u, 0) & 0xCF)
 	var res := 0
 	var i := 0
@@ -799,6 +905,13 @@ static func counter_battery(w: Pd2World, rng: Pd2Random, side: int, striker: int
 		if res in ABORT:
 			return res
 	return 0
+
+
+static func _fire_any(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: int, pts: Variant, hooks: Hooks, easy: bool) -> void:
+	if w.pc98:
+		fire_pc98(w, rng, s, slot, x, y, pts, hooks, easy)
+	else:
+		fire(w, rng, s, slot, x, y, pts, hooks, easy)
 
 
 static func _order(w: Pd2World, k: int, s: int, striker: int) -> void:
@@ -1107,9 +1220,13 @@ static func reinforcements(w: Pd2World, rng: Pd2Random, hooks: Hooks = null, sta
 
 
 ## 0x4E37A0(side): the strikes of one side (3 for the computer's, 0 for the player's).
+## PC-98 (w.pc98; TACTICS ovseg 22 0x2266, rules.strike_executor pc98): fire_pc98, PC-98's
+## damage, path, take_off_map and destroy; type 3 / 4's order 2 ends with order 3 (no order
+## 5), and the update never copies a type-5 group's +0x16 / +0x17 into +0x18 - +0x1B.
 static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null, easy := false) -> int:
 	if hooks == null:
 		hooks = Hooks.new()
+	var pc98 := w.pc98
 	for g in 64:
 		if gb(w, g, 0x16) == 0xFF:
 			continue
@@ -1125,13 +1242,17 @@ static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null
 				var ay := w.ub(k, 8)
 				if ax == 0xFF:
 					var p := w.pos(ay)
-					fire(w, rng, k, s, p.x, p.y, null, hooks, easy)
+					_fire_any(w, rng, k, s, p.x, p.y, null, hooks, easy)
+					if w.fault != "":
+						return 0
 					_used(w, k, s)
 					var res := counter_battery(w, rng, side, k, g, hooks)
 					if res in ABORT:
 						return res
 				elif w.on_map(ax, ay):
-					fire(w, rng, k, s, ax, ay, _area_at(w, rng, k, s, ax, ay), hooks, easy)
+					_fire_any(w, rng, k, s, ax, ay, _area_at(w, rng, k, s, ax, ay), hooks, easy)
+					if w.fault != "":
+						return 0
 					_used(w, k, s)
 					var res := counter_battery(w, rng, side, k, g, hooks)
 					if res in ABORT:
@@ -1171,7 +1292,9 @@ static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null
 						if side == 0:
 							hooks.line(0x206)
 						var p := w.pos(ay)
-						fire(w, rng, k, s, p.x, p.y, null, hooks, easy)
+						_fire_any(w, rng, k, s, p.x, p.y, null, hooks, easy)
+						if w.fault != "":
+							return 0
 						w.setb(k, 6, 3)
 						_used(w, k, s)
 					else:
@@ -1181,12 +1304,15 @@ static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null
 				elif w.on_map(ax, ay):
 					hooks.panel(k)
 					var s := w.ub(k, 0x35)
-					Turn.clear_reacted_all(w)
+					Turn.clear_reacted_all(w, pc98)
 					if fly_in(w, rng, k, s, g, hooks) == 2:
 						i -= 1
 					else:
 						var p := w.pos(k)
-						Action.take_off_map(w, k)
+						if pc98:
+							Action.take_off_map_pc98(w, k)      # (res 7E4:2E27)
+						else:
+							Action.take_off_map(w, k)
 						var res := move(w, rng, p.x, p.y, k, 1, hooks)
 						if res in ABORT:
 							return res
@@ -1197,7 +1323,9 @@ static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null
 								hooks.line(0x207)
 							elif wh == 2:
 								hooks.line(0x208)
-						fire(w, rng, k, s, ax, ay, _area_at(w, rng, k, s, ax, ay), hooks, easy)
+						_fire_any(w, rng, k, s, ax, ay, _area_at(w, rng, k, s, ax, ay), hooks, easy)
+						if w.fault != "":
+							return 0
 						w.setb(k, 6, 3)
 				else:
 					w.setb(k, 6, 3)
@@ -1210,7 +1338,7 @@ static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null
 				var res := _hurt(w, k, s, t, -2, hooks)
 				if res in ABORT:
 					return res
-				w.setb(k, 6, 5)
+				w.setb(k, 6, 3 if pc98 else 5)
 			i += 1
 	for g in 64:
 		if gb(w, g, 0x16) == 0xFF:
@@ -1249,12 +1377,12 @@ static func executor(w: Pd2World, rng: Pd2Random, side: int, hooks: Hooks = null
 			if struck and not pending and _held(w, g):
 				if last < 3:
 					if not five:
-						if typ == 0x50:
+						if typ == 0x50 and not pc98:
 							setgb(w, g, 0x1A, gb(w, g, 0x16))
 							setgb(w, g, 0x18, gb(w, g, 0x16))
 							setgb(w, g, 0x1B, gb(w, g, 0x17))
 							setgb(w, g, 0x19, gb(w, g, 0x17))
-						Ai.group_retarget(w, g, -1, 0)
+						Ai.group_retarget(w, g, -1, 0, pc98)
 					setgb(w, g, 2, gb(w, g, 2) & 0xF | 0x60)
 				else:
 					setgb(w, g, 2, gb(w, g, 2) & 0x3F)

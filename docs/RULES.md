@@ -2666,6 +2666,20 @@ the reaction loop, the radio, the questions and the pickers are scripted. Only m
 side (status side .. side + 2) that are not destroyed, in positioned groups (+0x16 ≠ 0xFF),
 act. A group is **held** when its +2 bits 4–5 are 2 and bits 6–7 are 2.
 
+**PC‑98** (TACTICS ovseg 22 0x2266; `strike_executor(pc98=True)`, `Strike.executor` with
+`w.pc98`; notes/strike-pc98.md): the same three passes and sub-routines, with these
+differences. Orders end at 3 (Plus Dash 5), and the group update has no type‑5 copy of
++0x16 / +0x17 and no order‑5 case. The order‑2 damage keeps (100 − armour) × ground attack
+as a signed 16‑bit word. Its own fire (0x2D9, `strike_fire_pc98`) draws the records'
+windows (§5.25), reads the occupant for every warhead, never looks at the campaign, and
+damages with ovseg 22 0x10F. A striker hit by its own strike is not destroyed (5:D88 leaves
+the shooter to its caller, which ignores it). The AI memory wipe skips the unit's own
+position, wipes only on rng(100) < 50 for units in play, and leaves the +2 byte. The
+interception turns the interceptor through its own record and plays no animations. Moves
+use the PC‑98 move, flight path and fire point (DS:0x4916 / 0x4918). A strike aimed at a
+unit destroyed since its order reads hex (−1, −1): P22. **Emulated** with TACTICS1
+(`verify_pc98 strikes`).
+
 1. **Off‑map artillery (type 5 groups):**
    - *Order 1:* the slot fires at the aimed unit's hex, or over the aimed hex's strike area
      (on the map only). The round is used and the other side answers (counter‑battery,
@@ -3693,6 +3707,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P18 | the debrief's groups (REPORT3 main 0x46B, step 2) | a group whose count lists a member b71:2C1 cannot find (a unit whose +0xB is not its slot's number, a count above its members) is gone round for ever | N (a save the programs wrote keeps them in step) | that group left as it is |
 | P20 | the area map's status list (TACTICS3 ovseg 18 0x3388) | a group 0–22 of type 5–7 (+2 bits 1–3): the type text runs past 歩陸砲空輸 into the formats after it, and the status text is a local never written (the 5-entry pointer table read past: the saved BP and the return address give the call sign's buffer) | N (the groups' types are 0–4) | the list stops at that row |
 | P21 | part 3's radio text arguments (TACTICS3 ovseg 21 0x20D through 3E0:3) | a call sign past DS:0x10A's three entries (a crew's +5 / 2 above 2): the next words are other data read as string pointers; or a crew record the script reads as missing | reachable only through P7's crew 0xFF (mission 2's retreat call with groups 0, 2, 4 dead and other player units on the map): a sortie's crews keep +5 = their group, the speakers come from groups 0, 2, 4 (§3 part 3) | the argument printed empty |
+| P22 | the strike fire (TACTICS ovseg 22 0x2D9 via 0x2266) | a type‑5 strike at a unit destroyed since its order aims at (−1, −1): the occupancy (10B2:49) and the F mine bits read before their blocks | R (a support order's target destroyed before the strike, side 3's turn) | the hex taken as empty (no hit, no mine) |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -3907,8 +3922,8 @@ empty hex as Plus Dash's animations, the miss when not stopped or stopped and mi
 kill before the credit, a mine's ground blast through ovseg 0 0x194B), the mine step (ovseg 0
 0x19E4: 0x761(−1, 0), the blast window 14 0x278 before the damage, 0xA43 on a kill), the item
 area (ovseg 9 0x613), mission 3's script and the timed explosives (§5.15), and the support
-strike (ovseg 22 0x2D9, part of PC-98's strike executor, not modelled yet: the port runs Plus
-Dash's executor). Emulated with the windows running in the emulator (their drawing helpers
+strike (ovseg 22 0x2D9, the PC-98 strike executor's fire: `strike_fire_pc98`, §5.13's PC-98
+row; its interception 5:0x1221 turns the interceptor through its own record). Emulated with the windows running in the emulator (their drawing helpers
 patched out): `verify_pc98 fire` / `steps` / the AI suites, `verify_pc98_p3 itemcmd` (295 /
 0) and `steps` (77 / 0), with the debug bit at random. The Godot scene shows them with Plus
 Dash's players (display), with no click skip.
@@ -4061,6 +4076,7 @@ opening's music_start(12) and the exit's music_stop play at their places
 | AI behaviour dispatcher (PC‑98 ovseg 11 0x6095) | Orders 1‑11 by a jump table; others do nothing; returns nothing. All 11 orders **emulated** through it with every block above real (destination, move with its move map and fields, engage, support, search, conceal, reload) and, since 2026‑12‑05, the real shot (ovseg 5 0x1D6D with the fire resolution, interception, damage, hits, mines) and steps; only the melee, destruction, experience gains, reaction lists and displays stubbed: 299 / 299 (`verify_pc98 behaviours`) |
 | AI turn (PC‑98 ovseg 11 0x6115, from the turn loop 1476:3A2) | **Same structure** as Plus Dash's `ai_turn`: the sight map, side 3's strike marks, the orders in AI_ORDER_PRIORITY (DS:0x8F30), the order nibble (high in an alert, DS:0x48F2 = the block's +0xF1), then the groups on the fire point and their entry, with the class read for the group's index (Plus Dash's quirk). **Differs:** units 0–253 of a side 3 or more (+0x36 signed) in play (ovseg 2 0x928), where Plus Dash takes active units of status above 2; the thinking bar (0x69, display) runs before every unit looked at; the dispatcher's results are ignored, so no UI code ends the turn; the sight map (0x3CC0 B), distance field (0x2882 B) and node pool (0x804 B) are allocated for the turn and freed after. **Order 10's two words:** the bar leaves the turn's SI and the unit's own record pointer; order 11 (0x6000) leaves its unit's index and record (its saved SI / DI); order 10 leaves its own final words; orders 1–9 leave their locals (not modelled: a fire‑point order 10 after one is undefined; the engine ends that unit's order and logs it). In the order loop the bar always comes last, so order 10 there reads (SI, its own record): SI is 0 (no third debug file, §5.23), the record is no result 0–4, so its rounds end after the first unless it moved. On the fire point a member reads the previous member's words. `ai_turn_pc98`, `pc98_turn_world` (test worlds), **emulated** 300 cases, 298 agree, 0 differ, 2 skipped where the model stops on an exception; order 10 run 423 times in the loop and 38 on the fire point (`verify_pc98 ai_turn`, in runs of 100 with `PC98_FROM`: a longer run crashes Unicorn itself; the real bar, behaviours, shots and steps; units in slots 64–253; fire‑point members back to back) |
 | AI player sight map (PC‑98 ovseg 11 0x2FC8) | Plus Dash's map (3 B a hex) from units 0–24 in play of sides 0–2 (Plus Dash: side 0 only). Each first clears its bit on hexes 1–70 × 1–70 (0x2D76), then marks its sight cells (0x2D08, box and radius 14). **Original bug (kept):** for bits 16 and up the clear ANDs byte +2 with the bit itself, not its complement, so each of units 16–24 wipes the other units' bits of that byte everywhere (unit 24's mask is 0: the whole byte); only the last of them keeps its marks. `player_sight_map_pc98`, emulated inside the AI turn; fixtures `pc98_ai_sight` |
+| Strike executor (PC‑98 ovseg 22 0x2266, fire 0x2D9) | **Differs** (§5.13): orders end at 3, not 5; no type‑5 group copy; a signed 16‑bit order‑2 damage; its own fire (the records' windows, occupant read for every warhead, no campaign flag, ovseg 22 0x10F damage, a striker not destroyed by its own strike); a different AI memory wipe (not its own position, 50 % for units in play, +2 untouched); the interceptor turns through its own record, with no animations. `strike_executor(pc98=True)`, **emulated** (`verify_pc98 strikes`); P22 |
 | Support pass after a side's turn (PC‑98 ovseg 22 0x1666) | Plus Dash's 0x4E0BF0 (`support_fire`), but every group with +0x16 set is looked at, whatever its member count (+5) and support state (+0x21). `support_fire(pc98=True)`, **emulated** 500 / 500 (`verify_pc98 support_pass`) |
 | AI behaviour 9 (PC‑98 ovseg 11 0x5EF2) | **Differs:** after conceal, support and search, PC‑98 takes u's longest range and, when a unit of status < 3 is within it (0xA3), fires once (engage (−1, 1, −1)); it returns when that returns 0 or u was destroyed, before the closing conceal, reload, support (2). Plus Dash only conceals, supports and searches. `ai_behaviour_9(pc98=True)`, **emulated** 300 / 300 without a move (destination stubbed), the search stubbed, the shot faked |
 | Fire resolution, AI fire (PC‑98 ovseg 5 0x1781, 0x1D6D) | **Same rules**: interception before an always‑made hit roll, smoke, the 30‑level cut, warhead‑13 mines, kill credit, shot and hit counters, the player's interception prompt (0 = yes, then the weapon picker until it gives a slot ≤ 3). **Differs:** PC‑98 has no campaign flag, so the mine rules always apply; a reaction shot moves at −1 only with mode flag 0x80; the AI shot runs the reaction list with flag 1 and ignores its result; the damage (R22). **Emulated** 977 / 977 (`verify_pc98 fire`; 23 undefined cases skipped) |

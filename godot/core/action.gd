@@ -169,7 +169,9 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 					(w.unit_class(o) < 2 if aa else w.unit_class(o) >= 2)
 			if not skip:
 				if kind == 2 and not reaction:
-					blocked = Fire.intercept(w, rng, s, slot, o, choice, hooks)
+					blocked = Fire.intercept(w, rng, s, slot, o, choice, hooks,
+							(W.s8(w.ub(s, 9)) if AdvScripts.in_play(w, s) != 0 else -1) if win else -2,
+							rec.x if win else -1, w.pc98)   # (the record still at the last aim)
 				else:
 					blocked = 1
 					if reaction and anims and hooks.has_method("anim_flight"):
@@ -349,15 +351,17 @@ static func anim_shooter(w: Pd2World, rng: Pd2Random, hooks: Object, k: int, sx:
 
 ## 0x4149F0's interceptor target (rules.intercept_aim); rec_sx: the fire record's +6 when
 ## not s's own (the strike: -1).
-static func intercept_aim(w: Pd2World, s: int, t: int, rec_sx := -2) -> Vector2i:
+## pc98: a striker outside any group reads group -1, the end of unit 254's record
+## (TACTICS ovseg 5 0x1425; rules.intercept_aim).
+static func intercept_aim(w: Pd2World, s: int, t: int, rec_sx := -2, pc98 := false) -> Vector2i:
 	if (w.active(s) if rec_sx == -2 else rec_sx != -1):
 		return w.pos(s)
 	var g := Ai.unit_group(w, s)
-	if g < 0:
+	if g < 0 and not pc98:
 		w.fault = "intercept_aim: a striker outside any group"
 		return w.pos(t)
-	var gx := W.s8(Ai.gb(w, g, 22))
-	var gy := W.s8(Ai.gb(w, g, 23))
+	var gx := W.s8(Ai.gb(w, g, 22) if g >= 0 else w.mem8(Flight.GROUPS - 35 + 22))
+	var gy := W.s8(Ai.gb(w, g, 23) if g >= 0 else w.mem8(Flight.GROUPS - 35 + 23))
 	var fx := Flight.s16(w.ds16(0x50AD95))
 	var fy := Flight.s16(w.ds16(0x50AD97))
 	var d := shot_direction(fx, fy, gx, gy)
