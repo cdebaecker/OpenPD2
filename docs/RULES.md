@@ -4237,7 +4237,7 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
 - **Kept:** the grade counts groups 33–40 twice; the turned‑back flag is +0x42 + 2 g, so for groups 32
   and up it reads other flags; a group turned back keeps its old +0x1A (0x17C2 writes +0x19 twice).
 
-**Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 7,500 cases,
+**Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 3,900 cases,
 `verify_pc98_p12.py p2m1`; read in `notes/p2m1-reading.md`):
 - **The convoy.** Twenty trailers (units 40–59) and four escorts go to the ship (unit 67). The start puts
   them, by its turn 1–6, on the places of DS:0x940A; from turn 4 the ship is already on its way (gone at 6).
@@ -4254,6 +4254,40 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
   crew is lost 60 times in 100, one left on the map 50 in 100.
 - **Kept:** the charge's mark goes to the bridge's last flag + 2, the next bridge's first (bit 6, which
   nothing reads).
+
+**Part 2, mission 2** (TACTICS2 ovseg 24; `rules.p2m2_*`, `core/adv_part2.gd`; emulated 2,600 cases,
+`verify_pc98_p12.py p2m2`; read in `notes/p2m2-reading.md`):
+- **The charges.** Five sites on the west dam, five on the east one (DS:0x96B4). The start lays them by the
+  hour less 0x30: 2 to 6 on sites drawn at random for the hours 0–5, all ten after. Each turn one of units
+  40–47, 50–57 … 90–97 on a free site lays one more (one turn's fuse).
+- **Defusing.** The command costs 10 AP to look, and 10 more to defuse the charge under the unit.
+- **A charge going off** sets off the others of its dam; the dam breaks and its units are lost. Groups 23–28
+  are sent on, once for each dam.
+- **The flood** rises in three steps, one every four turns (every two with a dam gone).
+- **The ends.** 0x83 once more than 46 of the 48 are destroyed or broken with a squad alive: the achievement
+  100 %, or 50 % with a dam gone. 0x82 with both dams gone, or nobody of the player's on the map. At 0x82 the
+  crew of a unit destroyed or on the map is lost 85 times in 100, of one off it 75; at 0x83 of one destroyed 20.
+- **Kept:** the 48 units' own places count though they are destroyed (a wreck lays charges); the east dam is
+  drawn twice; a site's other charges are told from the first by the entry's number, not the site's.
+- **Dead code:** the two ladders (sites 11, 12) can be blown up, but nothing ever lays a charge there.
+
+**Part 2, mission 3** (TACTICS2 ovseg 25; `rules.p2m3_*`, `core/adv_part2.gd`; emulated 3,600 cases,
+`verify_pc98_p12.py p2m3`; read in `notes/p2m3-reading.md`):
+- **The stores.** Ten (DS:0x9700), six of them with machines to take (groups 23–31). The command, 20 AP,
+  tells how many are left in the one under the unit.
+- **The trucks** (units 189–202), in three convoys (groups 42–44). One that reaches its store with machines
+  left is given up there, and the store's group gets its hour. A truck whose store is empty goes to (70, 52).
+- **Taken away.** Machines (units 40–109) on the map's east or south edge leave and are counted; the count is
+  told each turn.
+- **Charges.** One in any of the ten stores. The blast takes the store down: the machines not yet manned are
+  out of it; its trucks lose their orders, or are lost if not on duty.
+- **The retreat.** Once no store group is still waiting alive, or exactly nine of the fourteen trucks are
+  gone: all go home, and the edges let everyone out.
+- **The ends.** Nothing of the enemy's left (or, in the retreat, none on the map), or the relief (groups
+  60–62) at (10, 6): 0x83 with 35 machines taken or fewer, else 0x82; the achievement 100 − taken × 100 / 70.
+  Nobody of the player's on the map: 0x82. A destroyed unit's crew is lost 85 times in 100 at 0x82, 10 at 0x83.
+- **Kept:** the count can pass nine trucks without the retreat; without the relief the last radio talk calls
+  the second squad by the third's sign; the south edge takes units not on duty, the east edge does not.
 
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's

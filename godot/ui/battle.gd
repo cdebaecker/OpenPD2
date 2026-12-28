@@ -867,7 +867,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 3, "adv2": 1, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 3, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -2773,8 +2773,8 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 			battle.call_deferred("radar_close", win)
 
 	func line(msg: int) -> void:
-		if battle != null:
-			battle.call_deferred("note_box", battle.msg(msg))
+		if battle != null:                         # (2-3's two addresses: a text of the program's)
+			battle.call_deferred("note_box", "scenario error" if msg > 0x9000 else battle.msg(msg))
 
 	func line2(msg: int, args := []) -> void:
 		if battle != null:
@@ -2801,7 +2801,9 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		if labels == 2:
 			return int(battle.ask_order(_text(msg, args),
 					[GameData.adv_area_text(c, "p1m3.yield"), GameData.adv_area_text(c, "p1m3.fight")], 14))
-		var l := [GameData.adv_area_text(c, "agreed") if labels == 0 else GameData.exe_text(c, 0x510454),
+		var l := [GameData.adv_area_text(c, "agreed") if labels == 0
+				else GameData.adv_area_text(c, "p2m2.defuse") if labels == 3
+				else GameData.adv_area_text(c, "p2m3.set") if labels == 4 else GameData.exe_text(c, 0x510454),
 				GameData.exe_text(c, 0x51045C)]
 		return int(battle.ask_order(_text(msg, args), l, 4))
 
@@ -2897,6 +2899,9 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 	func redraw_hex(_x: int, _y: int) -> void:
 		if battle != null:
 			battle.adv_show()
+
+	func patch_hex(_x: int, _y: int) -> void:     # (a flood is 1,000 hexes: the view's redraw shows them)
+		pass
 
 	func map_redraw() -> void:
 		if battle != null:

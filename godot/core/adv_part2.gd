@@ -413,6 +413,561 @@ static func p2m1_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
 	return 0
 
 
+# --- mission 2 (TACTICS2 ovseg 24; rules.p2m2_*) --------------------------------------
+## Two dams: the enemy (units 40-47, 50-57 .. 90-97) lays charges on their ten sites; defuse them
+## until it is worn down; each dam gone quickens the flood. The DS block: tools/rules.py.
+
+const P2M2_SITES := 0x96B4
+const P2M2_FUSES := [[0x1E], [0x19], [0x14, 0x1E], [0xF, 0x19], [0xA, 0x14, 0x1E], [0xA, 0xF, 0x19]]
+
+
+## the site the unit stands on (12: none)
+static func _p2m2_site(w: Pd2World, u: int) -> int:
+	var at := AdvPart1.pos(w, u)
+	for i in 12:
+		if xy(w, P2M2_SITES, i) == at:
+			return i
+	return 12
+
+
+## 0xE0D: AdvScripts.map_patch without its exception for unit 67
+static func p2m2_patch(w: Pd2World, hooks: AdvScripts.Hooks, file: int, destroy: int) -> void:
+	if w.fault == "":
+		AdvScripts.map_patch(w, hooks, file, 0, destroy, -1)
+
+
+static func p2m2_menu(_w: Pd2World, _u: int) -> Variant:
+	return [1, 0, null]
+
+
+## 0x18: 10 AP to look; on a site with a charge, 10 more to defuse it
+static func p2m2_command(w: Pd2World, _rng: Pd2Random, u: int, hooks: AdvScripts.Hooks) -> int:
+	if w.sb(u, 0xE) < 10:
+		hooks.line(0x1E)
+		return 0
+	w.setb(u, 0xE, w.ub(u, 0xE) - 10 & 0xFF)
+	var i := _p2m2_site(w, u)
+	if i >= 10:
+		hooks.message(0xB8)
+	elif low(w, 0x51 + 2 * i) != 1:
+		hooks.message(0xAC)
+	elif hooks.agree(0xA8, [], 3):
+		hooks.line2(0xAB)
+	elif w.sb(u, 0xE) < 10:
+		hooks.line(0xAA)
+	else:
+		hooks.message(0xA9)
+		set_low(w, 0x51 + 2 * i, 0)
+		for e in 15:
+			if w.bombs[4 * e] != 0xFF and Pd2World.s8(w.bombs[4 * e + 3]) == i + 1:
+				w.bombs[4 * e] = 0xFF
+				break
+		w.setb(u, 0xE, w.ub(u, 0xE) - 10 & 0xFF)
+	return 0
+
+
+## groups 23-28's units: their order, no target
+static func _p2m2_onward(w: Pd2World, order: int) -> void:
+	for g in range(23, 29):
+		for k in AdvPart1.members(w, g):
+			w.setb(k, 4, (w.ub(k, 4) & 0xF0) | order)
+			w.setb(k, 7, 0)
+			w.setb(k, 8, 0)
+
+
+static func _p2m2_dams(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	if low(w, 0x51) == 2:
+		p2m2_patch(w, hooks, 0x13, 0)
+	elif low(w, 0x5B) == 2:
+		p2m2_patch(w, hooks, 0x14, 0)
+
+
+static func _p2m2_ladders(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	if low(w, 0x65) == 2:
+		p2m2_patch(w, hooks, 0x19, 0)
+	if low(w, 0x67) == 2:
+		p2m2_patch(w, hooks, 0x1A, 0)
+
+
+static func _p2m2_charge(w: Pd2World, e: int, p: Vector2i, turns: int, s: int) -> void:
+	w.bombs[4 * e] = p.x & 0xFF
+	w.bombs[4 * e + 1] = p.y & 0xFF
+	w.bombs[4 * e + 2] = turns
+	w.bombs[4 * e + 3] = s
+
+
+## the enemy's units of the ten teams of eight
+static func _p2m2_foes() -> Array:
+	return range(40, 98).filter(func(k: int) -> bool: return k % 10 < 8)
+
+
+static func _p2m2_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	w.mission_turn = w.mission_turn + 1 & 0xFFFF
+	var west := low(w, 0x51) == 2
+	var east := low(w, 0x5B) == 2
+	if west and not w.ds8(A + 0x7E) & 0x40:
+		_p2m2_onward(w, 1)
+		flip(w, 0x7E)
+	if east and not w.ds8(A + 0x82) & 0x40:
+		_p2m2_onward(w, 0)
+		flip(w, 0x82)
+	if not (west and east):
+		for k in _p2m2_foes():                 # (a destroyed one still on its hex too: kept)
+			var i := _p2m2_site(w, k)
+			if i < 10 and low(w, 0x51 + 2 * i) == 0:
+				set_low(w, 0x51 + 2 * i, 1)
+				_p2m2_charge(w, i, AdvPart1.pos(w, k), 1, i + 1)
+	var step := five(w, 0x86)
+	if step != 3:
+		var f := w.ds8(A + 0x87)
+		var left := (f >> 4) - 1 & 0xF
+		w.set_ds8(A + 0x87, (f & 0xF) | left << 4)
+		if left == 0:
+			p2m2_patch(w, hooks, step + 0x15, 0)
+			_p2m2_dams(w, hooks)
+			if not west and east:              # (drawn twice: kept)
+				p2m2_patch(w, hooks, 0x14, 0)
+			_p2m2_ladders(w, hooks)
+			w.set_ds8(A + 0x87, (f & 0xF) * 0x11)
+			set_five(w, 0x86, step + 1)
+	if w.fault == "":
+		AdvScripts._flight_turn(w, rng, hooks)
+
+
+## 0xB40: the crews lost: 0x82, of a unit destroyed or on the map 85 in 100, else 75; another
+## code, of a unit destroyed 20
+static func _p2m2_end(w: Pd2World, rng: Pd2Random, code: int) -> int:
+	w.set_ds8(A + 0xF2, code)
+	for k in 254:
+		if w.ub(k, 0x36) or w.ub(k, 0) & 0xC != 0xC:
+			continue
+		var dead := not w.ub(k, 0xD) or w.ub(k, 0) & 1 != 0
+		if code == 0x82:
+			if rng.r16(100) < (0x55 if dead or w.ub(k, 9) != 0xFF else 0x4B):
+				lost(w, k)
+		elif dead and rng.r16(100) < 0x14:
+			lost(w, k)
+	return 0
+
+
+## 0xC21: two charges a fuse, on free sites drawn at random, the last fuse first
+static func _p2m2_plant(w: Pd2World, rng: Pd2Random, fuses: Array) -> void:
+	for d in range(2 * fuses.size(), 0, -1):
+		if range(1, 11).all(func(s: int) -> bool: return low(w, 0x4F + 2 * s) != 0):
+			w.fault = "0xC21: no free site, the program draws for ever"
+			return
+		var v := rng.r16(10) + 1
+		while low(w, 0x4F + 2 * v) != 0:
+			v = rng.r16(10) + 1
+		set_low(w, 0x4F + 2 * v, 1)
+		_p2m2_charge(w, v, xy(w, P2M2_SITES, v - 1), int(fuses[(d - 1) / 2]) / 5, v)
+
+
+## 0x779: the approach flown; the charges laid and the flood so far, by the hour less 0x30
+static func _p2m2_start(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	AdvScripts.group_scan_pc98(w)
+	AdvScripts._speech_window(w, rng, hooks, 2)
+	var t := w.start_time + w.mission_turn - 0x30 & 0xFFFF
+	if t < P2M2_FUSES.size():
+		_p2m2_plant(w, rng, P2M2_FUSES[t])
+	else:
+		for v in range(1, 11):                 # 0xD8E
+			set_low(w, 0x4F + 2 * v, 1)
+			_p2m2_charge(w, v, xy(w, P2M2_SITES, v - 1), 2 if v < 8 else 3, v)
+	var step := mini(t / 4, 3)
+	if step:
+		p2m2_patch(w, hooks, 0x14 + step, 0)
+		set_five(w, 0x86, step)
+	if step < 3:
+		w.set_ds8(A + 0x87, 4 | 4 - (t & 3) << 4)
+	AdvPart1._orb(w, 0x4E, 1)
+
+
+## more than 46 of the teams' units destroyed, or with a part of +1 bits 2-3 or 4-5 broken
+static func _p2m2_beaten(w: Pd2World) -> bool:
+	return _p2m2_foes().filter(func(k: int) -> bool:
+		return w.ub(k, 0) & 0xC == 0xC and (not w.ub(k, 0xD) or w.ub(k, 0) & 1
+				or w.ub(k, 1) >> 2 & 3 == 2 or w.ub(k, 1) >> 4 & 3 == 2)).size() > 0x2E
+
+
+static func p2m2_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	if stage == 0:
+		_p2m2_stage0(w, rng, hooks)
+	elif stage == 1:
+		if w.ds8(A + 0x4E) & 1:
+			if AdvScripts.players_on_map(w) == 0:
+				return _p2m2_end(w, rng, 0x82)
+			if _p2m2_beaten(w):
+				for g in [0, 2, 4]:
+					if not Flight.group_alive(w, g):
+						continue
+					var sign := [["sign", AdvPart1.G(w, g, 1)]]
+					hooks.talk(0x15, 0xA)
+					hooks.text(0xAE, 0xA, sign)
+					hooks.talk(AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g)), 0x2B, 0)
+					hooks.text(0xAF, 0x2B, sign)
+					hooks.text(0xB0, 0xA)
+					hooks.text(0xB1, 0x2B)
+					hooks.wait()
+					var blown := range(10).any(func(i: int) -> bool: return low(w, 0x51 + 2 * i) == 2)
+					hooks.message(0xB7, [["num", 0x32 if blown else 0x64]])
+					return _p2m2_end(w, rng, 0x83)
+		if low(w, 0x51) == 2 and low(w, 0x5B) == 2:
+			hooks.talk(0x11, 0xA)
+			hooks.text(0xB2, 0xA)
+			hooks.wait()
+			return _p2m2_end(w, rng, 0x82)
+	if w.fault == "" and not w.ds8(A + 0x4E) & 1:
+		_p2m2_start(w, rng, hooks)
+	return 0
+
+
+static func p2m2_over(w: Pd2World, rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
+	return _p2m2_end(w, rng, 0x82)
+
+
+static func p2m2_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	var step := five(w, 0x86)
+	if step:
+		p2m2_patch(w, hooks, step + 0x14, 0)
+	_p2m2_dams(w, hooks)
+	_p2m2_ladders(w, hooks)
+	return 0
+
+
+static func _p2m2_bang(w: Pd2World, hooks: AdvScripts.Hooks, e: int) -> void:
+	hooks.refresh()
+	AdvScripts.explosion(w, hooks, Pd2World.s8(w.bombs[4 * e]), Pd2World.s8(w.bombs[4 * e + 1]))
+	w.bombs[4 * e] = 0xFF
+
+
+## 0x957: a dam's charge: its others go off, the dam breaks, the flood quickens; a ladder's
+static func p2m2_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
+	var s := Pd2World.s8(w.bombs[4 * i + 3]) - 1
+	if s >= 0 and s < 10:
+		var west := s < 5
+		hooks.scroll(0x1C if west else 0x23, 0xE)
+		for v in range(1, 6) if west else range(6, 11):
+			set_low(w, 0x4F + 2 * v, 2)
+			for e in 15:                       # (the entry's own number is set against the site's: kept)
+				if Pd2World.s8(w.bombs[4 * e + 3]) == v and i != v and w.bombs[4 * e] != 0xFF:
+					_p2m2_bang(w, hooks, e)
+		p2m2_patch(w, hooks, 0x13 if west else 0x14, 1)
+		set_low(w, 0x87, 2)
+	elif s == 10 or s == 11:
+		set_low(w, 0x51 + 2 * s, 2)
+		for e in 15:
+			if w.bombs[4 * e + 3] == s + 1:
+				if w.bombs[4 * e] == 0xFF:
+					w.fault = "0xF97: an explosion at (-1, y)"
+					return 0
+				_p2m2_bang(w, hooks, e)
+		p2m2_patch(w, hooks, 0x19 if s == 10 else 0x1A, 1)
+	return 0
+
+
+# --- mission 3 (TACTICS2 ovseg 25; rules.p2m3_*) --------------------------------------
+## The enemy's trucks (units 189-202) come to six stores and its crews take the machines there out by
+## the map's south-east; blow the stores up or hold until relieved. The DS block: tools/rules.py.
+
+const P2M3_SITES := 0x9700
+const P2M3_STORES := [[0x17, 1, [0xBD]], [0x18, 2, [0xBE, 0xC3]], [0x1A, 3, [0xBF, 0xC4, 0xC8]],   # first group,
+		[0x1D, 1, [0xC5]], [0x1E, 1, [0xC9]], [0x1F, 1, [0xCA]]]                                      # groups, trucks
+const P2M3_SENDS := {42: [[0xBD, 0x17, 0], [0xBE, 0x18, 1], [0xBF, 0x1A, 2]],
+		43: [[0xC3, 0x19, 1], [0xC4, 0x1B, 2], [0xC5, 0x1D, 3]],
+		44: [[0xC8, 0x1C, 2], [0xC9, 0x1E, 4], [0xCA, 0x1F, 5]]}
+
+
+## 0x125B: the count of machines taken, n added
+static func p2m3_taken(w: Pd2World, n := 0) -> int:
+	var lo := w.ds8(A + 0x8C)
+	var hi := w.ds8(A + 0x8D)
+	var v := (hi >> 4 << 5) + (lo >> 1 & 0x1F) + n
+	w.set_ds8(A + 0x8D, (hi & 0xF) | (v >> 5 & 0xF) << 4)
+	w.set_ds8(A + 0x8C, (lo & 0xC1) | (v & 0x1F) << 1)
+	return v
+
+
+static func _p2m3_score(w: Pd2World) -> int:
+	return 100 - Pd2World.s16(p2m3_taken(w) * 100) / 70
+
+
+## the site the unit stands on (10: none)
+static func _p2m3_site(w: Pd2World, u: int) -> int:
+	var at := AdvPart1.pos(w, u)
+	for i in 10:
+		if xy(w, P2M3_SITES, i) == at:
+			return i
+	return 10
+
+
+static func p2m3_menu(_w: Pd2World, _u: int) -> Variant:
+	return [1, 0, null]
+
+
+## 0x18: 20 AP: the machines of the store under the unit
+static func p2m3_command(w: Pd2World, _rng: Pd2Random, u: int, hooks: AdvScripts.Hooks) -> int:
+	if w.sb(u, 0xE) <= 0x13:
+		hooks.line(0x1E)
+		return 0
+	var i := _p2m3_site(w, u)
+	if i == 10:
+		hooks.message(0xB1)
+	else:
+		var n := 0
+		if i < 6:
+			for j in P2M3_STORES[i][1]:
+				n += Flight.group_alive(w, P2M3_STORES[i][0] + j)
+		if n:
+			hooks.message(0xAF, [["num", n]])
+		else:
+			hooks.message(0xB0)
+	w.setb(u, 0xE, w.ub(u, 0xE) - 20 & 0xFF)
+	return 0
+
+
+## 0x1178: truck k on store i with its group g's crews alive: given up, the group's clock started
+static func _p2m3_arrive(w: Pd2World, k: int, i: int, g: int, hooks: AdvScripts.Hooks) -> void:
+	var p := xy(w, P2M3_SITES, i)
+	if AdvScripts.occ(w, p.x, p.y) != k or not Flight.group_alive(w, g):
+		return
+	AdvPart1.setG(w, g, 0x1D, w.mission_turn & 0xFF)
+	AdvPart1.setG(w, g, 0x1E, w.mission_turn >> 8 & 0xFF)
+	hooks.scroll(p.x, p.y)
+	hooks.refresh()
+	AdvScripts.explosion(w, hooks, p.x, p.y)
+	Action.destroy_pc98(w, k)
+	hooks.redraw_hex(p.x, p.y)
+	hooks.message(0xA6)
+
+
+static func _p2m3_leaves(w: Pd2World, k: int, x: int, y: int, hooks: AdvScripts.Hooks) -> void:
+	if k >= 0x28 and k <= 0x6D:
+		p2m3_taken(w, 1)
+	Action.take_off_map_pc98(w, k)
+	hooks.redraw_hex(x, y)
+
+
+## the computer's units on the east and south edges leave, the machines (40-109) counted; in the
+## retreat all of them but 150-164 and 225-244
+static func _p2m3_edge(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	var flee := w.ds8(A + 0x7E) & 0x40 != 0
+	for i in 0x47:
+		for east in [true, false]:
+			var x: int = 0x46 - i % 2 if east else i
+			var y: int = i if east else 0x46
+			var k := AdvScripts.occ(w, x, y)
+			if k == -1:
+				continue
+			if flee:
+				if w.sb(k, 0x36) < 3 or k >= 0x96 and k <= 0xA4 or k >= 0xE1 and k <= 0xF4:
+					continue
+				if east and not w.ub(k, 0) & 8:   # (the east edge's only: kept)
+					continue
+			elif k < 0x28 or k > 0x6D:
+				continue
+			_p2m3_leaves(w, k, x, y, hooks)
+
+
+## 0x12AB: truck k sent to the store while its group is alive, else away
+static func _p2m3_send(w: Pd2World, k: int, g: int, p: Vector2i) -> void:
+	if w.ub(k, 0) & 1 or w.ub(k, 9) == 0xFF:
+		return
+	if not Flight.group_alive(w, g):
+		p = Vector2i(0x46, 0x34)
+	w.setb(k, 7, p.x & 0xFF)
+	w.setb(k, 8, p.y & 0xFF)
+
+
+## 0xF24: the crews of the units destroyed: lost 85 in 100 at 0x82, else 10
+static func _p2m3_end(w: Pd2World, rng: Pd2Random, code: int) -> int:
+	w.set_ds8(A + 0xF2, code)
+	for k in 254:
+		if not w.ub(k, 0x36) and w.ub(k, 0) & 0xC == 0xC and (not w.ub(k, 0xD) or w.ub(k, 0) & 1):
+			if rng.r16(100) < (0x55 if code == 0x82 else 10):
+				lost(w, k)
+	return 0
+
+
+## 0x138C: nothing of the enemy's left; 0x61E (relief): groups 60-62 at (10, 6). Won with 35
+## machines taken or fewer
+static func _p2m3_over(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, relief: bool) -> int:
+	var won := p2m3_taken(w) <= 0x23
+	if won or relief:
+		var g := AdvScripts.first_alive(w)
+		var a := 0x1B if relief else 0xA          # (the relief's window, the squad's)
+		var b := 0xA if relief else 0x2B
+		if g == -1:
+			hooks.line(0x973A if relief else 0x9753)
+		if g != -1 or not relief:
+			g = maxi(g, 0)
+			# (not halved without the relief: the second squad gets the third's sign; kept)
+			var sign := [["sign", g / 2 if relief else g]]
+			hooks.talk(0x11, a, 0)
+			if relief:
+				hooks.talk(0x10, a, 1)
+			hooks.text(0xA9, a, sign)
+			hooks.talk(AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g)), b, 0)
+			hooks.text(0xAA, b, sign)
+			if relief:
+				hooks.text(0xAB, a, sign)
+			else:
+				hooks.text(0xAD, a)
+			hooks.text(0xAC, b)
+		hooks.wait()
+	if won:
+		hooks.message(0xB3, [["num", _p2m3_score(w)]])
+	return _p2m3_end(w, rng, 0x83 if won else 0x82)
+
+
+## a machine still to come, or in play on the map
+static func _p2m3_there(w: Pd2World, k: int) -> bool:
+	return w.ub(k, 0) & 0xC != 0xC or not w.ub(k, 0) & 1 and w.ub(k, 0xD) != 0 and w.ub(k, 9) != 0xFF
+
+
+static func _p2m3_any_left(w: Pd2World) -> bool:
+	for y in range(1, 0x46):
+		for x in range(1, 0x45):
+			var k := AdvScripts.occ(w, x, y)
+			if k >= 0x28 and k <= 0x6D or k >= 0xA9 and k <= 0xDA:
+				return true
+	return false
+
+
+## (null: the turn goes on)
+static func _p2m3_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> Variant:
+	w.mission_turn = w.mission_turn + 1 & 0xFFFF
+	for i in 6:
+		var s: Array = P2M3_STORES[i]
+		for j in s[1]:
+			_p2m3_arrive(w, s[2][j], i, s[0] + j, hooks)
+	_p2m3_edge(w, hooks)
+	for g in P2M3_SENDS:
+		if AdvPart1.G(w, g, 2) & 0x30 == 0x20:
+			for t in P2M3_SENDS[g]:
+				_p2m3_send(w, t[0], t[1], xy(w, P2M3_SITES, t[2]))
+	var there := range(0x17, 0x20).any(func(g: int) -> bool:
+		return AdvPart1.members(w, g).any(func(k: int) -> bool: return _p2m3_there(w, k)))
+	if not there or w.ds8(A + 0x7E) & 0x40 and not _p2m3_any_left(w):
+		return _p2m3_over(w, rng, hooks, false)
+	if AdvScripts.players_on_map(w) and [60, 61, 62].any(func(g: int) -> bool:
+			return AdvPart1.G(w, g, 0x16) == 10 and AdvPart1.G(w, g, 0x17) == 6):
+		return _p2m3_over(w, rng, hooks, true)
+	hooks.message(0xA1, [["num", p2m3_taken(w)]])
+	for k in range(0xBD, 0xCB):
+		var p := AdvPart1.pos(w, k)
+		if p.x - int(p.y % 2 == 0) == 0x45 and w.ub(k, 0) & 8:
+			Action.take_off_map_pc98(w, k)
+			hooks.redraw_hex(p.x, p.y)
+	if w.fault == "":
+		AdvScripts._flight_turn(w, rng, hooks)
+	return null
+
+
+## the trucks and machines sent away (order 0), the retreat's bit turned over
+static func _p2m3_retreat(w: Pd2World, last: int) -> void:
+	for k in range(0x28, 0x96) + range(0xA9, last):
+		w.setb(k, 4, w.ub(k, 4) & 0xF0)
+		w.setb(k, 7, 0)
+		w.setb(k, 8, 0)
+	w.set_ds8(A + 0xF1, 1)
+	flip(w, 0x7E)
+
+
+## the group's members not yet come (+0 bit 3 clear) leave it
+static func _p2m3_free(w: Pd2World, g: int) -> void:
+	for i in 16:
+		var k := AdvPart1.G(w, g, 6 + i)
+		if k != 0xFF and not w.ub(k, 0) & 8:
+			Action.group_drop_pc98(w, g, k)
+
+
+static func _p2m3_stage1(w: Pd2World) -> void:
+	if not w.ds8(A + 0x7E) & 0x40 and not range(0x17, 0x20).any(func(g: int) -> bool:
+			return AdvPart1.G(w, g, 2) & 0x30 == 0 and Flight.group_alive(w, g) > 0):
+		_p2m3_retreat(w, 0xDA)
+		for g in range(0x27, 0x2D):
+			_p2m3_free(w, g)
+	var dead := range(0xBD, 0xCB).filter(func(k: int) -> bool: return not w.ub(k, 0xD) or w.ub(k, 0) & 1 != 0)
+	if dead.size() == 9 and not w.ds8(A + 0x7E) & 0x40:
+		_p2m3_retreat(w, 0xDB)
+
+
+static func p2m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	if stage == 0:
+		var r: Variant = _p2m3_stage0(w, rng, hooks)
+		if r != null:
+			return r
+	elif stage == 1:
+		_p2m3_stage1(w)
+	if w.fault != "":
+		return 0
+	if w.ds8(A + 0x4E) & 1:
+		if AdvScripts.players_on_map(w) == 0:
+			return _p2m3_end(w, rng, 0x82)
+	else:
+		AdvScripts.group_scan_pc98(w)
+		AdvScripts._speech_window(w, rng, hooks, 3)
+		AdvPart1._orb(w, 0x4E, 1)
+	return 0
+
+
+## 0xA75: of 100 crews, 85 of a unit destroyed or off the map lost, 65 of the others
+static func p2m3_over(w: Pd2World, rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
+	w.set_ds8(A + 0xF2, 0x82)
+	for k in 254:
+		if w.ub(k, 0x36) or w.ub(k, 0) & 0xC != 0xC:
+			continue
+		if rng.r16(100) < (0x55 if not w.ub(k, 0xD) or w.ub(k, 0) & 1 or w.ub(k, 9) == 0xFF else 0x41):
+			lost(w, k)
+	return 0
+
+
+## 0xAF6: a charge in the store under the unit
+static func p2m3_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks) -> int:
+	var i := _p2m3_site(w, u)
+	if i == 10 or low(w, 0x51 + 2 * i):
+		return -1
+	if AdvScripts.bomb_on(w, i + 1):
+		hooks.line2(0xA5)
+		return -2
+	if hooks.agree(0xA2, [], 4):
+		hooks.line2(0xA3)
+		return -2
+	return i + 1
+
+
+static func p2m3_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	for i in 10:
+		if low(w, 0x51 + 2 * i) == 2:
+			p2m2_patch(w, hooks, i + 0x1B, 0)
+	return 0
+
+
+## 0xBDF: a store blown up: its machines leave their groups; each of its trucks on duty loses its
+## orders, else is destroyed
+static func p2m3_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
+	var s := Pd2World.s8(w.bombs[4 * i + 3]) - 1
+	if s < 0 or s > 9:
+		return 0
+	var p := xy(w, P2M3_SITES, s)
+	hooks.scroll(p.x, p.y)
+	set_low(w, 0x51 + 2 * s, 2)
+	p2m2_patch(w, hooks, s + 0x1B, 1)
+	if s < 6:
+		var t: Array = P2M3_STORES[s]
+		for j in t[1]:
+			_p2m3_free(w, t[0] + j)
+		for k in t[2]:
+			if w.ub(k, 0) & 8:
+				w.setb(k, 4, w.ub(k, 4) & 0xF0)
+				w.setb(k, 7, 0)
+				w.setb(k, 8, 0)
+			else:
+				Action.destroy_pc98(w, k)
+	return 0
+
+
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScripts.Hooks, arg := 0) -> Variant:
@@ -420,25 +975,41 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 		"speech":
 			match m:
 				1: return p2m1_speech(w, rng, hooks)
+				2: return AdvScripts._flight_turn(w, rng, hooks)
+				3: return AdvScripts._flight_turn(w, rng, hooks)
 		"menu":
 			match m:
 				1: return p2m1_menu(w, arg)
+				2: return p2m2_menu(w, arg)
+				3: return p2m3_menu(w, arg)
 		"command":
 			match m:
 				1: return p2m1_command(w, rng, arg, hooks)
+				2: return p2m2_command(w, rng, arg, hooks)
+				3: return p2m3_command(w, rng, arg, hooks)
 		"turn":
 			match m:
 				1: return p2m1_turn(w, rng, arg, hooks)
+				2: return p2m2_turn(w, rng, arg, hooks)
+				3: return p2m3_turn(w, rng, arg, hooks)
 		"over":
 			match m:
 				1: return p2m1_over(w, rng, hooks)
+				2: return p2m2_over(w, rng, hooks)
+				3: return p2m3_over(w, rng, hooks)
 		"place":
 			match m:
 				1: return p2m1_place(w, arg, hooks, rng)
+				2: return -1
+				3: return p2m3_place(w, arg, hooks)
 		"redo":
 			match m:
 				1: return p2m1_redo(w, hooks)
+				2: return p2m2_redo(w, hooks)
+				3: return p2m3_redo(w, hooks)
 		"blast":
 			match m:
 				1: return p2m1_blast(w, arg, hooks)
+				2: return p2m2_blast(w, arg, hooks)
+				3: return p2m3_blast(w, arg, hooks)
 	return 0

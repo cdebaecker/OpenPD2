@@ -2,7 +2,9 @@ extends SceneTree
 ## Advanced part 2's scripts (AdvPart2) in the battle scene, through its windows' hooks
 ## (battle.AdvMissionHooks; auto_react: nothing waits): 2-1's start (the trailers set down, the
 ## ship on its way by the turn), a trailer searched, a bridge charged and blown up, the alarm,
-## the unit that leaves by the west edge, the ends. Prints what was said; fails on a fault.
+## the unit that leaves by the west edge, the ends; 2-2's charges laid by the hour, one defused,
+## the flood's step, a dam blown up, the enemy worn down; 2-3's stores searched, charged and blown
+## up, a truck's arrival, the machines taken, the ends. Prints what was said; fails on a fault.
 ## godot [--headless] --path engine/godot -s tests/adv_part2_scene.gd [-- folder for pictures]
 
 var ok := true
@@ -83,12 +85,146 @@ func _init() -> void:
 	await search(tw, hk, rng)
 	await bridge(tw, hk, rng)
 	await leave(tw, hk, rng)
+	said(tw)
+	b.queue_free()
+	await process_frame
+	tw = await begin(gd, 2)
+	await dams(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
+	said(tw)
+	b.queue_free()
+	await process_frame
+	tw = await begin(gd, 3)
+	await stores(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
+	said(tw)
+	print("adv_part2_scene ", "ok" if ok else "FAILED")
+	quit(0 if ok else 1)
+
+
+func said(tw: Pd2World) -> void:
 	for t in lines:
 		if t.contains("%d") or t.contains("%s"):
 			want(false, "a text's argument left out: " + t)
 	print("adv_part2_scene: said %s" % ["\n    ".join(lines)])
-	print("adv_part2_scene ", "ok" if ok and tw.fault == "" else "FAILED")
-	quit(0 if ok else 1)
+	want(tw.fault == "", "no fault '%s'" % tw.fault)
+
+
+func dams(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	want(b.adv_tactics_hooks.m == 2, "mission script %d" % b.adv_tactics_hooks.m)
+	for k in 254:                           # (nobody but the player's unit 0 in the way)
+		AdvPart1.put(tw, k, 0xFF, 0xFF)
+	AdvPart1.setG(tw, 0, 3, 0)              # (landed: its carrier group is empty here)
+	AdvPart1.setG(tw, 0, 2, 0x21)
+	for k in [0, 8, 9]:
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		tw.setb(k, 0x36, 0)
+	for i in 12:
+		tw.ds[0x51 + 2 * i] = 0
+	tw.ds[0x86] = 0
+	tw.ds[0x4E] &= 0xFE
+	tw.mission_turn = 1
+	tw.start_time = 0x30 + 6                # (0x37: seven o'clock, the flood's first step)
+	AdvScripts.run(tw, rng, 2, "turn", hk, 2)
+	var laid := range(10).filter(func(i: int) -> bool: return AdvPart2.low(tw, 0x51 + 2 * i) == 1)
+	want(tw.ds[0x4E] & 1 == 1 and laid.size() == 10 and AdvPart2.five(tw, 0x86) == 1, "the start: %d charges, step %d" % [laid.size(), AdvPart2.five(tw, 0x86)])
+	var l: String = b.adv_mission_entry(2, AdvScripts.run(tw, rng, 2, "menu", hk, 0))
+	want(l.contains("10AP"), "the menu's '%s'" % l)
+	var site := AdvPart2.xy(tw, AdvPart2.P2M2_SITES, 0)
+	AdvPart1.put(tw, 0, site.x, site.y)
+	Mission.rebuild_occupancy(tw)
+	tw.setb(0, 0xE, 50)
+	b.scripted = [0]
+	AdvScripts.run(tw, rng, 2, "command", hk, 0)
+	b.scripted = []
+	want(tw.ub(0, 0xE) == 30 and AdvPart2.low(tw, 0x51) == 0 and tw.bombs[4] == 0xFF, "the first charge defused, %d AP left" % tw.ub(0, 0xE))
+	AdvPart1.put(tw, 0, 40, 40)
+	AdvPart1.put(tw, 40, site.x, site.y)
+	tw.setb(40, 0, 0xC)
+	Mission.rebuild_occupancy(tw)
+	for i in 4:
+		AdvScripts.run(tw, rng, 2, "turn", hk, 0)
+	want(AdvPart2.five(tw, 0x86) == 2 and AdvPart2.low(tw, 0x51) == 1 and tw.bombs[3] == 1, "a charge laid again, the flood's step %d" % AdvPart2.five(tw, 0x86))
+	await picture("dam", site)
+	var before := tw.T.duplicate()
+	AdvScripts.run(tw, rng, 2, "blast", hk, 0)
+	await picture("dam_gone", site)
+	want(tw.T != before and range(5).all(func(i: int) -> bool: return AdvPart2.low(tw, 0x51 + 2 * i) == 2) and AdvPart2.low(tw, 0x87) == 2, "the west dam gone")
+	AdvScripts.run(tw, rng, 2, "redo", hk)
+	for k in range(40, 98):
+		tw.setb(k, 0, 0xD)
+		tw.setb(k, 0xD, 0)
+	AdvPart1.setG(tw, 0, 0x21, 0x70)
+	AdvScripts.run(tw, rng, 2, "turn", hk, 1)
+	want(tw.ds[0xF2] == 0x83, "the enemy worn down: the end's code 0x%X" % tw.ds[0xF2])
+	AdvScripts.run(tw, rng, 2, "over", hk)
+	want(tw.ds[0xF2] == 0x82, "the squad lost: 0x%X" % tw.ds[0xF2])
+
+
+func stores(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	want(b.adv_tactics_hooks.m == 3, "mission script %d" % b.adv_tactics_hooks.m)
+	for k in range(0, 254):                 # (the stores' machines and the trucks stay)
+		if k < 40:
+			AdvPart1.put(tw, k, 0xFF, 0xFF)
+	AdvPart1.setG(tw, 0, 3, 0)              # (landed: its carrier group is empty here)
+	AdvPart1.setG(tw, 0, 2, 0x21)
+	AdvPart1.setG(tw, 0, 0x21, 0x70)
+	for k in [0, 8, 9]:
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		tw.setb(k, 0x36, 0)
+	tw.ds[0x4E] &= 0xFE
+	AdvScripts.run(tw, rng, 3, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1 and tw.ds[0xF2] == 0, "the start")
+	var l: String = b.adv_mission_entry(3, AdvScripts.run(tw, rng, 3, "menu", hk, 0))
+	want(l.contains("20AP"), "the menu's '%s'" % l)
+	var site := AdvPart2.xy(tw, AdvPart2.P2M3_SITES, 1)
+	AdvPart1.put(tw, 0, site.x, site.y)
+	Mission.rebuild_occupancy(tw)
+	tw.setb(0, 0xE, 50)
+	AdvScripts.run(tw, rng, 3, "command", hk, 0)
+	want(tw.ub(0, 0xE) == 30, "a store searched: %s" % [lines.slice(-2)])
+	b.scripted = [0]
+	want(AdvScripts.run(tw, rng, 3, "place", hk, 0) == 2, "a charge's place in it")
+	b.scripted = []
+	AdvPart1.put(tw, 0, 20, 20)
+	Mission.rebuild_occupancy(tw)
+	await picture("store", site)
+	tw.bombs[0] = site.x
+	tw.bombs[1] = site.y
+	tw.bombs[3] = 2
+	var before := tw.T.duplicate()
+	AdvScripts.run(tw, rng, 3, "blast", hk, 0)
+	await picture("store_gone", site)
+	want(tw.T != before and AdvPart2.low(tw, 0x53) == 2, "the store gone")
+	AdvScripts.run(tw, rng, 3, "redo", hk)
+	site = AdvPart2.xy(tw, AdvPart2.P2M3_SITES, 0)
+	var crews := Flight.group_alive(tw, 0x17)
+	AdvPart1.put(tw, 0xBD, site.x, site.y)
+	AdvPart1.put(tw, 40, 0x45, 5)
+	for k in [0xBD, 40]:
+		tw.setb(k, 0, 0xC)
+	Mission.rebuild_occupancy(tw)
+	AdvScripts.run(tw, rng, 3, "turn", hk, 0)
+	want(crews > 0 and tw.ub(0xBD, 0) & 1 == 1, "a truck given up at the first store, %d machines there" % crews)
+	want(AdvPart2.p2m3_taken(tw) == 1 and tw.ub(40, 9) == 0xFF and tw.ds[0xF2] == 0, "a machine taken away")
+	AdvScripts.run(tw, rng, 3, "turn", hk, 1)
+	for k in range(40, 219):
+		tw.setb(k, 0, 0xD)
+		tw.setb(k, 0xD, 0)
+	AdvScripts.run(tw, rng, 3, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0x83, "nothing of the enemy's left: 0x%X" % tw.ds[0xF2])
+	AdvPart1.setG(tw, 60, 0x16, 10)
+	AdvPart1.setG(tw, 60, 0x17, 6)
+	tw.setb(50, 0, 0xC)
+	tw.setb(50, 0xD, 100)
+	AdvPart1.put(tw, 50, 30, 30)
+	AdvPart1.setG(tw, 0x17, 6, 50)
+	Mission.rebuild_occupancy(tw)
+	tw.ds[0xF2] = 0
+	AdvScripts.run(tw, rng, 3, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0x83, "the relief there: 0x%X" % tw.ds[0xF2])
+	AdvScripts.run(tw, rng, 3, "over", hk)
+	want(tw.ds[0xF2] == 0x82, "the squad lost: 0x%X" % tw.ds[0xF2])
 
 
 ## the first call, two turns on and five turns on: the trailers' places, the ship's

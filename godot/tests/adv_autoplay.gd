@@ -73,10 +73,13 @@ func _init() -> void:
 		print("adv autoplay: no import, or no mission %d-%d" % [part, mission])
 		quit(1)
 		return
-	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and (part == 1 and mission in [1, 3] or part == 2 and mission == 1)
+	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and (part == 1 and mission in [1, 3] or part == 2 and mission in [1, 2, 3])
 	if opens:
 		AdvPart1.setG(bw, 0, 0x21, 0x70)
 		AdvPart1.setG(bw, 0, 5, 2)
+		if part == 2 and mission > 1:         # (its squad rides with group 1, empty here: landed)
+			AdvPart1.setG(bw, 0, 3, 0)
+			AdvPart1.setG(bw, 0, 2, 0x21)
 		for i in 16:
 			AdvPart1.setG(bw, 0, 6 + i, 8 + i if i < 2 else 0xFF)
 		for k in [8, 9]:                      # (sent out, as the sortie marks them)

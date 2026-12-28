@@ -36,7 +36,8 @@ class Hooks:
 
 	# part 1's own (AdvPart1; rules.AdvHooks)
 	## ovseg 18 0xDFC(text, 2, 4): 0 = the first, agreed; labels 0 DS:0x5EB8 (understood / stop),
-	## 1 DS:0x5EBC (do it / stop), 2 1-3's DS:0x945E (call on them to surrender / fight on)
+	## 1 DS:0x5EBC (do it / stop), 2 1-3's DS:0x945E (call on them to surrender / fight on),
+	## 3 2-2's DS:0x96F2 (defuse / stop), 4 2-3's DS:0x9736 (set it / stop)
 	func agree(msg: int, args := [], labels := 0) -> int:
 		return 0
 
@@ -45,6 +46,9 @@ class Hooks:
 
 	func view() -> void:                           # res CAE:678: the view redrawn
 		pass
+
+	func patch_hex(x: int, y: int) -> void:        # a map patch's hex redrawn (the view's redraw follows)
+		redraw_hex(x, y)
 
 	func ask(msg: int, args := [], labels := 0) -> int:   # res 5AC:492: 1 = the first of agree's labels 0, 1
 		return 0
@@ -292,11 +296,11 @@ static func _patch_records(w: Pd2World, file: int, hooks: Hooks) -> Array:
 ## parts 1-3's patch (part 3: ovseg 23 0xC4B, ovseg 24 0x12AD); show is cleared on entry
 ## (no explosion window, kept); with destroy, the unit on the hex (but unit 67) and the
 ## unit it carried are destroyed; the tile and height set, the hex redrawn; the view redrawn.
-static func map_patch(w: Pd2World, hooks: Hooks, file: int, show: int, destroy: int) -> int:
+static func map_patch(w: Pd2World, hooks: Hooks, file: int, show: int, destroy: int, spared := 0x43) -> int:
 	for r in _patch_records(w, file, hooks):
 		if destroy:
 			var u := occ(w, r[0], r[1])
-			if u != -1 and u != 0x43:
+			if u != -1 and u != spared:
 				var c := w.ub(u, 0x34)
 				Action.destroy_pc98(w, u)
 				w.setb(u, 0xD, 0)
@@ -304,7 +308,7 @@ static func map_patch(w: Pd2World, hooks: Hooks, file: int, show: int, destroy: 
 					Action.destroy_pc98(w, c)
 					w.setb(c, 0xD, 0)
 		MissionScripts.set_height_tile(w, r[0], r[1], r[2], r[3])
-		hooks.redraw_hex(r[0], r[1])
+		hooks.patch_hex(r[0], r[1])
 	if w.fault == "":
 		hooks.map_redraw()
 	return 0
@@ -1361,7 +1365,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 			_pair(hooks, 1, 8, 0x2B)
 			for mc in [[0xD6, 0x2B], [0xD7, 0xA], [0xD8, 0x2B]]:
 				hooks.text(mc[0], mc[1])
-			hooks.wait()
+			hooks.wait(2)
 			hooks.text(0xD9, 0xA)
 			hooks.wait()
 	if w.ds8(A + 0x4E) & 1:
