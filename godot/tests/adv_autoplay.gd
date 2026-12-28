@@ -174,6 +174,9 @@ func land(w: Pd2World, doc: Dictionary, but := -1) -> void:
 		w.units[Pd2World.UNIT * k + 9] = best[i].x
 		w.units[Pd2World.UNIT * k + 10] = best[i].y
 		w.units[Pd2World.UNIT * k + 0x36] = 0
+		for p in 12:                             # (its rounds filled, as Brief3._refit_group at the sortie)
+			if w.pocket_ammo(k, p) != -1:
+				w.setb(k, 0x1C + 2 * p, w.ammo(w.pocket_ammo(k, p), 0) & 0x3F)
 		i += 1
 	note("landed %d DoLLS at %s, %d computer units on the map" % [i, best.slice(0, i), foes.size()])
 

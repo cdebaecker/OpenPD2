@@ -4257,6 +4257,20 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
   back, group 40 does not. In the computer's turn the first launcher's arms go by the fourth launcher, after the
   player's by the fourth pocket's round.
 
+**Part 1, mission 5** (スプリング・ストーム, Spring Storm; TACTICS1 ovseg 27; `verify_pc98_p12.py p1m5`, notes/p1m5-reading.md)
+
+- *The tunnel.* In the computer's turn each unit 40–253 on (35–36, 19–20) leaves the map and counts as through (31 at
+  most); the count is told every turn.
+- *Ends.* Twenty through: 0x82. Eighteen turns after the start: 0x80. The tunnel blown up (site 8): 0x83 after the player's
+  turn. No unit of status 0–2 in play: 0x82.
+- *Once the tunnel is blown up* and the battle goes on into the computer's turn, the enemy's unit targets are cleared once,
+  what reaches the east edge (x = 70 − (y & 1)) leaves, and the groups under way to the drop point turn back.
+- *Calls* from the squad after the player's turns 3 and 12. There is no command.
+- *Charge places.* Seven bridges and the exits (two hexes each), the tunnel (35, 19), (35, 20), and site 9 (46, 23). A
+  charge laid at the tunnel gets headquarters' answer once: not authorised, but nothing stops it.
+- *Kept slips.* A site already blown up can be mined again (the charge then does nothing). The third bridge's ruin spares
+  the units on (33, 10) and (34, 10). Site 9's ruin is not put back when a battle is resumed.
+
 **Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 3,900 cases,
 `verify_pc98_p12.py p2m1`; read in `notes/p2m1-reading.md`):
 - **The convoy.** Twenty trailers (units 40–59) and four escorts go to the ship (unit 67). The start puts

@@ -134,6 +134,7 @@ func _init() -> void:
 	await second(gd)
 	await third(gd)
 	await fourth(gd)
+	await fifth(gd)
 	print("adv_part1_scene ", "ok" if ok and tw.fault == "" else "FAILED")
 	quit(0 if ok else 1)
 
@@ -259,6 +260,68 @@ func truce(tw: Pd2World, hk, rng: Pd2Random) -> void:
 	AdvPart1._p1m3_truce(tw, rng, hk)
 	want(tw.ds8(0x50AD82) & 0x41 == 0x41 and tw.fault == "", "the truce, fault '%s'" % tw.fault)
 	await process_frame
+
+
+## 1-5: the start, units through the tunnel counted, the calls, the charge at the tunnel answered, the ends
+func fifth(gd) -> void:
+	b.queue_free()
+	await process_frame
+	var tw := await begin(gd, 5)
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var rng: Pd2Random = b.adv_tactics_rng
+	want(b.adv_battle_end == -1 and b.adv_tactics_hooks.m == 5, "1-5 begun, end %d, script %d" % [b.adv_battle_end, b.adv_tactics_hooks.m])
+	tw.play_safe = true
+	for k in [0, 1]:
+		AdvPart1.put(tw, 8 + k, 0x1E + k, 0x1E)
+		tw.setb(8 + k, 0, 0xC)
+		tw.setb(8 + k, 0xD, 100)
+		tw.setb(8 + k, 0x36, 0)
+		tw.crew[16 * tw.ub(8 + k, 0xB) + 5] = 0
+	tw.ds[0x4E] = 0
+	AdvScripts.run(tw, rng, 5, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1 and AdvPart1._p1m5_hours(tw) == 0, "the script's start")
+	want(b.adv_mission_entry(5, AdvScripts.run(tw, rng, 5, "menu", hk, 8)) == "", "no entry in the menu")
+	for k in [100, 101]:
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		tw.setb(k, 0x36, 3)
+		AdvPart1.put(tw, k, 0x23, 0x13 + k - 100)
+	Mission.rebuild_occupancy(tw)
+	AdvScripts.run(tw, rng, 5, "turn", hk, 0)
+	want(AdvPart1._p1m5_through(tw) == 2 and tw.ub(100, 9) == 0xFF, "%d through the tunnel" % AdvPart1._p1m5_through(tw))
+	tw.mission_turn += 2
+	var n := lines.size()
+	AdvScripts.run(tw, rng, 5, "turn", hk, 1)
+	want(tw.ds[0x82] & 1 == 1 and lines.size() - n >= 5 and tw.fault == "", "the call at the third turn, %d lines, fault '%s'" % [lines.size() - n, tw.fault])
+	AdvPart1.put(tw, 8, 35, 19)
+	n = lines.size()
+	want(AdvScripts.run(tw, rng, 5, "place", hk, 8) == 8 and lines.size() - n >= 3, "the tunnel's site, headquarters' answer")
+	await picture("tunnel", Vector2i(35, 19))
+	var before := tw.T.duplicate()
+	tw.bombs[3] = 8
+	AdvScripts.run(tw, rng, 5, "blast", hk, 0)
+	want(tw.ds[0x5E] & 1 == 1 and tw.T != before and tw.T[35 + 72 * 19] == 0xCF, "the tunnel shut")
+	await picture("tunnel_shut", Vector2i(35, 19))
+	AdvPart1.put(tw, 101, 11, 18)
+	tw.bombs[3] = 1
+	Mission.rebuild_occupancy(tw)
+	AdvScripts.run(tw, rng, 5, "blast", hk, 0)
+	want(tw.ub(101, 0) & 1 == 1 and tw.T[11 + 72 * 18] == 0xE0, "the first bridge gone with the unit on it")
+	AdvScripts.run(tw, rng, 5, "redo", hk)
+	AdvScripts.run(tw, rng, 5, "turn", hk, 1)
+	want(tw.ds[0xF2] == 0x83, "the tunnel's end 0x%X" % tw.ds[0xF2])
+	tw.ds[0x5E] = 0
+	tw.mission_turn += 15
+	AdvScripts.run(tw, rng, 5, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0x80, "eighteen turns held: 0x%X" % tw.ds[0xF2])
+	tw.ds[0x7A] = 20 << 1
+	AdvScripts.run(tw, rng, 5, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0x82, "twenty through: 0x%X" % tw.ds[0xF2])
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)
+	want(tw.fault == "", "no fault '%s'" % tw.fault)
+	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
 
 
 ## 1-4: Sugar's crews and call, the enemy's charge on a bridge, the units through, the end

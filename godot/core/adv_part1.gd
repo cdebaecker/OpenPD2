@@ -2724,6 +2724,192 @@ static func p1m4_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
 	return 0
 
 
+# --- mission 5 (TACTICS1 ovseg 27; rules.p1m5_*, the block's flags are listed above P1M5_SITES there) ---
+
+const P1M5_SITES := [Vector2i(11, 18), Vector2i(11, 18), Vector2i(27, 7), Vector2i(27, 7), Vector2i(33, 9), Vector2i(34, 9),
+		Vector2i(43, 9), Vector2i(44, 9), Vector2i(40, 44), Vector2i(41, 44), Vector2i(33, 57), Vector2i(34, 57),
+		Vector2i(48, 57), Vector2i(49, 57), Vector2i(35, 19), Vector2i(35, 20), Vector2i(46, 23), Vector2i(46, 23)]      # DS:0x94DA
+## x, y, tile, height, the units on it destroyed (bridge 3's row 10 spares them: kept)
+const P1M5_PATCH := {
+	1: [[10, 17, 0xDD, 0x23, 0], [11, 17, 0xF, 0x20, 1], [10, 18, 0xDF, 0x20, 1], [11, 18, 0xE0, 0x20, 1],
+		[12, 18, 0xE1, 0x22, 0], [10, 19, 0xE2, 0x22, 0], [11, 19, 0xE3, 0x23, 0]],
+	2: [[27, 6, 0xDD, 0x23, 0], [28, 6, 0xF, 0x20, 1], [26, 7, 0xDF, 0x20, 1], [27, 7, 0xE0, 0x20, 1],
+		[28, 7, 0xE1, 0x22, 0], [27, 8, 0xE2, 0x22, 0], [28, 8, 0xE3, 0x23, 0]],
+	3: [[32, 9, 0xD5, 0x23, 0], [33, 9, 0xD6, 0x20, 1], [34, 9, 0xD7, 0x20, 1], [35, 9, 0xD8, 0x23, 0],
+		[32, 10, 0xD9, 0x22, 0], [33, 10, 0xDA, 0x20, 0], [34, 10, 0xDB, 0x20, 0], [35, 10, 0xDC, 0x22, 0]],
+	4: [[42, 9, 0xD5, 0x23, 0], [43, 9, 0xD6, 0x20, 1], [44, 9, 0xD7, 0x20, 1], [45, 9, 0xD8, 0x23, 0],
+		[42, 10, 0xD9, 0x22, 0], [43, 10, 0xDA, 0x20, 1], [44, 10, 0xDB, 0x20, 1], [45, 10, 0xDC, 0x22, 0]],
+	5: [[39, 44, 0xD5, 0x23, 0], [40, 44, 0xD6, 0x20, 1], [41, 44, 0xD7, 0x20, 1], [42, 44, 0xD8, 0x23, 0],
+		[38, 45, 0xD9, 0x22, 0], [39, 45, 0xDA, 0x20, 1], [40, 45, 0xDB, 0x20, 1], [41, 45, 0xDC, 0x22, 0]],
+	6: [[32, 57, 0xD5, 0x23, 0], [33, 57, 0xD6, 0x20, 1], [34, 57, 0xD7, 0x20, 1], [35, 57, 0xD8, 0x23, 0],
+		[32, 58, 0xD9, 0x22, 0], [33, 58, 0xDA, 0x20, 1], [34, 58, 0xDB, 0x20, 1], [35, 58, 0xDC, 0x22, 0]],
+	7: [[47, 57, 0xD5, 0x23, 0], [48, 57, 0xD6, 0x20, 1], [49, 57, 0xD7, 0x20, 1], [50, 57, 0xD8, 0x23, 0],
+		[47, 58, 0xD9, 0x22, 0], [48, 58, 0xDA, 0x20, 1], [49, 58, 0xDB, 0x20, 1], [50, 58, 0xDC, 0x22, 0]],
+	8: [[34, 19, 0xCE, 0x26, 0], [35, 19, 0xCF, 0x1F, 0], [35, 20, 0xD0, 0x1F, 0], [36, 20, 0xD1, 0x20, 0],
+		[35, 21, 0xD2, 0x22, 0]],
+	9: [[46, 23, 0xFE, -1, 0]],
+}
+
+
+static func _p1m5_through(w: Pd2World) -> int:
+	return (w.ds8(A + 0x7A) >> 1) & 0x1F
+
+
+static func _p1m5_hours(w: Pd2World) -> int:
+	return (w.mission_turn - ((w.ds8(A + 0x4E) >> 1) & 0x1F)) & 0xFFFF
+
+
+## 0x6CF: a site's ruin, not redrawn
+static func _p1m5_patch(w: Pd2World, s: int) -> void:
+	for r in P1M5_PATCH[s]:
+		MissionScripts.set_height_tile(w, r[0], r[1], r[2], r[3])
+		for i in 2 if r[4] else 0:
+			var u := AdvScripts.occ(w, r[0], r[1])
+			if u == -1:
+				break
+			Action.destroy_pc98(w, u)
+
+
+## 0xBE5: 0x82 with twenty through, 0x80 after eighteen turns, else 0x83 (the tunnel shut)
+static func _p1m5_code(w: Pd2World) -> int:
+	if _p1m5_through(w) >= 20:
+		return 0x82
+	return 0x80 if _p1m5_hours(w) >= 18 else 0x83
+
+
+## the squad calls headquarters: lines of [message, colour, with the call sign]
+static func _p1m5_call(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, lines: Array) -> void:
+	var s := _squad(w, rng)
+	if s.is_empty():
+		return
+	hooks.talk(0x15, 0xA)
+	hooks.text(0xB6, 0xA, [s[1]])
+	hooks.talk(s[0], 0x2B, 0)
+	hooks.text(0xB7, 0x2B, [s[1]])
+	for l in lines:
+		hooks.text(l[0], l[1], [s[1]] if l[2] else [])
+	hooks.wait()
+
+
+## 0xD15: the tunnel blown up
+static func _p1m5_shut(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	var s := _squad(w, rng)
+	if s.is_empty():
+		return
+	hooks.talk(s[0], 0x2B, 0)
+	hooks.text(0xBC, 0x2B, [s[1]])
+	hooks.talk(0x15, 0xA)
+	_lines(hooks, [0xBD, 0xA, 0xBE, 0x2B, 0xBF, 0xA])
+	hooks.text(0xBB, 0x2B, [s[1]])
+	hooks.wait()
+
+
+## f(unit, its hex) for each unit 40-253 in play
+static func _p1m5_each(w: Pd2World, f: Callable) -> void:
+	for k in range(40, 254):
+		if AdvScripts.in_play(w, k):
+			f.call(k, pos(w, k))
+
+
+static func p1m5_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	if w.ds8(A + 0x4E) & 1 \
+			and not range(254).any(func(k: int) -> bool: return w.sb(k, 0x36) < 3 and AdvScripts.in_play(w, k)):
+		w.set_ds8(A + 0xF2, 0x82)
+		return 0
+	if stage == 0:
+		w.mission_turn = w.mission_turn + 1 & 0xFFFF
+		AdvScripts._flight_turn(w, rng, hooks)
+		if not w.ds8(A + 0x5E) & 1:
+			_p1m5_each(w, func(k: int, p: Vector2i) -> void:
+				if p.x in [0x23, 0x24] and p.y in [0x13, 0x14]:
+					Action.take_off_map_pc98(w, k)
+					if _p1m5_through(w) < 0x1F:
+						AdvScripts.set5(w, A + 0x7A, _p1m5_through(w) + 1))
+		elif w.ds8(A + 0xF1) == 0:
+			w.set_ds8(A + 0xF1, 2)
+			_orb(w, 0x7A, 1)
+			_p1m5_each(w, func(k: int, _p: Vector2i) -> void:
+				w.setb(k, 7, 0)
+				w.setb(k, 8, 0))
+		if w.ds8(A + 0x7A) & 1:                   # (shut: they leave by the east edge)
+			_p1m5_each(w, func(k: int, p: Vector2i) -> void:
+				if p.x == 0x46 - (p.y & 1):
+					Action.take_off_map_pc98(w, k))
+			if not w.ds8(A + 0x7E) & 1:           # the transports on their way to the drop point turn back
+				var drop := [Pd2World.s16(w.ds16(A + 0x95)), Pd2World.s16(w.ds16(A + 0x97))]
+				for g in range(23, 64):
+					var at := [0x1A, 0x1B, 0x16, 0x17].map(func(o: int) -> int: return Pd2World.s8(G(w, g, o)))
+					if G(w, g, 5) and at.slice(0, 2) == drop and at.slice(2) != drop:
+						Ai.group_retarget(w, g, -1, 0, true)
+						setG(w, g, 2, G(w, g, 2) & 0x0F | 0x30)
+		var lost := _p1m5_through(w) >= 20
+		if lost or _p1m5_hours(w) >= 18:
+			_p1m5_call(w, rng, hooks, [[0xB8, 0xA, 0], [0xB9, 0x2B, 1]] if lost else [[0xBA, 0xA, 0], [0xBB, 0x2B, 1]])
+			if w.fault == "":
+				w.set_ds8(A + 0xF2, _p1m5_code(w))
+			return 0
+		hooks.line2(0xA2, [["num", _p1m5_through(w)]])
+	elif stage == 1:
+		if w.ds8(A + 0x5E) & 1:
+			_orb(w, 0x80, 1)
+			_p1m5_shut(w, rng, hooks)
+			if w.fault == "":
+				w.set_ds8(A + 0xF2, _p1m5_code(w))
+			return 0
+		if G(w, 0, 5) + G(w, 2, 5) + G(w, 4, 5):
+			for c in [[0x82, 3, [0xD4, 0xD5]], [0x84, 12, [0xD7, 0xD8, 0xD9]]]:
+				if not w.ds8(A + c[0]) & 1 and _p1m5_hours(w) == c[1]:
+					_orb(w, c[0], 1)
+					_p1m5_call(w, rng, hooks, c[2].map(func(m: int) -> Array: return [m, 0xA, 0]) + [[0xD6, 0x2B, 0]])
+	if w.fault == "" and not w.ds8(A + 0x4E) & 1:
+		AdvScripts.group_scan_pc98(w)
+		AdvScripts._speech_window(w, rng, hooks, 5)
+		AdvScripts.set5(w, A + 0x4E, w.mission_turn)
+		_orb(w, 0x4E, 1)
+	return 0
+
+
+static func p1m5_over(w: Pd2World, _rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
+	w.set_ds8(A + 0xF2, 0x82)
+	return 0
+
+
+## 0x4CB: the site; at the tunnel, once, headquarters answers. A site blown up is not refused (kept)
+static func p1m5_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks, rng: Pd2Random = null) -> int:
+	var i := P1M5_SITES.find(pos(w, u))
+	if i == -1:
+		return -1
+	var s := i / 2 + 1
+	if s == 8 and not w.ds8(A + 0x8C) & 1:
+		_orb(w, 0x8C, 1)
+		var c := w.sb(u, 0xB)
+		var face := AdvScripts.talk_face(w, rng, c)
+		hooks.talk(0xB if c == 7 else face, 0xA)
+		hooks.text(0xCA, 0xA, [["call", w.cb(c, 5)]])
+		hooks.talk(0x10, 0x1B, 1)
+		hooks.talk(0x11, 0x1B, 0)
+		_lines(hooks, [0xCB, 0x1B, 0xCC, 0x1B])
+		hooks.wait()
+		hooks.refresh()
+	return s
+
+
+## 0x669: sites 1 to 8 (not 9: kept)
+static func p1m5_redo(w: Pd2World, _hooks: AdvScripts.Hooks) -> int:
+	for s in range(1, 9):
+		if w.ds8(A + 0x4E + 2 * s) & 1:
+			_p1m5_patch(w, s)
+	return 0
+
+
+static func p1m5_blast(w: Pd2World, i: int, _hooks: AdvScripts.Hooks) -> int:
+	var s := Pd2World.s8(w.bombs[4 * i + 3])
+	if s >= 1 and s <= 9 and not w.ds8(A + 0x4E + 2 * s) & 1:
+		_orb(w, 0x4E + 2 * s, 1)
+		_p1m5_patch(w, s)
+	return 0
+
+
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScripts.Hooks, arg := 0) -> Variant:
@@ -2733,47 +2919,54 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				1: return p1m1_speech(w, rng, hooks)
 				2: return p1m2_speech(w, rng, hooks)
 				3: return p1m3_speech(w, rng, hooks)
-				4: return AdvScripts._flight_turn(w, rng, hooks)
+				4, 5: return AdvScripts._flight_turn(w, rng, hooks)
 		"menu":
 			match m:
 				1: return p1m1_menu(w, arg)
 				2: return p1m2_menu(w, arg)
 				3: return p1m3_menu(w, arg)
 				4: return p1m4_menu(w, arg)
+				5: return 0
 		"command":
 			match m:
 				1: return p1m1_command(w, rng, arg, hooks)
 				2: return p1m2_command(w, rng, arg, hooks)
 				3: return p1m3_command(w, rng, arg, hooks)
 				4: return p1m4_command(w, rng, arg, hooks)
+				5: return 0
 		"turn":
 			match m:
 				1: return p1m1_turn(w, rng, arg, hooks)
 				2: return p1m2_turn(w, rng, arg, hooks)
 				3: return p1m3_turn(w, rng, arg, hooks)
 				4: return p1m4_turn(w, rng, arg, hooks)
+				5: return p1m5_turn(w, rng, arg, hooks)
 		"over":
 			match m:
 				1: return p1m1_over(w, rng, hooks)
 				2: return p1m2_over(w, rng, hooks)
 				3: return p1m3_over(w, rng, hooks)
 				4: return p1m4_over(w, rng, hooks)
+				5: return p1m5_over(w, rng, hooks)
 		"place":
 			match m:
 				1: return p1m1_place(w, arg, hooks, rng)
 				2: return p1m2_place(w, arg, hooks, rng)
 				3: return p1m3_place(w, arg, hooks, rng)
 				4: return p1m4_place(w, arg, hooks, rng)
+				5: return p1m5_place(w, arg, hooks, rng)
 		"redo":
 			match m:
 				1: return p1m1_redo(w, hooks)
 				2: return p1m2_redo(w, hooks)
 				3: return p1m3_redo(w, hooks)
 				4: return p1m4_redo(w, hooks)
+				5: return p1m5_redo(w, hooks)
 		"blast":
 			match m:
 				1: return p1m1_blast(w, arg, hooks)
 				2: return p1m1_blast(w, arg, hooks)
 				3: return p1m3_blast(w, arg, hooks)
 				4: return p1m4_blast(w, arg, hooks)
+				5: return p1m5_blast(w, arg, hooks)
 	return 0
