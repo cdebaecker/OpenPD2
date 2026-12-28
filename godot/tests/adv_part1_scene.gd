@@ -136,6 +136,7 @@ func _init() -> void:
 	await fourth(gd)
 	await fifth(gd)
 	await sixth(gd)
+	await seventh(gd)
 	print("adv_part1_scene ", "ok" if ok and tw.fault == "" else "FAILED")
 	quit(0 if ok else 1)
 
@@ -463,3 +464,119 @@ func sixth(gd) -> void:
 			want(false, "a text's argument left out: " + t)
 	want(tw.fault == "", "no fault '%s'" % tw.fault)
 	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
+
+
+## 1-7: the barriers, the area cleared, the south edge, the second map, the airborne group, the assault, the end
+func seventh(gd) -> void:
+	b.queue_free()
+	await process_frame
+	var tw := await begin(gd, 7)
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var rng: Pd2Random = b.adv_tactics_rng
+	want(b.adv_battle_end == -1 and b.adv_tactics_hooks.m == 7, "1-7 begun, end %d, script %d" % [b.adv_battle_end, b.adv_tactics_hooks.m])
+	want(b._radar().text_color(0x70).get_luminance() > 0.5, "the area map's colours")
+	want(tw.map_chunks.has(8) and tw.map_chunks[8][2].size() == 0x3D0, "the second map's files")
+	tw.play_safe = true
+	for i in 3:                               # squad 1: units 1-3
+		var k := 1 + i
+		AdvPart1.put(tw, k, 0x20 + i, 0x40)
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		tw.setb(k, 0xE, 40)
+		tw.setb(k, 0x36, 0)
+		AdvPart1.setG(tw, 0, 6 + i, k)
+		tw.crew[16 * tw.ub(k, 0xB) + 5] = 0
+		tw.crew[16 * tw.ub(k, 0xB) + 3] = 0
+	AdvPart1.setG(tw, 0, 5, 3)
+	AdvPart1.setG(tw, 0, 0x21, 0x70)
+	Mission.rebuild_occupancy(tw)
+	tw.ds[0x4E] = 0
+	AdvScripts.run(tw, rng, 7, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1 and AdvPart1.at(tw, 0, 0x16, 7, 10) and tw.fault == "", "the script's start, fault '%s'" % tw.fault)
+	tw.ds[0x50] = 0
+	tw.ds[0x51] = 0
+	for i in 2:
+		AdvPart1.put(tw, 1, AdvPart1.P1M7_SITES[i].x, AdvPart1.P1M7_SITES[i].y)
+		tw.ds[0x50] |= 0x80 if i == 0 else 0      # (headless: the questions answer no)
+		tw.ds[0x51] = i
+	want(AdvScripts.run(tw, rng, 7, "place", hk, 1) == -2, "already laid")
+	AdvPart1.put(tw, 1, 7, 31)
+	want(AdvScripts.run(tw, rng, 7, "place", hk, 1) == 4, "a charge's place")
+	tw.bombs[3] = 1
+	hk.refresh()
+	await picture("barrier", Vector2i(34, 21))
+	AdvScripts.run(tw, rng, 7, "blast", hk, 0)
+	want(tw.ds[0x50] & 1 == 1 and tw.fault == "", "the first barrier gone, fault '%s'" % tw.fault)
+	hk.refresh()
+	await picture("barrier_gone", Vector2i(34, 21))
+	AdvPart1.put(tw, 1, 0x20, 0x46)
+	for k in range(0x4C, 0x64):
+		AdvPart1.put(tw, k, 0xFF, 0xFF)
+	Mission.rebuild_occupancy(tw)
+	tw.mission_turn = 9
+	var n := lines.size()
+	AdvScripts.run(tw, rng, 7, "turn", hk, 1)
+	want(tw.ds[0x5E] & 0x41 == 0x41 and lines.size() - n > 12 and tw.fault == "", "the area cleared, squad 1 ordered on: %d lines, fault '%s'" % [lines.size() - n, tw.fault])
+	for k in 252:                             # all of the player's off the map, squad 1 by its south edge
+		if tw.sb(k, 0x36) != 3 and AdvScripts.in_play(tw, k):
+			tw.setb(k, 8, tw.ub(k, 9))
+			AdvPart1.put(tw, k, 0xFF, 0xFF)
+	tw.ds[0x5C] = 0
+	var own: Texture2D = b.map_sprite.texture
+	AdvScripts.run(tw, rng, 7, "turn", hk, 0)
+	want(AdvPart1.p1m7_second(tw) and tw.T == gd.mission("adv1", 7).M.slice(0, 72 * 72) and tw.fault == "", "the second map, fault '%s'" % tw.fault)
+	await process_frame
+	want(b.map_shown == 7 and b.map_sprite.texture != own and b.map_T == gd.mission("adv1", 7).M, "its picture")
+	want(tw.terrain.slice(0, 0x3D0) == gd.mission("adv1", 7).S and tw.fire_point == Vector2i(7, 12), "its terrain")
+	AdvPart1.put(tw, 1, 0x2D, 0x2E)
+	tw.setb(1, 0, 0xC)
+	Mission.rebuild_occupancy(tw)
+	hk.refresh()
+	await picture("hq", Vector2i(0x2F, 0x34))
+	if not OS.get_cmdline_user_args().is_empty():       # (its two windows, drawn)
+		b.auto_react = false
+		hk.radar_open()
+		await process_frame
+		b.map_picture(7)
+		b.radar_map_line(Vector2i(0xB4, 0x11C), Vector2i(0xB4, 0x14C), false)
+		await picture("small_map", Vector2i(0x2F, 0x34))
+		b.map_picture_close()
+		hk.refresh()
+		b.talk_open(0, 12, b.msg(0xAF), -1, 0)
+		await picture("going_in", Vector2i(0x2F, 0x34))
+		b.talk_close(0)
+		b.auto_react = true
+	tw.ds[0x5C] = 0x40
+	var entry: String = b.adv_mission_entry(7, AdvScripts.run(tw, rng, 7, "menu", hk, 1))
+	want(entry.begins_with("Signal") and entry.ends_with("AP") and entry.length() == 13, "the menu's entry '%s'" % entry)
+	AdvPart1.set_st(tw, 15, 2, 0)
+	AdvPart1.setG(tw, 15, 0x16, 7)
+	AdvPart1.setG(tw, 15, 0x17, 12)
+	AdvPart1._p1m7_enemy_hour2(tw, rng, hk)
+	want(tw.ds[0x5C] & 0x80 != 0, "the airborne units on the way in")
+	for t in [[33, 0x2D, 0x2F], [34, 0x31, 0x3A]]:
+		AdvPart1.put(tw, t[0], t[1], t[2])
+		tw.setb(t[0], 0, 0xC)
+		tw.setb(t[0], 0xD, 100)
+	Mission.rebuild_occupancy(tw)
+	n = lines.size()
+	tw.ds[0x5E] |= 0x41
+	AdvScripts.run(tw, rng, 7, "turn", hk, 1)
+	want(tw.ds[0x64] & 0xC0 == 0xC0 and tw.ds[0x65] == 0x11 and lines.size() - n >= 2 and tw.fault == "", "both inside 0x%X, fault '%s'" % [tw.ds[0x65], tw.fault])
+	for h in range(2, 7):
+		AdvPart1._p1m7_enemy_hour2(tw, rng, hk)
+		n = lines.size()
+		AdvScripts.run(tw, rng, 7, "turn", hk, 1)
+		if h == 2:
+			want(tw.ds[0x78] & 0x40 != 0 and tw.fault == "", "the talk at 2")
+		if h == 3:
+			want(tw.ds[0x76] & 1 == 1 and AdvScripts.in_play(tw, 75) == 1 and lines.size() - n > 5 and tw.fault == "", "the enemy's commander out, %d lines, fault '%s'" % [lines.size() - n, tw.fault])
+			hk.refresh()
+			await picture("commander", Vector2i(0x30, 0x32))
+	want(tw.ds[0xF2] == 0x83 and tw.fault == "", "the HQ taken, the commander not caught: 0x%X, fault '%s'" % [tw.ds[0xF2], tw.fault])
+	AdvScripts.run(tw, rng, 7, "redo", hk)
+	want(tw.fault == "", "a saved game's map again")
+	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)

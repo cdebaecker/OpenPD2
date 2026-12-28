@@ -106,7 +106,10 @@ var _pal: Array = []
 
 
 func palette16() -> Array:
-	## DS:0x50D6A1's 16 colours (B, G, R, 0), the window's (0x487120 from 0x43E510)
+	## DS:0x50D6A1's 16 colours (B, G, R, 0), the window's (0x487120 from 0x43E510); the PC-98's
+	## DS:0x8F70 (B84:F on opening it), the plan's
+	if _pal.is_empty() and battle and battle.campaign.begins_with("adv"):
+		_pal = GameData.adv_plan_palette(battle.campaign)
 	if _pal.is_empty() and battle and battle.w:
 		for i in 16:
 			var a := 0x50D6A1 + 4 * i

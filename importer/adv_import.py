@@ -23,6 +23,7 @@ Written, next to the Plus Dash import:
                                  table (DS:0x586E, all its strings), the crew names, the
                                  crew table, MAP_CHG.PCK's entries; TACTICSn's initialized
                                  data segment (data_image [0, bytes]: the scripts' tables)
+  adv1/missions/m07.json, maps/m07.png, t07.png: mission 7's second map only
   adv<n>/missions/mNN.json       the 548 B record (and its parsed fields), raw INIT, NPC,
                                  the 27-crew roster (SAVEDATA.TMP), S / M / H layers, texts
   adv<n>/maps/mNN.png            the tactical map (HEX_G.GCP's palette)
@@ -212,6 +213,8 @@ AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7
               'p1m4.0': {1: 0x94CC},
               # its mission 6 (ovseg 28 0x31, the search's AP digits at bytes 9-10)
               'p1m6.0': {1: 0x9556}, 'p1m6.1': {1: 0x9564},
+              # its mission 7 (ovseg 29 0x39B, the call's AP digits at bytes 9-10)
+              'p1m7.0': {1: 0x95CE},
               'agreed': {1: 0x7BB3},                                # DS:0x5EB8, the message window's
               # part 2's mission 1 (ovseg 23 0x269)
               'p2m1.0': {2: 0x967A},
@@ -542,6 +545,16 @@ def export_missions(part, by_name, out, pal):
         }
         with open(os.path.join(base, 'missions', f'm{m:02d}.json'), 'w', encoding='utf-8') as f:
             json.dump(doc, f, ensure_ascii=False)
+    if part == 1:
+        # mission 7's second map (TACTICS1 ovseg 29 0x2C6E: chunk 8, no mission's own)
+        k = 7
+        w, h, img = missions.render_tactical(layers['M'][k], layers['C'][k], layers['P'][k])
+        gcp.write_png(os.path.join(base, 'maps', f'm{k:02d}.png'), w, h, img, pal)
+        gcp.write_png(os.path.join(base, 'maps', f't{k:02d}.png'), *missions.render_tiles(layers['C'][k], layers['P'][k]), pal)
+        doc = {'campaign': 'adv1', 'part': 1, 'map_only': True, 'map_chunks': {'M_H_S': k, 'C_P': k},
+               'S': b64(layers['S'][k]), 'M': b64(layers['M'][k]), 'H': b64(layers['H'][k])}
+        with open(os.path.join(base, 'missions', f'm{k:02d}.json'), 'w', encoding='utf-8') as f:
+            json.dump(doc, f)
 
 
 def export_units(part, by_name, out, pal):

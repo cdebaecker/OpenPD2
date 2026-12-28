@@ -56,6 +56,24 @@ class Hooks:
 	func radar_hit(x: int, y: int) -> void:        # ovseg 21 0x1CAD: a hit on the area map
 		pass
 
+	func radar_shot(x1: int, y1: int, x2: int, y2: int) -> void:   # 1-7's 0x388E: a shot's line on it, hex to hex
+		pass
+
+	func map_line(x1: int, y1: int, x2: int, y2: int) -> void:     # res 5AC:15CF: a line on it (XOR: twice, gone)
+		pass
+
+	func picture(n: int) -> void:                  # 1-7's 0x32E4: MMAP1.ASK's picture n in a window
+		pass
+
+	func picture_wait() -> void:                   # a box blinking on it until a mouse button
+		pass
+
+	func picture_close() -> void:
+		pass
+
+	func unit_window(face: int, msg: int) -> void: # ovseg 21 0x1D70 / 0x1EC8: a portrait and a text
+		pass
+
 	func map_chunk(n: int) -> void:                # the map files' chunk n over the tiles and heights
 		pass
 

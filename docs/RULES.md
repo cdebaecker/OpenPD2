@@ -4290,6 +4290,26 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
   The battle ends with units 29 and 30 both on duty and off the map, or nobody left in play or to wait for.
 - *Kept slip.* The near and the far edge are mixed up: units 40–55 run to the far one, across the blast.
 
+**Part 1, mission 7** (Cross Road; TACTICS1 ovseg 29; `verify_pc98_p12.py p1m7`, notes/p1m7-reading.md)
+
+- *The missions before.* 1-4's and 1-6's result codes are added (+0x46 + the mission; 0 = none yet): units 40–74 are
+  destroyed at the start when they make 0x80, two of every three of them when 0x83.
+- *The first map.* Two barriers can be blown up (the first needs four charges, the second five, in their own places; each
+  asks when its charges are ready). The area is cleared once none of units 76–99 of the enemy is in play. By turn 16
+  squad 1 is ordered on and its units on the south edge are asked to leave; later, or with some still there after
+  turn 16, it stays.
+- *The second map.* Everyone gone, squad 1 ordered on: the assault map (the maps' chunk 8), entered from the north. The
+  charges, the sensors and the strikes under way are given up.
+- *The airborne group.* When it is ready a unit can send for it (10 AP, 5 with crew +8 bit 2). On its way in, enemy
+  groups within 2 areas fire on it, 10–19 a hit; the VTOL shot down leaves the trailer. Each of the two goes in at its own
+  door; the mean of their turns inside is the assault's progress: calls at 2 and 4, won at 6. On the first map the
+  group goes in by itself.
+- *The enemy's commander* breaks out after the call at 2, for the west edge.
+- *Ends.* 0x80 with the headquarters taken and the commander caught, 0x83 taken only, else 0x82.
+- *Kept slips.* The call's AP are not checked; group 34's order is set in place of 55's; units 0–15 are asked for in
+  place of a group's members; the question at the south edge uses the last name's number as its own counter; text 0xFF's
+  call sign is left out in one talk. Nobody to answer, and one speaker alone at the assault's calls: play-safe P7.
+
 **Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 3,900 cases,
 `verify_pc98_p12.py p2m1`; read in `notes/p2m1-reading.md`):
 - **The convoy.** Twenty trailers (units 40–59) and four escorts go to the ship (unit 67). The start puts

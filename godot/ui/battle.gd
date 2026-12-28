@@ -304,6 +304,7 @@ func _ready() -> void:
 	if tex:
 		var s := Sprite2D.new()
 		s.texture = tex
+		map_sprite = s
 		s.centered = false
 		add_child(s)
 	overlay = Node2D.new()
@@ -375,9 +376,30 @@ var map_T := PackedByteArray()       # the tiles the map's picture shows
 var tile_sheet: Texture2D = null     # the mission's 256 tiles, 16 a row (the import's maps/tNN.png)
 
 
-func _map_tiles() -> void:
-	map_T = GameData.mission(campaign, mission_index).M
-	tile_sheet = GameData.tile_sheet(campaign, mission_index)
+var map_sprite: Sprite2D = null
+var map_shown := -1                  # the map file shown (the mission's own, or 1-7's second)
+
+
+func _map_index(dw: Pd2World) -> int:
+	## 1-7's second map (TACTICS1 ovseg 29 0x2C6E, the files' chunk 8) has its own tiles and pictures
+	return 7 if campaign == "adv1" and mission_index == 6 and dw != null and AdvPart1.p1m7_second(dw) else mission_index
+
+
+func _map_tiles(i := -1) -> void:
+	map_shown = i if i >= 0 else mission_index
+	map_T = GameData.mission(campaign, map_shown).M
+	tile_sheet = GameData.tile_sheet(campaign, map_shown)
+
+
+func _map_changed() -> void:
+	var i := _map_index(shown_w())
+	if i == map_shown or map_sprite == null:
+		return
+	var tex := GameData.map_texture(campaign, i)
+	if tex == null:
+		return
+	_map_tiles(i)
+	map_sprite.texture = tex
 
 
 func _draw_tile(dw: Pd2World, x: int, y: int, o: Vector2) -> void:
@@ -397,6 +419,7 @@ func _scene_setup(hud := true) -> void:
 	if tex:
 		var s := Sprite2D.new()
 		s.texture = tex
+		map_sprite = s
 		s.centered = false
 		add_child(s)
 	overlay = Node2D.new()
@@ -891,11 +914,17 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 6, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 7, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
 			tw.map_chunks[n + 1] = [md.M, md.H]
+	if hk.m == 7 and tw.adv_part == 1:            # (1-7's: its second map, the files' chunk 8)
+		var md := GameData.mission(campaign, 7)
+		if (md.M as PackedByteArray).is_empty():
+			push_warning("1-7's second map is not in the import: import Advanced POWER DoLLS 2 again")
+		else:
+			tw.map_chunks[8] = [md.M, md.H, md.S]
 	hk.debug = debug
 	hk.si = df[1]
 	var flight := adv_tactics_ds[0x8FEE]          # a byte (1476:F2: cmp byte [0x8FEE], 1)
@@ -2411,6 +2440,7 @@ func shown_w() -> Pd2World:
 
 
 func _adv_redraw() -> void:
+	_map_changed()
 	if overlay:
 		overlay.queue_redraw()
 	panel_refresh()
@@ -2754,6 +2784,8 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 				return GameData.call_sign(battle.campaign, int(n))
 			"hhmm":
 				return "%04d" % int(n)
+			"mes":                                # a message of the mission's own
+				return battle.msg(int(n), [])
 			"clock":                              # 5AC:13A5
 				return "%02d:%02d" % [int(n) / 100, int(n) % 100]
 			"round":
@@ -2851,6 +2883,40 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 	func radar_hit(x: int, y: int) -> void:       # ovseg 21 0x1CAD, Plus Dash's 0x48BA40
 		if battle != null:
 			battle.script_window(battle.radar_ping.bind(Vector2i(x, y)))
+
+	func radar_shot(x1: int, y1: int, x2: int, y2: int) -> void:
+		if battle != null:
+			battle.script_window(battle.radar_shot.bind(Vector2i(x1, y1), Vector2i(x2, y2)))
+
+	var _line_on := false
+
+	func map_line(x1: int, y1: int, x2: int, y2: int) -> void:   # res 5AC:15CF(.., 8, 4, 7, 4)
+		if battle != null:
+			battle.script_window(battle.radar_map_line.bind(Vector2i(x1, y1), Vector2i(x2, y2), _line_on))
+		_line_on = not _line_on
+
+	func picture(n: int) -> void:
+		if battle != null:
+			battle.call_deferred("map_picture", n)
+
+	func picture_wait() -> void:
+		if battle != null:
+			battle.script_window(battle.map_picture_wait)
+
+	func picture_close() -> void:
+		if battle != null:
+			battle.call_deferred("map_picture_close")
+
+	func unit_window(face: int, msg: int) -> void:
+		if battle == null:
+			return
+		var t := _text(msg, [])
+		battle.say(t.replace("@", "\n").strip_edges())
+		var h: int = battle.talk_slot()
+		if h == -1:                                 # ("Event window full.")
+			return
+		battle.script_window(battle.talk_open.bind(h, face, t, -1, 0))
+		battle.talk_close(h)
 
 	func machine_names(to: int, by: int) -> void:
 		if battle != null:
@@ -12205,6 +12271,69 @@ func radar_route(p0: Vector2i, p1: Vector2i) -> void:
 	var r := _radar()
 	if r.visible:
 		await r.route_line(p0, p1, 4, 4, 15, false)
+
+
+func radar_shot(a: Vector2i, b: Vector2i) -> void:
+	## TACTICS1 ovseg 29 0x388E: 0x441D70's line without its flashes
+	var r := _radar()
+	if not r.visible:
+		return
+	var p0 := Vector2i(a.x * 0x18 + 0x14, a.y * 0x18 + 0x2C)
+	var p1 := Vector2i(b.x * 0x18 + 0x14, b.y * 0x18 + 0x2C)
+	await r.route_line(p0, p1, 2, 2, 7, true)
+	await r.route_line(p0, p1, 2, 2, 7, true, true)
+	r.route = []
+
+
+func radar_map_line(p0: Vector2i, p1: Vector2i, off: bool) -> void:
+	## res 5AC:15CF(x1, y1, x2, y2, 8, 4, 7, 4): 4 px squares every 8 px XORed in colour 7 (again: gone)
+	var r := _radar()
+	if r.visible:
+		await r.route_line(p0, p1, 8, 4, 7, true, off)
+
+
+var _map_pic: Control = null           # 1-7's small map window (MMAP1.ASK)
+
+
+func map_picture(n: int) -> void:
+	## TACTICS1 ovseg 29 0x32E4: a framed window (0xA0, 0x48) 18 x 9 of 16 px, the picture at (0xAE, 0x50)
+	if auto_react or _headless():
+		return
+	map_picture_close()
+	var mw := GameWindow.text_window(0xA0, 0x48, 0x12, 9, 0)
+	mw.black = true
+	mw.waits = false
+	mw.pal16 = GameData.adv_plan_palette(campaign)       # (the area map's colours, set under it)
+	mw.blit("%s/%s/images/mmap/%02d.bmp" % [GameData.ROOT, campaign, n], 0xE, 8)
+	_map_pic = _hold([mw])
+	if react_panel == _map_pic:
+		react_panel = null
+	_map_pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func map_picture_wait() -> void:
+	## 0x35C3: the box (0xFB, 0xAE)-(0x10D, 0xBA) XORed every 5 ticks (5AC:8E5) until a mouse button
+	if _map_pic == null or not is_instance_valid(_map_pic):
+		return
+	var mw: GameWindow = _map_pic.get_child(0)
+	mw.blink_rects = [[0xFB - 0xA0, 0xAE - 0x48, 0x10D - 0xA0, 0xBA - 0x48]]
+	while Input.get_mouse_button_mask():
+		await get_tree().process_frame
+	var next := Time.get_ticks_msec()
+	while is_inside_tree() and not Input.get_mouse_button_mask():
+		if Time.get_ticks_msec() >= next:
+			mw.blink_on = not mw.blink_on
+			mw.queue_redraw()
+			next += 85
+		await get_tree().process_frame
+	mw.blink_on = false
+	mw.queue_redraw()
+
+
+func map_picture_close() -> void:
+	if _map_pic != null and is_instance_valid(_map_pic):
+		_map_pic.queue_free()
+	_map_pic = null
 
 
 func radar_air_anim(a: Vector2i, b: Vector2i) -> void:
