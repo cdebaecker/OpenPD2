@@ -7,7 +7,8 @@ extends SceneTree
 ## up, a truck's arrival, the machines taken, the ends; 2-4's rooms and valves closed, its sites blown up,
 ## a machine taken on board, the state troops, the ends; 2-5's launch,
 ## a trailer inspected, the X4+ let out, both bridges blown up, the ends; 2-6's buildings
-## searched and blown up, a sector's mines and smoke, the way down. Prints what was said; fails on a fault.
+## searched and blown up, a sector's mines and smoke, the way down; REPORT2 straight on to 2-7, its
+## switches, bulkheads, water, lifts and targets. Prints what was said; fails on a fault.
 ## godot [--headless] --path engine/godot -s tests/adv_part2_scene.gd [-- folder for pictures]
 
 var ok := true
@@ -56,6 +57,11 @@ func begin(gd, mission: int) -> Pd2World:
 	b.log_hook = func(t): lines.append(t)
 	b.adv_loop = false
 	b._adv_to_tactics(0)
+	return await shown(gd, mission)
+
+
+## the scene b's battle shown without its turn loop (as _adv_battle_scene)
+func shown(gd, mission: int) -> Pd2World:
 	var tw: Pd2World = b.adv_tactics_w
 	b.auto_react = true
 	b.w = tw
@@ -114,6 +120,11 @@ func _init() -> void:
 	tw = await begin(gd, 6)
 	await town(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
 	said(tw)
+	tw = await down(gd)
+	if tw != null:
+		await deep(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
+		said(tw)
+		await played()
 	print("adv_part2_scene ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
 
@@ -596,3 +607,109 @@ func town(tw: Pd2World, hk, rng: Pd2Random) -> void:
 	want(tw.ds[0xF2] == 0x83 and tw.fault == "", "everybody down: 0x%X" % tw.ds[0xF2])
 	AdvScripts.run(tw, rng, 6, "over", hk)
 	want(tw.ds[0xF2] == 0x82, "called off: 0x%X" % tw.ds[0xF2])
+
+
+## 2-6 ended in part (somebody down): REPORT2 goes straight on to 2-7's battle, with the units 2-6 left
+func down(gd) -> Pd2World:
+	var was: Pd2World = b.adv_tactics_w
+	was.ds[0xF2] = 0x83
+	was.setb(0, 0, 0xC)
+	var old = b
+	b._adv_loop_done(0x83)
+	for i in 20:
+		await process_frame
+		if current_scene != null and current_scene != old:
+			break
+	want(lines.has("adv report 0x83 -> 224"), "REPORT2 exits 0xE0")
+	if current_scene == null or current_scene == old:
+		want(false, "no scene for 2-7")
+		return null
+	b = current_scene
+	return await shown(gd, 7)
+
+
+## 2-7: down from the lifts, a switch, a bulkhead shut, charged and blown up, the water, a lift blown up, the targets
+func deep(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	want(b.adv_tactics_hooks.m == 7 and tw.ds[0x4E] & 1 == 1, "2-7 begun, script %d" % b.adv_tactics_hooks.m)
+	want(tw.pos(0) == AdvPart2.xy(tw, AdvPart2.P2M7_LIFTS + 64 * 3, 0), "unit 0 came down by lift 4: %s" % tw.pos(0))
+	want(tw.pos(252) == Vector2i(0x23, 0x42) and tw.ub(252, 0xD) == 100, "the targets there: %s" % tw.pos(252))
+	want(AdvPart2._p2m7_blown(tw, 1) and not AdvPart2._p2m7_blown(tw, 2), "2-6's first building blown up: the lift 1 gone")
+	var l: String = b.adv_mission_entry(7, AdvScripts.run(tw, rng, 7, "menu", hk, 0))
+	want(l == "Search   20AP", "the menu's '%s'" % l)
+	await picture("deep_lift4", tw.pos(0))
+	await picture("deep_lift1_gone", AdvPart2.P2M7_ROOMS[0])
+	await picture("deep_lift2", AdvPart2.P2M7_ROOMS[1])
+	var act := func(at: Vector2i, answers: Array) -> void:
+		AdvPart1.put(tw, 0, at.x, at.y)
+		Mission.rebuild_occupancy(tw)
+		tw.setb(0, 0xE, 50)
+		b.scripted = answers
+		lines.clear()
+		AdvScripts.run(tw, rng, 7, "command", hk, 0)
+		b.scripted = []
+		hk.refresh()
+	var before := tw.T.duplicate()
+	act.call(Vector2i(12, 63), [])
+	want(tw.T != before and tw.ds[0x68] & 0x3E == 2 and tw.fault == "", "a switch: %s" % [lines])
+	var D: Dictionary = AdvPart2.P2M7_DOORS[0]
+	want(AdvPart2._p2m7_shut(tw, D), "the bulkheads shut at first")
+	await picture("deep_shut", D.at[0])
+	act.call(D.at[0], [0])
+	want(not AdvPart2._p2m7_shut(tw, D), "opened: %s" % [lines])
+	await picture("deep_open", D.at[0])
+	AdvPart1.put(tw, 0, D.groove[0].x, D.groove[0].y)
+	Mission.rebuild_occupancy(tw)
+	var site: int = D.site
+	for i in 12:
+		if AdvPart2.xy(tw, AdvPart2.P2M7_SITES, i) == tw.pos(0):
+			site = i + 1
+	print("  the groove's site %d" % site)
+	for i in 2:
+		tw.bombs[4 * i] = D.groove[i].x
+		tw.bombs[4 * i + 1] = D.groove[i].y
+		tw.bombs[4 * i + 2] = 9
+		tw.bombs[4 * i + 3] = D.site + i
+	act.call(D.at[0], [0])
+	want(AdvPart2._p2m7_blown(tw, D.site) and tw.bombs[0] == 0xFF and tw.fault == "", "shut on the charge: %s" % [lines])
+	await picture("deep_gone", D.at[0])
+	tw.bombs[3] = 6
+	AdvScripts.run(tw, rng, 7, "blast", hk, 0)
+	hk.refresh()
+	want(AdvPart2.five(tw, 0x74) == 1 and AdvPart2._p2m7_get(tw, D.wet) == 1 and tw.fault == "", "the water comes")
+	await picture("deep_water", Vector2i(0x2D, 0x23))
+	await picture("deep_water_door", D.at[0])
+	tw.bombs[3] = 2
+	AdvScripts.run(tw, rng, 7, "blast", hk, 0)
+	hk.refresh()
+	await picture("deep_lift2_gone", AdvPart2.P2M7_ROOMS[1])
+	AdvScripts.run(tw, rng, 7, "redo", hk)
+	tw.start_time = 0
+	tw.mission_turn = 0x8F
+	lines.clear()
+	AdvScripts.run(tw, rng, 7, "turn", hk, 0)
+	want(tw.mission_turn == 0x90 and tw.ds[0xF2] == 0 and tw.fault == "", "hour 0x90, fault '%s'" % tw.fault)
+	AdvPart1.put(tw, 0, 0x24, 0x42)
+	Mission.rebuild_occupancy(tw)
+	tw.setb(0, 0xE, 50)
+	want(AdvScripts.run(tw, rng, 7, "command", hk, 0) == 1 and tw.ds[0xF2] == 0x80, "the targets caught: 0x%X" % tw.ds[0xF2])
+	for k in [252, 253]:
+		Action.destroy_pc98(tw, k)
+	tw.ds[0xF2] = 0
+	AdvScripts.run(tw, rng, 7, "turn", hk, 1)
+	want(tw.ds[0xF2] == 0x80 and tw.fault == "", "or killed: 0x%X" % tw.ds[0xF2])
+	AdvScripts.run(tw, rng, 7, "over", hk)
+	want(tw.ds[0xF2] == 0x82, "called off: 0x%X" % tw.ds[0xF2])
+
+
+## the same hand-over with the turn loop on: 2-7's first turns go by (auto_react: the player passes)
+func played() -> void:
+	b.adv_loop = true
+	b._adv_to_brief()
+	b = current_scene
+	var turn: int = b.w.mission_turn
+	var t := Time.get_ticks_msec()
+	while b.adv_loop_on and b.w.mission_turn == turn and Time.get_ticks_msec() - t < 40000:
+		await process_frame
+	want(b.adv_loop_on and b.w.mission_turn == turn + 1 and b.mission_index == 6 and b.w.fault == "", "2-7's turns go by: %d" % b.w.mission_turn)
+	b.queue_free()
+	await process_frame

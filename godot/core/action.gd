@@ -2594,6 +2594,9 @@ static func group_drop_pc98(w: Pd2World, g: int, k: int) -> void:
 ## crews above 27, by the crew number for the others; crews above 27 are given back only
 ## with DS:0x1C0 (w.mode_663a) 0. 0 when a slot was found, else 1.
 static func group_drop_player_pc98(w: Pd2World, g: int, u: int) -> int:
+	if W.s16(w.ds16(0x50AD05)) < 0:
+		w.fault = "group_drop_player_pc98: a negative count of free crews (never in play)"
+		return 1
 	if w.ds16(0x50AD05) > 0x40:
 		var n := 0
 		for c in 64:

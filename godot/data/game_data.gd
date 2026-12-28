@@ -425,15 +425,18 @@ func adv_new_campaign(part: int, mission_no := 0) -> PackedByteArray:
 ## The plan screen's world for a new campaign of part `part`: adv_new_campaign's data segment,
 ## BRIEFn's entry (Brief3.entry: the mission's SCN_MIS record from the import), then
 ## Brief3.world_from_ds on the part's PC-98 records. null without the import, with a chunk
-## missing or a mission outside the part's.
+## missing or a mission outside the part's. 2-7 (probes) is fought with what 2-6 left: 2-6's world, its number 7.
 func adv_brief3_world(part: int, mission_no := 0) -> Pd2World:
-	var ds := adv_new_campaign(part, mission_no)
+	var last := part == 2 and mission_no == 7
+	var ds := adv_new_campaign(part, 6 if last else mission_no)
 	if ds.is_empty():
 		return null
 	var doc := mission("adv%d" % part, ds[0x121] - 1)
 	var patches := []
 	if Brief3.entry(ds, doc.get("record", PackedByteArray()), part, patches) != 1:
 		return null
+	if last:
+		ds[0x121] = 7
 	return _brief_world(part, ds, patches)
 
 
@@ -448,7 +451,7 @@ func _brief_world(part: int, ds: PackedByteArray, patches: Array) -> Pd2World:
 ## BRIEFn started again by CONTROL (after REPORTn or a battle's 0xC0): BRIEF3 main 1950:0
 ## reads the hand-over SAVEDATA.TMP (154B:566 at DS:0x11C; disk: SaveFiles.adv_disk()), then
 ## the mission load (Brief3.mission_load) and the entry, as adv_brief3_world does for a new
-## campaign. reg_unit.dat and userdisk.id are read before it (not modelled here: the port's
+## campaign ("tactics" in place of "": 2-7, no briefing, the battle reads the same disk). reg_unit.dat and userdisk.id are read before it (not modelled here: the port's
 ## registers are the armament screen's; no install disk). [world, ""] or [null, fault]:
 ## "read" for the save's failure (BRIEF3 shows its message and exits 1), else what failed.
 func adv_brief3_world_from_disk(part: int, disk: Dictionary) -> Array:
@@ -467,9 +470,10 @@ func adv_brief3_world_from_disk(part: int, disk: Dictionary) -> Array:
 		return [null, "mission_load"]
 	var doc := mission("adv%d" % part, ds[0x121] - 1)
 	var patches := []
-	if Brief3.entry(ds, doc.get("record", PackedByteArray()), part, patches) != 1:
-		return [null, "entry"]
-	return [_brief_world(part, ds, patches), ""]
+	match Brief3.entry(ds, doc.get("record", PackedByteArray()), part, patches):
+		1: return [_brief_world(part, ds, patches), ""]
+		2: return [_brief_world(part, ds, []), "tactics"]
+	return [null, "entry"]
 
 
 ## A campaign's new-game state (SAVEDATA.ORG's memory image, from <campaign>/save.json):

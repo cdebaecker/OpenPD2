@@ -914,7 +914,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 7, "adv2": 6, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 7, "adv2": 7, "adv3": 3}[campaign] else 0
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -1179,25 +1179,13 @@ func _adv_report(code: int) -> void:
 func _adv_to_battle() -> void:
 	## CONTROL's 0xE0 from REPORTn: TACTICSn again, no briefing; its main reads SAVEDATA.TMP
 	## (Brief3.tactics_load) as after BRIEFn's hand-over: a new scene that starts there.
-	var scene := (load("res://ui/battle.tscn") as PackedScene).instantiate()
-	scene.campaign = campaign
-	var got := GameData.adv_brief3_world_from_disk(int(campaign.trim_prefix("adv")), SaveFiles.adv_disk())
-	if got[0] == null:
-		show_line(ui("UI_TITLE_FAULT") % ("adv_brief3_world_from_disk " + str(got[1])), true)
-		after_lines(_to_title)
-		return
-	var bw: Pd2World = got[0]
-	scene.mission_index = bw.mem8(0x50663D) - 1          # (the image's mission byte)
-	scene.title_carry = {"adv_world": bw, "adv_tactics": true}
-	get_tree().root.add_child(scene)
-	get_tree().current_scene = scene
-	queue_free()
+	_adv_to_brief(true)
 
 
-func _adv_to_brief() -> void:
+func _adv_to_brief(tactics := false) -> void:
 	## CONTROL runs BRIEFn again: its main reads SAVEDATA.TMP, loads the mission and runs
 	## the entry (GameData.adv_brief3_world_from_disk), then the plan screen: a new scene
-	## as the title starts one.
+	## as the title starts one. tactics, or 2-7 (BRIEF2 exits 0x80 at once): the battle.
 	var part := int(campaign.trim_prefix("adv"))
 	var got := GameData.adv_brief3_world_from_disk(part, SaveFiles.adv_disk())
 	if got[0] == null:
@@ -1208,7 +1196,10 @@ func _adv_to_brief() -> void:
 	var scene := (load("res://ui/battle.tscn") as PackedScene).instantiate()
 	scene.campaign = campaign
 	scene.mission_index = bw.mem8(0x50663D) - 1          # BRIEFn's DS:0x121
-	scene.title_carry = {"adv_world": bw}
+	scene.title_carry = {"adv_world": bw, "adv_tactics": tactics or got[1] == "tactics"}
+	scene.auto_react = auto_react                        # (probes: their settings go on)
+	scene.adv_loop = adv_loop
+	scene.log_hook = log_hook
 	get_tree().root.add_child(scene)
 	get_tree().current_scene = scene
 	queue_free()
@@ -2859,11 +2850,9 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		if labels == 2:
 			return int(battle.ask_order(_text(msg, args),
 					[GameData.adv_area_text(c, "p1m3.yield"), GameData.adv_area_text(c, "p1m3.fight")], 14))
-		var l := [GameData.adv_area_text(c, "agreed") if labels == 0
-				else GameData.adv_area_text(c, "p2m2.defuse") if labels == 3
-				else GameData.adv_area_text(c, "p2m3.set") if labels == 4
-				else GameData.adv_area_text(c, "p2m4.do") if labels in [5, 6]
-				else GameData.adv_area_text(c, "p2m6.down") if labels == 7 else GameData.exe_text(c, 0x510454),
+		var own := {0: "agreed", 3: "p2m2.defuse", 4: "p2m3.set", 5: "p2m4.do", 6: "p2m4.do", 7: "p2m6.down",
+				8: "p2m7.shut", 9: "p2m7.open"}
+		var l := [GameData.adv_area_text(c, own[labels]) if labels in own else GameData.exe_text(c, 0x510454),
 				GameData.adv_area_text(c, "p2m5.wait") if labels == 6 else GameData.exe_text(c, 0x51045C)]
 		return int(battle.ask_order(_text(msg, args), l, 4))
 

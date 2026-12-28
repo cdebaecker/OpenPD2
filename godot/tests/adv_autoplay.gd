@@ -73,7 +73,7 @@ func _init() -> void:
 		print("adv autoplay: no import, or no mission %d-%d" % [part, mission])
 		quit(1)
 		return
-	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and (part == 1 and mission in [1, 3] or part == 2 and mission in [1, 2, 3])
+	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and (part == 1 and mission in [1, 3] or part == 2 and mission in [1, 2, 3, 7])
 	if opens:
 		AdvPart1.setG(bw, 0, 0x21, 0x70)
 		AdvPart1.setG(bw, 0, 5, 2)
@@ -89,6 +89,11 @@ func _init() -> void:
 	land(bw, gd.mission("adv%d" % part, 1 if opens and part == 1 and mission == 1 else mission - 1), 0 if opens else -1)
 	if opens:
 		bw.ds[0x4E] &= 0xFE                 # (the script's own start)
+	if part == 2 and mission == 7:         # (come down from 2-6 by its lifts, two by each)
+		for k in 40:
+			if bw.ub(k, 0) & 0xD == 0xC:
+				bw.setb(k, 8, k % 4)
+				bw.setb(k, 9, 0xFF)
 	b = await scene(part, bw)
 	b._adv_to_tactics(0)
 	await play(max_turns)

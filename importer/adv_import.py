@@ -228,6 +228,8 @@ AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7
               'p2m5.0': {2: 0x97F0}, 'p2m5.1': {2: 0x97E2}, 'p2m5.wait': {2: 0x980B},
               # its mission 6 (ovseg 28 0xA; DS:0x9864's first choice)
               'p2m6.0': {2: 0x9856}, 'p2m6.down': {2: 0x986C},
+              # its mission 7 (ovseg 29 0xA; DS:0x9ABA's and 0x9ABE's first choices)
+              'p2m7.0': {2: 0x9AAC}, 'p2m7.shut': {2: 0x9AC6}, 'p2m7.open': {2: 0x9AD0},
               # part 3's mission menu entries (ovseg 23 0xA, ovseg 25 0xA: DS:0x6040's texts)
               'p3m1.0': {3: 0x9350}, 'p3m1.1': {3: 0x935F}, 'p3m3': {3: 0x956C}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,

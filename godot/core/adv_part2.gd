@@ -2030,6 +2030,531 @@ static func p2m6_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
 	return 0
 
 
+# --- mission 7 (TACTICS2 ovseg 29; rules.p2m7_*) --------------------------------------
+## Underground, from 2-6's lifts: catch or kill two targets (units 252, 253) among eight switches, three bulkheads
+## and the water. The DS block: tools/rules.py.
+
+const P2M7_SITES := 0x9880
+const P2M7_DEVICES := 0x98B0
+const P2M7_LIFTS := 0x98CC
+const P2M7_FOES := 0x9A0C
+const P2M7_SWITCHES := {Vector2i(12, 63): [0x68, "five", 0x83], Vector2i(20, 25): [0x68, 6, 0x84],
+		Vector2i(58, 61): [0x68, 7, 0x85], Vector2i(40, 6): [0x69, "low", 0x86], Vector2i(59, 52): [0x69, "high", 0x87],
+		Vector2i(35, 6): [0x6A, "five", 0x88], Vector2i(23, 15): [0x6A, 6, 0x89], Vector2i(5, 13): [0x6A, 7, 0x8A]}
+## a bulkhead: its two controls and the two hexes of its groove, its first site, its flag, the charge's and the water's
+## bits, its patches (blown up; + 1 open, + 2 shut, + 4 shut with water), the water past it, open, blown up
+const P2M7_DOORS := [
+	{"at": [Vector2i(54, 49), Vector2i(54, 51)], "groove": [Vector2i(54, 50), Vector2i(55, 50)], "site": 7, "flag": 0x80,
+		"charge": [0x72, 6], "wet": [0x74, 6], "patch": 0x6C, "water": 0x80, "water_open": 0x6F, "water_gone": 0x71},
+	{"at": [Vector2i(54, 5), Vector2i(54, 7)], "groove": [Vector2i(54, 6), Vector2i(55, 6)], "site": 9, "flag": 0x82,
+		"charge": [0x72, 7], "wet": [0x74, 7], "patch": 0x72, "water": 0x81, "water_open": 0x75, "water_gone": 0x77},
+	{"at": [Vector2i(32, 16), Vector2i(32, 18)], "groove": [Vector2i(31, 17), Vector2i(32, 17)], "site": 11, "flag": 0x84,
+		"charge": [0x73, "low"], "wet": [0x75, "low"], "patch": 0x78, "water": 0x82, "water_open": 0x7B, "water_gone": 0x7D}]
+const P2M7_ROOMS := [Vector2i(8, 7), Vector2i(60, 13), Vector2i(8, 35), Vector2i(47, 41), Vector2i(63, 64)]
+const P2M7_ROOM_PATCH := [0x63, 0x64, 0x67, 0x68, 0x6B]
+
+
+## a counter in five bits or a nibble of the block's byte, or one bit; and it made 1
+static func _p2m7_get(w: Pd2World, at: Array) -> int:
+	return _p2m6_count(w, at) if at[1] is String else w.ds8(A + at[0]) >> at[1] & 1
+
+
+static func _p2m7_set(w: Pd2World, at: Array) -> void:
+	var f := w.ds8(A + at[0])
+	if not at[1] is String:
+		f |= 1 << int(at[1])
+	elif at[1] == "five":
+		f = f & 0xC1 | 2
+	else:
+		f = f & 0xF0 | 1 if at[1] == "low" else f & 0xF | 0x10
+	w.set_ds8(A + at[0], f)
+
+
+static func _p2m7_blown(w: Pd2World, s: int) -> bool:
+	return low(w, 0x4F + 2 * s) == 2
+
+
+static func _p2m7_shut(w: Pd2World, D: Dictionary) -> bool:
+	return w.ds8(A + D.flag) & 0x40 != 0
+
+
+static func _p2m7_open(w: Pd2World, D: Dictionary) -> void:
+	w.set_ds8(A + D.flag, w.ds8(A + D.flag) & 0xBF)
+
+
+## 0x323C (its explosions switched off at the start: kept)
+static func _p2m7_patch(w: Pd2World, hooks: AdvScripts.Hooks, file: int, destroy := 0) -> void:
+	if w.fault == "":
+		AdvScripts.map_patch(w, hooks, file, 0, destroy, -1, [], false)
+
+
+## 0x33D2
+static func _p2m7_boom(w: Pd2World, hooks: AdvScripts.Hooks, at: Vector2i) -> void:
+	hooks.refresh()
+	AdvScripts.explosion(w, hooks, at.x, at.y)
+
+
+static func _p2m7_bomb(w: Pd2World, s: int) -> int:
+	for i in 15:
+		if Pd2World.s8(w.bombs[4 * i + 3]) == s:
+			return i
+	return -1
+
+
+## 0x368A: the first charge of site s taken out. With none the original goes on past the table, until some later
+## byte is s, and clears the one three before it (P26: nothing)
+static func _p2m7_defuse(w: Pd2World, s: int) -> void:
+	var i := _p2m7_bomb(w, s)
+	if i != -1:
+		w.bombs[4 * i] = 0xFF
+	elif not w.safe_hit("P26", "Part 2 mission 7: no charge on site %d to take out" % s):
+		w.fault = "no charge on site %d: the search goes on past the table" % s
+
+
+## a bulkhead's both sites blown up, its charges out
+static func _p2m7_ruin(w: Pd2World, D: Dictionary) -> void:
+	for s in [D.site, D.site + 1]:
+		set_low(w, 0x4F + 2 * s, 2)
+		_p2m7_defuse(w, s)
+
+
+## 0x36AF
+static func _p2m7_bomb_at(w: Pd2World, at: Vector2i) -> bool:
+	for i in 15:
+		if Vector2i(Pd2World.s8(w.bombs[4 * i]), Pd2World.s8(w.bombs[4 * i + 1])) == at:
+			return true
+	return false
+
+
+## 0x36E7: the grooves with a charge in them (never taken back: kept)
+static func _p2m7_grooves(w: Pd2World) -> void:
+	for D in P2M7_DOORS:
+		if (_p2m7_bomb_at(w, D.groove[0]) or _p2m7_bomb_at(w, D.groove[1])) and not _p2m7_blown(w, D.site):
+			_p2m7_set(w, D.charge)
+
+
+## the two lifts that stand in the water, blown up
+static func _p2m7_wet(w: Pd2World, hooks: AdvScripts.Hooks, level: int) -> void:
+	for l in [[2, 0x64], [4, 0x68]]:
+		if _p2m7_blown(w, l[0]):
+			_p2m7_patch(w, hooks, l[1] + level)
+
+
+## 0x354F: the water at 1, and past every bulkhead open or gone
+static func _p2m7_flood(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	set_five(w, 0x74, 1)
+	_p2m7_patch(w, hooks, 0x7E)
+	_p2m7_wet(w, hooks, 1)
+	for D in P2M7_DOORS:
+		var gone := _p2m7_blown(w, D.site)
+		if gone or not _p2m7_shut(w, D):
+			_p2m7_patch(w, hooks, D.water)
+			_p2m7_patch(w, hooks, D.water_gone if gone else D.water_open)
+			_p2m7_set(w, D.wet)
+
+
+static func _p2m7_all_shut(w: Pd2World) -> bool:
+	return P2M7_DOORS.all(func(D: Dictionary) -> bool: return _p2m7_shut(w, D))
+
+
+## 0x3424: the water supply room gone: with the three bulkheads shut it rises, at 2 the units in it are lost
+static func _p2m7_rise(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	if not _p2m7_all_shut(w):
+		_p2m7_flood(w, hooks)
+		return
+	var n := five(w, 0x74) + 1 & 0x1F
+	if n >= 2:
+		hooks.message(0xD4)
+		n = 2
+	set_five(w, 0x74, n)
+	if n == 1:
+		_p2m7_patch(w, hooks, 0x7E)
+		_p2m7_wet(w, hooks, 1)
+	elif n == 2:
+		_p2m7_patch(w, hooks, 0x7F, 1)
+		if AdvScripts.players_on_map(w) == 0:
+			w.set_ds8(A + 0xF2, 0x82)
+			return
+		_p2m7_wet(w, hooks, 2)
+
+
+static func _p2m7_target(w: Pd2World, k: int) -> bool:
+	return w.ub(k, 0xD) != 0 and not w.ub(k, 0) & 1 and w.ub(k, 9) != 0xFF
+
+
+## the targets caught (0xDC, 0xDE) or killed (0xF2, 0xF3): 0x80 and the score told: 8, 2 a site of 1-6 not
+## blown up, 40 a target alive
+static func _p2m7_done(w: Pd2World, hooks: AdvScripts.Hooks, face: int, first: int, answer: int) -> void:
+	hooks.talk(face, 0xA)
+	hooks.text(first, 0xA)
+	hooks.talk(0x15, 0x1B, 0)
+	hooks.talk(0x10, 0x1B, 1)
+	hooks.text(0xDD, 0x1B)
+	hooks.talk(0x1B, 0x1B, 0)
+	hooks.text(answer, 0x1B)
+	hooks.text(0xDF, 0xA)
+	hooks.text(0xE0, 0x1B)
+	hooks.text(0xE1, 0xA)
+	hooks.wait()
+	var n := 8
+	for s in range(1, 7):
+		n += 0 if _p2m7_blown(w, s) else 2
+	for k in [252, 253] if first == 0xDC else []:
+		n += 40 if _p2m7_target(w, k) else 0
+	hooks.message(0xF4, [["num", n]])
+	w.set_ds8(A + 0xF2, 0x80)
+
+
+## 0xA: "search, 20 AP" always
+static func p2m7_menu(_w: Pd2World, _u: int) -> Variant:
+	return [1, 0, null]
+
+
+## a bulkhead's control: it is opened, or shut: on a charge it is gone, and whoever stands in the groove is crushed
+static func _p2m7_bulkhead(w: Pd2World, hooks: AdvScripts.Hooks, i: int) -> int:
+	var D: Dictionary = P2M7_DOORS[i]
+	if _p2m7_blown(w, D.site):
+		return 0xE8
+	if _p2m7_shut(w, D):
+		if hooks.agree(0xE5, [], 9):
+			return 0xAD
+		_p2m7_open(w, D)
+		if _p2m7_blown(w, 6):
+			_p2m7_flood(w, hooks)
+		else:
+			_p2m7_patch(w, hooks, D.patch + 1)
+		hooks.view()
+		return 0xE6
+	var there: bool = D.groove.any(func(h: Vector2i) -> bool: return AdvScripts.occ(w, h.x, h.y) != -1)
+	if hooks.agree(0x105 if there else 0xE2, [], 8):
+		return 0xAD
+	if _p2m7_get(w, D.charge) == 1:
+		_p2m7_boom(w, hooks, D.groove[0 if _p2m7_bomb_at(w, D.groove[0]) else 1])
+		_p2m7_ruin(w, D)
+		if _p2m7_blown(w, 6):
+			_p2m7_flood(w, hooks)
+		else:
+			_p2m7_patch(w, hooks, D.patch, 1)
+		hooks.view()
+		_p2m7_open(w, D)
+		return 0xE3
+	var wet := five(w, 0x74) if i == 1 else _p2m7_get(w, D.wet)     # (the second reads the water's height: kept)
+	_p2m7_patch(w, hooks, D.patch + (4 if wet else 2))
+	hooks.view()
+	var hit := false
+	for h in D.groove:
+		var k := AdvScripts.occ(w, h.x, h.y)
+		if k == -1:
+			continue
+		if w.ub(k, 0x34) != 0xFF:
+			Action.destroy_pc98(w, w.ub(k, 0x34))
+			w.setb(k, 0x34, 0xFF)
+		Action.destroy_pc98(w, k)
+		_p2m7_boom(w, hooks, h)
+		hit = true
+	if hit:
+		hooks.message(0x107)
+	AdvPart1._orb(w, D.flag, 0x40)
+	return 0xE4
+
+
+## 0x18: 20 AP: a target beside the unit caught (1), else the hex: a switch, a bulkhead's control, a lift
+static func p2m7_command(w: Pd2World, rng: Pd2Random, u: int, hooks: AdvScripts.Hooks) -> int:
+	if w.sb(u, 0xE) < 20:
+		hooks.line(0xEF)
+		return 0
+	_p2m7_grooves(w)
+	w.setb(u, 0xE, w.ub(u, 0xE) - 20 & 0xFF)
+	var at := AdvPart1.pos(w, u)
+	for h in AdvPart1._p1m3_around(at, 1):
+		if AdvScripts.occ(w, h.x, h.y) in [252, 253]:
+			_p2m7_done(w, hooks, AdvScripts.talk_face(w, rng, w.sb(u, 0xB)), 0xDC, 0xDE)
+			return 1
+	if at == Vector2i(0x2D, 0x23):
+		hooks.message(0x10A if _p2m7_blown(w, 6) else 0xD6)
+		return 0
+	if at in P2M7_SWITCHES:
+		var W: Array = P2M7_SWITCHES[at]
+		if _p2m7_get(w, W):
+			hooks.message(0xF1)
+			return 0
+		_p2m7_patch(w, hooks, W[2])
+		hooks.view()
+		_p2m7_set(w, W)
+		hooks.message(0xF0)
+		return 0
+	for i in 3:
+		if at in P2M7_DOORS[i].at:
+			hooks.message(_p2m7_bulkhead(w, hooks, i))
+			return 0
+	for i in 5:
+		if xy(w, P2M7_SITES, i) == at:
+			hooks.message(0xE9 + i)
+			return 0
+	var device := range(7).any(func(j: int) -> bool: return xy(w, P2M7_DEVICES, j) == at)
+	hooks.message(0xF1 if device else 0xEE)
+	return 0
+
+
+## (null: the turn goes on)
+static func _p2m7_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, g: int) -> Variant:
+	w.mission_turn = w.mission_turn + 1 & 0xFFFF
+	if _p2m7_blown(w, 6):
+		_p2m7_rise(w, hooks)
+		if w.ds8(A + 0xF2) == 0x82:
+			return 0
+	var hour := w.start_time + w.mission_turn & 0xFFFF
+	if hour in P2M6_HOURS:
+		if AdvScripts.players_on_map(w) == 0:    # (0x37BC)
+			w.set_ds8(A + 0xF2, 0x82)
+		if w.ds8(A + 0xF2):
+			return 0
+		_p2m6_call(w, rng, hooks, g)             # (nobody of groups 0, 2, 4 left: the first's sign, kept)
+		for t in P2M6_HOURS[hour]:
+			hooks.text(t[0], t[1])
+		hooks.wait()
+		if hour == 0x9C:
+			w.set_ds8(A + 0xF2, 0x82)
+			return 0
+	if w.fault == "":
+		AdvScripts._flight_turn(w, rng, hooks)
+	return null
+
+
+static func _p2m7_foe(w: Pd2World, h: Vector2i) -> bool:
+	var k := AdvScripts.occ(w, h.x, h.y)
+	return k != -1 and w.sb(k, 0x36) >= 3
+
+
+## the charges in the grooves, the reserves sent, the enemy at a shut bulkhead's control opens it, the clock
+static func _p2m7_stage1(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	_p2m7_grooves(w)
+	var t := five(w, 0x8C)
+	for i in 5:
+		if t % 3 == i % 3 and t <= 12 + i % 3:
+			for g in range(23 + 5 * i, 27 + 5 * i):
+				if not AdvPart1.G(w, g, 2) & 0x30:
+					AdvPart1.setG(w, g, 0x1D, w.mission_turn & 0xFF)
+					AdvPart1.setG(w, g, 0x1E, w.mission_turn >> 8 & 0xFF)
+					break
+	for D in P2M7_DOORS:
+		if (_p2m7_foe(w, D.at[0]) or _p2m7_foe(w, D.at[1])) and not _p2m7_blown(w, D.site) and _p2m7_shut(w, D):
+			_p2m7_patch(w, hooks, D.patch + 1)
+			_p2m7_open(w, D)
+			if _p2m7_blown(w, 6):
+				_p2m7_flood(w, hooks)
+	set_five(w, 0x8C, t + 1 if t < 15 else 0)
+
+
+## the player's units on duty beside the lift of their number (byte +f: 8, then +0xA as the lift left it: kept)
+static func _p2m7_put(w: Pd2World, f: int) -> void:
+	var n := [0, 0, 0, 0, 0]
+	for k in 254:
+		var i := w.ub(k, f)
+		if w.ub(k, 0x36) == 0 and w.ub(k, 0xD) and w.ub(k, 0) & 0xD == 0xC and i <= 4:
+			var p := xy(w, P2M7_LIFTS + 64 * i, n[i])
+			w.setb(k, 9, p.x & 0xFF)
+			w.setb(k, 0xA, p.y & 0xFF)
+			n[i] += 1
+
+
+## 0x172E: down from the lifts
+static func _p2m7_start(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	AdvScripts.group_scan_pc98(w)
+	_p2m7_put(w, 8)
+	var h := AdvScripts.first_alive(w)
+	if h != -1:
+		hooks.talk(AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, h)), 0xA)
+		hooks.text(0xCA, 0xA)
+		hooks.talk(0x15, 0x1B, 0)
+		hooks.talk(0x10, 0x1B, 1)
+		hooks.text(0xCB, 0x1B, [["sign", h / 2]])
+		hooks.text(0xCC, 0xA)
+		hooks.wait()
+	for a in range(0x5A, 0x8E):
+		w.set_ds8(A + a, 0)
+	for D in P2M7_DOORS:
+		AdvPart1._orb(w, D.flag, 0x40)
+	for k in range(0x28, 0xEF):
+		if w.ub(k, 1) >> 2 & 3 == 2 or w.ub(k, 1) >> 4 & 3 == 2:
+			Action.destroy_pc98(w, k)
+		else:
+			w.setb(k, 0, w.ub(k, 0) & 0xF7)
+			w.setb(k, 9, 0xFF)
+	for g in range(6, 16):
+		if not AdvPart1.G(w, g, 5) or AdvPart1.G(w, g, 0x16) == 0xFF or not AdvPart1.G(w, g, 2) >> 4 & 3 in [1, 2]:
+			continue
+		var i := rng.r16(3)
+		Ai.group_retarget(w, g, Pd2World.s16(w.ds16(A + 0x99 + 4 * i)), Pd2World.s16(w.ds16(A + 0x9B + 4 * i)), true)
+		AdvPart1.setG(w, g, 2, AdvPart1.G(w, g, 2) | 0x30)
+		for m in 16:                             # (an empty slot, 255: group 0's order byte, kept)
+			var k := AdvPart1.G(w, g, 6 + m)
+			if k == 0xFF:
+				AdvPart1.setG(w, 0, 0, AdvPart1.G(w, 0, 0) & 0xF7)
+			else:
+				w.setb(k, 0, w.ub(k, 0) & 0xF7)
+	for i in 5:
+		for g in range(23 + 5 * i, 27 + 5 * i):
+			for m in 16:
+				var k := AdvPart1.G(w, g, 6 + m)
+				if k != 0xFF:
+					w.setb(k, 7, 0)
+					w.setb(k, 8, 0)
+	w.set_ds8(A + 0xF1, 1)
+	for g in range(23, 48):
+		var f := AdvPart1.G(w, g, 2)
+		if f >> 4 & 3 == 2:
+			AdvPart1.setG(w, g, 2, f & 0xF)
+			AdvPart1.setG(w, g, 0x1D, 0xFF)
+			AdvPart1.setG(w, g, 0x1E, 0xFF)
+		else:
+			AdvPart1.setG(w, g, 2, f & 0xF | 0x20)
+	for i in 5:                                  # each sector's reserves at its lift, else the first not blown up
+		var j := -1
+		for q in [i, 0, 1, 2, 3, 4]:
+			if j == -1 and not _p2m7_blown(w, q + 1):
+				j = q
+		for g in range(23 + 5 * i, 27 + 5 * i):
+			for m in 16:
+				var k := AdvPart1.G(w, g, 6 + m)
+				if k == 0xFF:
+					continue
+				if j == -1:
+					Action.group_drop_pc98(w, g, k)
+				else:
+					w.setb(k, 9, P2M7_ROOMS[j].x)
+					w.setb(k, 0xA, P2M7_ROOMS[j].y)
+	_p2m7_put(w, 0xA)
+	for i in 5:
+		var n := 0
+		for m in 16:
+			var k := AdvPart1.G(w, 27 + 5 * i, 6 + m)
+			if k != 0xFF:
+				var p := xy(w, P2M7_FOES + 32 * i, n)
+				w.setb(k, 9, p.x & 0xFF)
+				w.setb(k, 0xA, p.y & 0xFF)
+				w.setb(k, 0, w.ub(k, 0) | 8)
+				n += 1
+	for s in range(1, 6):
+		if _p2m7_blown(w, s):
+			_p2m7_patch(w, hooks, P2M7_ROOM_PATCH[s - 1])
+	for s in range(1, 6):
+		if _p2m7_blown(w, s) and _p2m7_bomb(w, s) != -1:
+			w.bombs[4 * _p2m7_bomb(w, s)] = 0xFF
+	for t in [[252, 0x23], [253, 0x25]]:
+		w.setb(t[0], 7, t[1])
+		w.setb(t[0], 8, 0x42)
+		w.setb(t[0], 9, t[1])
+		w.setb(t[0], 0xA, 0x42)
+		w.setb(t[0], 0, w.ub(t[0], 0) | 8)
+	w.setb(39, 0, w.ub(39, 0) & 0xFE)
+	AdvPart1._orb(w, 0x4E, 1)
+
+
+## 0xDD9
+static func p2m7_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	var g := AdvScripts.first_alive(w)
+	if stage == 0:
+		var r: Variant = _p2m7_stage0(w, rng, hooks, g)
+		if r != null:
+			return r
+	elif stage == 1:
+		_p2m7_stage1(w, hooks)
+	if w.fault != "":
+		return 0
+	if not w.ds8(A + 0x4E) & 1:
+		_p2m7_start(w, rng, hooks)
+	elif AdvScripts.players_on_map(w) == 0:
+		w.set_ds8(A + 0xF2, 0x82)
+	elif not _p2m7_target(w, 253) and not _p2m7_target(w, 252):
+		_p2m7_done(w, hooks, AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g)), 0xF2, 0xF3)
+	return 0
+
+
+static func p2m7_over(w: Pd2World, _rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
+	w.set_ds8(A + 0xF2, 0x82)
+	return 0
+
+
+## 0x275E: a charge on the site under the unit
+static func p2m7_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks) -> int:
+	var at := AdvPart1.pos(w, u)
+	var s := 1
+	while s <= 12 and xy(w, P2M7_SITES, s - 1) != at:
+		s += 1
+	if s > 12 or low(w, 0x4F + 2 * s):
+		return -1
+	if AdvScripts.bomb_on(w, s):
+		hooks.message(0x101 if s < 6 else 0x103 if s == 6 else 0xCE)
+		return -2
+	hooks.message(0x100 if s < 6 else 0x102 if s == 6 else 0x106)
+	if hooks.agree(0xA4, [], 4):
+		hooks.line2(0xA5)
+		return -2
+	hooks.line2(0xA6)
+	return s
+
+
+## 0x28A4: the map as it was left
+static func p2m7_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	for s in [1, 3, 5]:
+		if _p2m7_blown(w, s):
+			_p2m7_patch(w, hooks, P2M7_ROOM_PATCH[s - 1])
+	var n := five(w, 0x74)
+	if n in [1, 2]:
+		_p2m7_patch(w, hooks, 0x7D + n)
+		var shut := n == 2 or _p2m7_all_shut(w)
+		for D in P2M7_DOORS:
+			if _p2m7_get(w, D.wet) != 1:
+				continue
+			_p2m7_patch(w, hooks, D.water)
+			if not shut:
+				if _p2m7_blown(w, D.site):
+					_p2m7_patch(w, hooks, D.water_gone)
+				elif not _p2m7_shut(w, D):
+					_p2m7_patch(w, hooks, D.water_open)
+	else:
+		for D in P2M7_DOORS:
+			_p2m7_patch(w, hooks, D.patch + (0 if _p2m7_blown(w, D.site) else 2 if _p2m7_shut(w, D) else 1))
+	for W in P2M7_SWITCHES.values():
+		if _p2m7_get(w, W) == 1:
+			_p2m7_patch(w, hooks, W[2])
+	_p2m7_wet(w, hooks, mini(n, 2))
+	return 0
+
+
+## 0x2D10: a lift blown up with the enemy's reserves waiting there, the water supply room, a shut bulkhead
+static func p2m7_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
+	var s := Pd2World.s8(w.bombs[4 * i + 3])
+	if s >= 1 and s <= 5:
+		var at: Vector2i = P2M7_ROOMS[s - 1] if s < 5 else Vector2i(0x3F, 0x41)  # (beside the fifth: nobody waits there, kept)
+		hooks.scroll(at.x, at.y)
+		set_low(w, 0x4F + 2 * s, 2)
+		_p2m7_patch(w, hooks, P2M7_ROOM_PATCH[s - 1] + (mini(five(w, 0x74), 2) if s in [2, 4] else 0), 1)
+		for g in range(23, 48):
+			for m in 16:
+				var k := AdvPart1.G(w, g, 6 + m)
+				if k != 0xFF and Vector2i(w.ub(k, 9), w.ub(k, 0xA)) == at and not w.ub(k, 0) & 8:
+					Action.destroy_pc98(w, k)
+	elif s == 6:
+		hooks.scroll(0x2D, 0x23)
+		set_low(w, 0x5B, 2)
+		_p2m7_rise(w, hooks)
+		if w.ds8(A + 0xF2) != 0x82:
+			hooks.message(0xD0)
+	elif s >= 7 and s <= 12:
+		var D: Dictionary = P2M7_DOORS[(s - 7) / 2]
+		if not _p2m7_blown(w, D.site) and _p2m7_shut(w, D):
+			hooks.scroll(D.at[0].x, D.at[0].y)
+			_p2m7_ruin(w, D)
+			_p2m7_open(w, D)
+			if _p2m7_blown(w, 6):
+				_p2m7_flood(w, hooks)
+			else:
+				_p2m7_patch(w, hooks, D.patch, 1)
+	return 0
+
+
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScripts.Hooks, arg := 0) -> Variant:
@@ -2042,6 +2567,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return AdvScripts._flight_turn(w, rng, hooks)
 				5: return AdvScripts._flight_turn(w, rng, hooks)
 				6: return AdvScripts._flight_turn(w, rng, hooks)
+				7: return AdvScripts._flight_turn(w, rng, hooks)
 		"menu":
 			match m:
 				1: return p2m1_menu(w, arg)
@@ -2050,6 +2576,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_menu(w, arg)
 				5: return p2m5_menu(w, arg)
 				6: return p2m6_menu(w, arg)
+				7: return p2m7_menu(w, arg)
 		"command":
 			match m:
 				1: return p2m1_command(w, rng, arg, hooks)
@@ -2058,6 +2585,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_command(w, rng, arg, hooks)
 				5: return p2m5_command(w, rng, arg, hooks)
 				6: return p2m6_command(w, rng, arg, hooks)
+				7: return p2m7_command(w, rng, arg, hooks)
 		"turn":
 			match m:
 				1: return p2m1_turn(w, rng, arg, hooks)
@@ -2066,6 +2594,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_turn(w, rng, arg, hooks)
 				5: return p2m5_turn(w, rng, arg, hooks)
 				6: return p2m6_turn(w, rng, arg, hooks)
+				7: return p2m7_turn(w, rng, arg, hooks)
 		"over":
 			match m:
 				1: return p2m1_over(w, rng, hooks)
@@ -2074,6 +2603,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_over(w, rng, hooks)
 				5: return p2m5_over(w, rng, hooks)
 				6: return p2m6_over(w, rng, hooks)
+				7: return p2m7_over(w, rng, hooks)
 		"place":
 			match m:
 				1: return p2m1_place(w, arg, hooks, rng)
@@ -2082,6 +2612,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_place(w, arg, hooks)
 				5: return p2m5_place(w, arg, hooks)
 				6: return p2m6_place(w, arg, hooks)
+				7: return p2m7_place(w, arg, hooks)
 		"redo":
 			match m:
 				1: return p2m1_redo(w, hooks)
@@ -2090,6 +2621,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_redo(w, hooks)
 				5: return p2m5_redo(w, hooks)
 				6: return p2m6_redo(w, hooks)
+				7: return p2m7_redo(w, hooks)
 		"blast":
 			match m:
 				1: return p2m1_blast(w, arg, hooks)
@@ -2098,4 +2630,5 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				4: return p2m4_blast(w, rng, arg, hooks)
 				5: return 0
 				6: return p2m6_blast(w, arg, hooks)
+				7: return p2m7_blast(w, arg, hooks)
 	return 0

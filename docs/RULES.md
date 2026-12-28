@@ -3711,6 +3711,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P23 | part 1's 1‑2, the artillery lent (TACTICS1 ovseg 24 0xB59) | the list of four groups is cleared one word past its end, four times: the empty entries hold what the stack held, each takes two turns off and marks a byte 35 times as far (emulated with known words there) | R (fewer than four groups lent) | the eight turns (what lies there, return segments and registers, is not −1), no stray mark |
 | P24 | part 1's 1‑3, the column's places at the start (TACTICS1 ovseg 25 0x2717) | the road has 15 columns, 15 − (+0x1C / 10); a group waiting at (9, 5) with +0x1C 0–9 (or 160 and up, which the data never gives) reads a stack byte past the "taken" list, then hexes past the file | R (a squad still landing while the column waits at (9, 5)) | as a column already taken: its units at (69, 13) |
 | P25 | the plan editor's leaving in 1‑1 and 1‑3 (BRIEFING 3D5:537, 45B:3A9) | a pilot the group's drop does not find (a unit below 28 with another's crew) is met again for ever | U (in play the units below 27 carry their own crew) | the pilot stays, the scan goes on |
+| P26 | part 2's 2‑7, a charge taken out (TACTICS2 ovseg 29 0x368A) | a site without a charge: the search goes on past the 15 entries until some byte is the site's number, and the byte three before it becomes 0xFF | R (a bulkhead has two sites; blown up with a charge on one only) | nothing is taken out |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4407,6 +4408,24 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
 - *Kept slips.* The first building, already a heap of rubble, also says "nothing in particular"; four sectors' smoke count is kept
   in four bits against a limit of 20: it never ends (sector 2's does).
 
+**Part 2, mission 7** (Deadfall; TACTICS2 ovseg 29; `verify_pc98_p12.py p2m7`, notes/p2m7-reading.md)
+
+- *No briefing, no mission data.* REPORT2 exits 0xE0 after 2‑6 and TACTICS2 starts on the same save: the units, groups,
+  explosives and blown-up sites are 2‑6's (INIT2's seventh entry is never read there). A unit that took lift n in 2‑6 (+8) comes
+  down beside it; each sector's reserves wait in its lift's room, or in the first lift room not blown up (none: they are gone).
+- *The hexes.* Searching costs 20 AP. Eight switches change the map, once each. Three bulkheads, two controls each: shut at the
+  start, opened or shut by a question; whoever stands in the groove is crushed; shut on a charge in the groove, it is gone.
+  An enemy at a shut one's control opens it.
+- *The charges* (12 sites): 1‑5 the lifts (the reserves in the room go too), 6 the water supply room, 7‑12 the grooves.
+- *The water.* With site 6 gone it covers the hall and passes every bulkhead open or gone. With all three shut it rises each
+  turn: at 2 every unit in it is lost.
+- *Ends.* 0x80 with a target (units 252, 253) beside the unit that searches, or both dead; the score told is 8, 2 for each of the sites 1‑6
+  still there, 40 for each target alive (caught only). 0x82 with nobody left on the map, or at hour 0x9C.
+- *Kept slips.* The second bulkhead's picture when shut reads the water's height, not its own bit; the fifth lift's blast looks
+  for the reserves one hex off, so none are lost; a groove once charged stays so; an empty member slot clears group 0's
+  order bit; with groups 0, 2 and 4 gone headquarters calls the first by name.
+- A bulkhead blown up with no charge for its second site makes the original search past the explosives' table (P26).
+
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's
 turn scripts call it while the approach is not flown (block +0x4E bit 0): the radar opens
@@ -4637,7 +4656,8 @@ hooks that do more (`rules.brief_start_hook_pc98`, `sortie_hook_pc98`, `plan_ord
   to the pool, and the group's +3 bit 0 is cleared (set for the others). Nothing is asked anywhere.
 - **The pages** also outline a cell of the plan grid (white and black by turns) and draw routes on the grid; page D
   has its own heading. 1‑4's first page counts the crews of status 0 with +4 not 0 and names the first.
-- 2‑7 has no briefing: BRIEF2 exits 0x80 at once, so CONTROL goes on to TACTICS2.
+- 2‑7 has no briefing: BRIEF2 exits 0x80 at once, so CONTROL goes on to TACTICS2. The port goes to the battle
+  from there and from REPORT2's 0xE0 (`battle._adv_to_brief`).
 - *Kept slips.* Launcher 0x11's count is compared with machine 6's stock, not its own. When a pilot is taken out by
   the orders, +0 bit 2 is cleared on the member that moves into the slot (none: group 0's name), and the scan goes on
   from slot 1. 1‑1's first map asks for a box of fill 4, which the drawing routine refuses: nothing blinks.
