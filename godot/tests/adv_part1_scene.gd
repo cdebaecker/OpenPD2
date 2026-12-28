@@ -135,6 +135,7 @@ func _init() -> void:
 	await third(gd)
 	await fourth(gd)
 	await fifth(gd)
+	await sixth(gd)
 	print("adv_part1_scene ", "ok" if ok and tw.fault == "" else "FAILED")
 	quit(0 if ok else 1)
 
@@ -383,6 +384,80 @@ func fourth(gd) -> void:
 	tw.ds[0x76] = 11 << 1
 	AdvScripts.run(tw, rng, 4, "turn", hk, 1)
 	want(tw.ds[0xF2] == 0x82, "eleven through: the end 0x%X" % tw.ds[0xF2])
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)
+	want(tw.fault == "", "no fault '%s'" % tw.fault)
+	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
+
+
+## 1-6: the search, the block's charge, the general found, the enemy's call, the blast, the end
+func sixth(gd) -> void:
+	b.queue_free()
+	await process_frame
+	var tw := await begin(gd, 6)
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var rng: Pd2Random = b.adv_tactics_rng
+	want(b.adv_battle_end == -1 and b.adv_tactics_hooks.m == 6, "1-6 begun, end %d, script %d" % [b.adv_battle_end, b.adv_tactics_hooks.m])
+	tw.play_safe = true
+	for k in [0, 1]:
+		AdvPart1.put(tw, 8 + k, 0x1E + k, 0x3C)
+		tw.setb(8 + k, 0, 0xC)
+		tw.setb(8 + k, 0xD, 100)
+		tw.setb(8 + k, 0x36, 0)
+		tw.crew[16 * tw.ub(8 + k, 0xB) + 5] = 0
+	Mission.rebuild_occupancy(tw)
+	tw.ds[0x4E] = 0
+	AdvScripts.run(tw, rng, 6, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1, "the script's start")
+	var entry: String = b.adv_mission_entry(6, AdvScripts.run(tw, rng, 6, "menu", hk, 8))
+	want(entry.begins_with("Search") and entry.ends_with("AP") and entry.length() == 13, "the menu's entry '%s'" % entry)
+	var n := lines.size()
+	for i in 13:                              # the block's seven places first, then the others: found at the last
+		AdvPart1.put(tw, 8, AdvPart1.P1M6_SITES[i].x, AdvPart1.P1M6_SITES[i].y)
+		tw.setb(8, 0xE, 40)
+		AdvScripts.run(tw, rng, 6, "command", hk, 8)
+		if i == 0:
+			want(tw.ds[0x6C] == 6 << 1 | 1, "the charge's six turns 0x%X" % tw.ds[0x6C])
+	want(tw.ds[0x6A] == 8 << 1 | 1 and tw.ds[0x6B] >> 4 == 1 and lines.size() - n > 1, "found by unit 8: 0x%X" % tw.ds[0x6A])
+	AdvPart1.put(tw, 8, 23, 31)
+	tw.setb(8, 0xE, 40)
+	want(AdvScripts.run(tw, rng, 6, "place", hk, 8) == 1, "a charge's place at the block")
+	tw.ds[0x6A] = 0
+	AdvScripts.run(tw, rng, 6, "command", hk, 8)
+	want(tw.ds[0x6C] & 0x40 != 0 and tw.ds[0x50] & 0x40 != 0 and tw.fault == "", "the charge found, fault '%s'" % tw.fault)
+	tw.ds[0x6A] = 8 << 1 | 1
+	AdvPart1.put(tw, 8, 0x1E, 0x3C)
+	Mission.rebuild_occupancy(tw)
+	for t in 3:
+		AdvScripts.run(tw, rng, 6, "turn", hk, 0)
+	n = lines.size()
+	AdvScripts.run(tw, rng, 6, "turn", hk, 1)
+	want(tw.ds[0x6E] & 1 == 1 and tw.ds[0x70] & 1 == 1 and lines.size() - n > 20 and tw.fault == "", "the report and the enemy's call, %d lines, fault '%s'" % [lines.size() - n, tw.fault])
+	want(AdvPart1.G(tw, 18, 5) == 2 and AdvPart1.G(tw, 18, 6) == 0x1D and tw.ub(0x1D, 7) == 0x3D, "the boats set out")
+	AdvPart1.put(tw, 100, 30, 33)
+	tw.setb(100, 0, 0xC)
+	tw.setb(100, 0xD, 100)
+	Mission.rebuild_occupancy(tw)
+	hk.refresh()                              # (a talk leaves the area map up until the view is drawn again)
+	await picture("block", Vector2i(28, 32))
+	var before := tw.T.duplicate()
+	for t in 3:
+		AdvScripts.run(tw, rng, 6, "turn", hk, 0)
+	want(tw.ds[0x50] & 1 == 1 and tw.ds[0xF1] == 2 and tw.T != before and tw.ub(100, 0) & 1 == 1 and tw.fault == "", "the block gone, fault '%s'" % tw.fault)
+	await picture("block_gone", Vector2i(28, 32))
+	AdvPart1.put(tw, 8, 23, 31)
+	want(AdvScripts.run(tw, rng, 6, "place", hk, 8) == -1, "no place left at the block")
+	AdvScripts.run(tw, rng, 6, "redo", hk)
+	for c in 64:
+		if tw.crew[16 * c + 4] == 0xF:
+			tw.crew[16 * c + 4] = 4
+	AdvPart1.put(tw, 8, 0xFF, 0xFF)           # (the finder on board the boat)
+	tw.setb(8, 0x33, 0x1D)
+	tw.setb(8, 0x34, 0x1D)
+	tw.setb(0x1D, 0, 0xC)
+	AdvScripts.run(tw, rng, 6, "over", hk)
+	want(tw.ds[0xF2] == 0x83, "the general away: the end 0x%X" % tw.ds[0xF2])
 	for t in lines:
 		if t.contains("%"):
 			want(false, "a text's argument left out: " + t)

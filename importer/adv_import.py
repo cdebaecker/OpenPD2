@@ -210,6 +210,8 @@ AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7
               'p1m3.yield': {1: 0x948B}, 'p1m3.fight': {1: 0x949A},
               # its mission 4 (ovseg 26 0xA)
               'p1m4.0': {1: 0x94CC},
+              # its mission 6 (ovseg 28 0x31, the search's AP digits at bytes 9-10)
+              'p1m6.0': {1: 0x9556}, 'p1m6.1': {1: 0x9564},
               'agreed': {1: 0x7BB3},                                # DS:0x5EB8, the message window's
               # part 2's mission 1 (ovseg 23 0x269)
               'p2m1.0': {2: 0x967A},

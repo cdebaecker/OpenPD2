@@ -4271,6 +4271,25 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
 - *Kept slips.* A site already blown up can be mined again (the charge then does nothing). The third bridge's ruin spares
   the units on (33, 10) and (34, 10). Site 9's ruin is not put back when a battle is resumed.
 
+**Part 1, mission 6** (Treasure Hunt; TACTICS1 ovseg 28; `verify_pc98_p12.py p1m6`, notes/p1m6-reading.md)
+
+- *The search.* Thirteen places: a block of seven buildings and six others. A search costs 16 AP, 8 with crew +8 bit 0.
+  The third place searched for the first time decides where the general is: in the other kind, at its last place
+  searched. So he is never found before every place of that kind has been searched once.
+- *The charge.* The first search starts a countdown of 6 turns (told as minutes, 5 a turn). A second search of a place
+  of the block finds the charge. At 0 the block is destroyed, with everything in play between (13, 21) and (53, 46);
+  what stands on a changed hex then loses 2–20 of its condition.
+- *Found.* The report is made after the player's turn; the recovery flights (groups 18–22, units 29–38) set out from one of
+  three points each.
+- *Three turns left:* groups 24–31 set out for (5, 8) and the enemy's commander calls. Crew 38's +4 (0xFE) remembers the
+  call: a second try has another talk. If the call was made, the enemy is alerted once the block is gone.
+- *Two turns left:* units 40–55 make for an edge.
+- *Leaving.* A unit on row 1 may leave the map while the general is not found; a machine beside a helicopter or
+  carrier can be taken on board (without room: only its crew, the machine destroyed); a shuttle asks to take off.
+- *Ends.* 0x82, but with the finder on board unit 29 or 30, neither lost: 0x80 with six crews lent or more, else 0x83.
+  The battle ends with units 29 and 30 both on duty and off the map, or nobody left in play or to wait for.
+- *Kept slip.* The near and the far edge are mixed up: units 40–55 run to the far one, across the blast.
+
 **Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 3,900 cases,
 `verify_pc98_p12.py p2m1`; read in `notes/p2m1-reading.md`):
 - **The convoy.** Twenty trailers (units 40–59) and four escorts go to the ship (unit 67). The start puts

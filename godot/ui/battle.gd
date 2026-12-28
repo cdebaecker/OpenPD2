@@ -891,7 +891,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 5, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 6, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -2754,6 +2754,8 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 				return GameData.call_sign(battle.campaign, int(n))
 			"hhmm":
 				return "%04d" % int(n)
+			"clock":                              # 5AC:13A5
+				return "%02d:%02d" % [int(n) / 100, int(n) % 100]
 			"round":
 				return str(GameData.tables(battle.campaign).ammo_names.get(str(int(n)), ""))
 			"launcher":
