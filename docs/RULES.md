@@ -3699,7 +3699,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P11 | the reinforcements (ovseg 20 0x704) | as H3: a member that stays in its slot runs it forever | U | next slot |
 | P13 | the crew screen's rank line (BRIEF3 14CD:D4) | "%s%s" of the branch and rank (+0xE: BRIEF3's pointers DS:0x5D86 at & 0x1F, ranks 16 and up reading the branch table and the mission names after it) into a 16‑byte local: 16 bytes or more overwrite the frame | N (the shipped crews reach 14) | the text is shown whole |
 | P12 | the support request's unit list (ovseg 22 0x734) | as C2: more than 92 rows (members of groups 0–22 of types 3–5); the 93rd overwrites its own state array and runs past its 92‑pointer heap block | not counted per mission | the first 92 are listed |
-| P7 | Part 3 talks (missions 1–3); part 1's 1‑1 (a group, or the squad, with nobody left to answer) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
+| P7 | Part 3 talks (missions 1–3); part 1's 1‑1 and 1‑2 (a group, or the squad, with nobody left to answer) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 | P14 | the battle end (TACTICS 1420:339) | the sensor clear runs 42 entries; the last five bytes are the block's +0..+4 (the free pilots) | N (every end but 0xC0) | the clear stops at the list's end |
 | P15 | the move entries' map (TACTICS ovseg 0 0x41A via 0x751) | a negative AP: the box no longer holds the unit; its start cell is written outside the block | R (a negative AP) | no map: the move entry does nothing |
 | P17 | the secret shop's items row (TACTICS3 ovseg 2 0x1A2F via ovseg 7 0x249D) | a slot with a launcher fed from pocket 13–15 marks its 12‑word table past its end: 13 the unit's record pointer (the machine read from DS:0xD on), 14 the saved BP, 15 the return address (12 is the count, zeroed after: harmless) | N (needs the debug word's 0x20, never set; pocket numbers 0–11) | the mark skipped |
@@ -3708,6 +3708,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P20 | the area map's status list (TACTICS3 ovseg 18 0x3388) | a group 0–22 of type 5–7 (+2 bits 1–3): the type text runs past 歩陸砲空輸 into the formats after it, and the status text is a local never written (the 5-entry pointer table read past: the saved BP and the return address give the call sign's buffer) | N (the groups' types are 0–4) | the list stops at that row |
 | P21 | part 3's radio text arguments (TACTICS3 ovseg 21 0x20D through 3E0:3) | a call sign past DS:0x10A's three entries (a crew's +5 / 2 above 2): the next words are other data read as string pointers; or a crew record the script reads as missing | reachable only through P7's crew 0xFF (mission 2's retreat call with groups 0, 2, 4 dead and other player units on the map): a sortie's crews keep +5 = their group, the speakers come from groups 0, 2, 4 (§3 part 3) | the argument printed empty |
 | P22 | the strike fire (TACTICS ovseg 22 0x2D9 via 0x2266) | a type‑5 strike at a unit destroyed since its order aims at (−1, −1): the occupancy (10B2:49) and the F mine bits read before their blocks | R (a support order's target destroyed before the strike, side 3's turn) | the hex taken as empty (no hit, no mine) |
+| P23 | part 1's 1‑2, the artillery lent (TACTICS1 ovseg 24 0xB59) | the list of four groups is cleared one word past its end, four times: the empty entries hold what the stack held, each takes two turns off and marks a byte 35 times as far (emulated with known words there) | R (fewer than four groups lent) | the eight turns (what lies there, return segments and registers, is not −1), no stray mark |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4186,6 +4187,28 @@ emulated 9,000 cases, `verify_pc98_p12.py p1m1`; read in `notes/p1m1-reading.md`
   equal the player's.
 - **Kept:** the transport's hit animation reuses the unit counter, so its fuel gains 20
   whatever stands there; a crew number passed where a unit number is taken.
+
+**Part 1, mission 2** (ウッド・ペッカー, Wood Pecker; TACTICS1 ovseg 24; `rules.p1m2_*`, `core/adv_part1.gd`;
+emulated 9,000 cases, `verify_pc98_p12.py p1m2`; read in `notes/p1m2-reading.md`):
+- **The column.** The computer's type‑0xF groups go by (12, 12), (8, 8), (7, 8), (6, 8), (6, 7),
+  (5, 5), (4, 4). A unit at x = 1 is through, and counted (the note 0xC1 each turn). During the
+  assault 12 and 24 through are reported once; 36 through end the mission, 0x82, at any time.
+- **The assault.** A group 57–63 at (4, 4): the 213th is there; 31 turns to go (23 when group 35
+  was called: fewer than 10 units of groups 23–25 in play). At the last the fortress falls: 0x83.
+  With 15 left the 213th or an artillery group (8–11 of type 5, in place) asks for its help; yes
+  makes the groups busy and takes 8 turns off (below).
+- **The withdrawal.** 24 units or fewer left in groups 23–35: they turn back, those at the drop
+  point for the east edge; none left on the map wins, 0x80.
+- **The alarm** (once): a unit of 55–207 hit, one of 0–27 hit or seen, or F bit 0 on any hex: the
+  alert (+0xF1 = 2), groups 44–47 set out to (6, 6) / (5, 7).
+- **The end's code.** Nobody of the player's in play: 0x82 when the turns left plus a fifth of
+  units 55–207 make 20 or more, else 0x83. The over hook: 0x83 while the enemy withdraws or with
+  fewer than 36 units left in groups 23–33, else 0x82.
+- **The depots** are 1‑1's: the search and the charges (places 4–7).
+- **Kept:** the assault should wear down groups 53–56; the test is the wrong way round, so
+  nothing happens while one of a pair stands, and after that the player's group 0 loses a member
+  one turn in two (fixed: M16). The lent groups' list is never cleared: its empty entries take
+  two turns each too (P23; fixed: M17).
 
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's

@@ -28,17 +28,19 @@ func picture(n: String, h: Vector2i) -> void:
 	b.get_viewport().get_texture().get_image().save_png("%s/%s.png" % [a[0], n])
 
 
-func _init() -> void:
-	await process_frame
-	var gd = root.get_node("GameData")
-	gd.language = "en"
-	var bw: Pd2World = gd.adv_brief3_world(1, 1)
+var lines := []
+
+
+## the mission begun in the battle scene; its world (null: no import)
+func begin(gd, mission: int) -> Pd2World:
+	var bw: Pd2World = gd.adv_brief3_world(1, mission)
 	if bw == null:
 		print("adv_part1_scene: no import")
-		quit(1)
-		return
+		return null
 	ProbeSortie.landed(bw)
 	bw.ds[0x4E] &= 0xFE                   # (the script's own start, not flown yet)
+	if mission != 1:
+		bw.ds[0x4E] |= 1
 	AdvPart1.setG(bw, 0, 5, 2)            # (group 0 of units 8 and 9 sent out as type 7)
 	for i in 16:
 		AdvPart1.setG(bw, 0, 6 + i, 8 + i if i < 2 else 0xFF)
@@ -48,13 +50,14 @@ func _init() -> void:
 	b.carry = {"adv_world": bw}
 	root.add_child(b)
 	await process_frame
-	var lines := []
+	lines.clear()
 	b.log_hook = func(t): lines.append(t)
 	b.adv_loop = false
 	b._adv_to_tactics(0)
 	var tw: Pd2World = b.adv_tactics_w
 	b.auto_react = true
 	b.w = tw
+	b.mission_index = mission - 1
 	b.names = {"crew": gd.tables("adv1").crew_names, "machine": gd.tables("adv1").machine_names}
 	b._sortie_close()                     # (as _adv_battle_scene)
 	for v in [b.plan_view, b.plan_panel]:
@@ -65,6 +68,17 @@ func _init() -> void:
 	b._scene_setup(false)
 	b.view_w = null
 	await process_frame
+	return tw
+
+
+func _init() -> void:
+	await process_frame
+	var gd = root.get_node("GameData")
+	gd.language = "en"
+	var tw := await begin(gd, 1)
+	if tw == null:
+		quit(1)
+		return
 	var m0: Dictionary = gd.mission("adv1", 0)
 	var m1: Dictionary = gd.mission("adv1", 1)
 	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
@@ -115,5 +129,56 @@ func _init() -> void:
 	AdvScripts.run(tw, rng, 1, "over", hk)
 	want(tw.ds8(0x50ADF2) in [0x80, 0x82, 0x83], "the end's code 0x%X" % tw.ds8(0x50ADF2))
 	print("adv_part1_scene: said %s" % [lines])
+	b.queue_free()
+	await process_frame
+	await second(gd)
 	print("adv_part1_scene ", "ok" if ok and tw.fault == "" else "FAILED")
 	quit(0 if ok else 1)
+
+
+## 1-2: the assault's clock, the artillery lent, the units through, the ends
+func second(gd) -> void:
+	var tw := await begin(gd, 2)
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var rng: Pd2Random = b.adv_tactics_rng
+	tw.play_safe = true
+	want(b.adv_tactics_hooks.m == 2 and tw.adv_part == 1 and tw.ds8(0x50AD4E) & 1 == 1, "1-2 begun")
+	for k in [0, 8]:                      # (8: group 0's first, to answer the calls)
+		tw.setb(k, 0x36, 0)
+		AdvPart1.put(tw, k, 0x30, 0x16 + k)
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+	var i := 0x30 + 72 * 0x16
+	var was := tw.T[i]
+	tw.T[i] = 0xCA
+	var l: String = b.adv_mission_entry(2, AdvScripts.run(tw, rng, 2, "menu", hk, 0))
+	want(l.length() == 13 and l.contains("0"), "the menu's '%s'" % l)
+	tw.T[i] = was
+	want(AdvScripts.run(tw, rng, 2, "place", hk, 0) == 4, "a charge's place at the first depot")
+	AdvPart1.setG(tw, 57, 5, 1)
+	AdvPart1.setG(tw, 57, 0x16, 4)
+	AdvPart1.setG(tw, 57, 0x17, 4)
+	AdvPart1.setG(tw, 57, 0x21, 0)
+	AdvPart1.setG(tw, 8, 0x21, 0x50)
+	AdvPart1.setG(tw, 8, 2, 0x20)
+	AdvPart1.setG(tw, 8, 5, 1)
+	AdvScripts.run(tw, rng, 2, "turn", hk, 0)
+	want(AdvPart1._p1m2_left(tw) == 30, "the 213th there, %d turns left" % AdvPart1._p1m2_left(tw))
+	AdvPart1._p1m2_set_left(tw, 16)
+	AdvScripts.run(tw, rng, 2, "turn", hk, 0)
+	want(AdvPart1._p1m2_left(tw) == 7, "the artillery lent, %d turns left" % AdvPart1._p1m2_left(tw))
+	tw.ds[0x60] = 12 << 1
+	AdvScripts.run(tw, rng, 2, "turn", hk, 0)
+	tw.ds[0x60] |= 24 << 1
+	AdvScripts.run(tw, rng, 2, "turn", hk, 0)
+	want(tw.ds[0x60] & 0xC0 == 0xC0, "12 and 24 reported")
+	AdvPart1._p1m2_set_left(tw, 1)
+	AdvScripts.run(tw, rng, 2, "turn", hk, 0)
+	want(tw.ds8(0x50ADF2) == 0x83, "the fortress taken, code 0x%X" % tw.ds8(0x50ADF2))
+	for s in [1, 0]:
+		AdvScripts.run(tw, rng, 2, "turn", hk, s)
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)
+	want(tw.fault == "", "no fault '%s'" % tw.fault)
+	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])

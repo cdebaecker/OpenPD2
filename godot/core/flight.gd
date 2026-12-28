@@ -99,7 +99,7 @@ static func gb(w: Pd2World, g: int, f: int) -> int:
 
 
 ## groups[g] + f past group 63 on PC-98 (rules._group_byte_pc98): TACTICS' data segment
-## goes on with 223 bytes (DS:0x47A2, w.pc98_gap when held), the DS block (DS:0x4881,
+## goes on with 223 bytes (DS:0x47A2: the timed explosives and the sensors, or w.pc98_gap), the DS block (DS:0x4881,
 ## w.ds), the machine table (DS:0x4976); further is not modelled (a fault).
 const PC98_GROUPS_END := 0x47A2
 const PC98_DS_BLOCK := 0x4881
@@ -111,10 +111,10 @@ const PC98_GRID := 225          # TACTICS' flight grid: 15 x 15 bytes (far point
 static func _group_byte_pc98(w: Pd2World, g: int, f: int) -> int:
 	var a := 0x3EE2 + 35 * g + f
 	if a < PC98_DS_BLOCK:
-		if w.pc98_gap.is_empty():
-			w.fault = "PC-98: a group past 63"
-			return 0
-		return w.pc98_gap[a - PC98_GROUPS_END]
+		var o := a - PC98_GROUPS_END
+		if not w.pc98_gap.is_empty():
+			return w.pc98_gap[o]
+		return w.bombs[o] if o < 60 else w.sensors[o - 60]
 	if a < PC98_MACHINES:
 		return w.ds[a - PC98_DS_BLOCK]
 	if a < PC98_LAUNCHERS:

@@ -867,8 +867,8 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if campaign == "adv3" or campaign == "adv1" and m == 1 else 0     # (the missions ported)
-	if hk.m and tw.adv_part == 1:
+	hk.m = m if campaign == "adv3" or campaign == "adv1" and m <= 2 else 0     # (the missions ported)
+	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
 			tw.map_chunks[n + 1] = [md.M, md.H]
@@ -2717,6 +2717,10 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 					w.safe_hit("P21", "call sign %d past DS:0x10A's three" % int(n))
 					return ""
 				return GameData.adv_area_text(battle.campaign, "sign.%d" % int(n))
+			"call":                               # DS:0x5D6E, the squads' call signs
+				return GameData.call_sign(battle.campaign, int(n))
+			"hhmm":
+				return "%04d" % int(n)
 			"round":
 				return str(GameData.tables(battle.campaign).ammo_names.get(str(int(n)), ""))
 			"launcher":
@@ -2755,9 +2759,9 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		battle.react_sem.wait()
 		battle.waiting_on = ""
 
-	func wait() -> void:
+	func wait(win := -1) -> void:
 		if battle != null:
-			battle.call_deferred("radar_close", -1)
+			battle.call_deferred("radar_close", win)
 
 	func line(msg: int) -> void:
 		if battle != null:
@@ -2778,6 +2782,12 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		if battle == null:
 			return 0
 		return 1 if battle.ask_box(_text(msg, args), false) else 0
+
+	func agree(msg: int, args := []) -> int:      # ovseg 18 0xDFC, DS:0x5EB8's two choices
+		if battle == null:
+			return 0
+		var labels := [GameData.exe_text(battle.campaign, 0x510454), GameData.exe_text(battle.campaign, 0x51045C)]
+		return int(battle.ask_order(_text(msg, args), labels, 4))
 
 	func radar_hit(x: int, y: int) -> void:       # ovseg 21 0x1CAD, Plus Dash's 0x48BA40
 		if battle != null:

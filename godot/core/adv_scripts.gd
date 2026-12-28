@@ -21,7 +21,7 @@ class Hooks:
 	func text(msg: int, colour: int, args := []) -> void:                   # 0x20D
 		pass
 
-	func wait() -> void:                                                    # 0x34E
+	func wait(win := -1) -> void:                                           # 0x34E: the windows closed (-1 all)
 		pass
 
 	func line(msg: int) -> void:                                            # res 5AC:5CE
@@ -35,6 +35,9 @@ class Hooks:
 		return 0
 
 	# part 1's own (AdvPart1; rules.AdvHooks)
+	func agree(msg: int, args := []) -> int:       # ovseg 18 0xDFC(text, 2, 4): 0 = the first, agreed
+		return 0
+
 	func ask(msg: int, args := []) -> int:         # res 5AC:492: 1 = yes
 		return 0
 

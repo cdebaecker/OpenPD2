@@ -513,6 +513,29 @@ func _advanced() -> void:
 		return [b[0], b[1] if b.size() > 1 else -1]
 	r = both(m15)
 	check("M15", r[0][1] == 10, false, r[1], ["need", 10])
+	# M16: the assault's defenders thin out, not the player's group 0
+	var assault := func(fix: bool) -> Array:
+		var w := world(fix)
+		for g in [0, 53, 55]:
+			w.groups[35 * g + 5] = 4
+		w.groups[35 * 55 + 5] = 0
+		var rng := Pd2Random.new(1, true)
+		for i in 12:
+			AdvPart1._p1m2_assault(w, rng)
+		return [w.groups[5] < 4, w.groups[35 * 53 + 5] < 4]
+	r = both(assault)
+	check("M16", r[0], [true, false], r[1], [false, true])
+	# M17: one group lent, two turns less (eight without the fix, P23)
+	var loan := func(fix: bool) -> Array:
+		var w := world(fix)
+		w.play_safe = true
+		w.ds[0x62] = 0x40 | 15 << 1
+		w.groups[35 * 8 + 0x21] = 0x50
+		w.groups[35 * 8 + 2] = 0x20
+		AdvPart1._p1m2_loan(w, Pd2Random.new(1, true), AdvScripts.Hooks.new())
+		return [w.ds[0x62] >> 1 & 0x1F, "P23" in "".join(w.safe_log)]
+	r = both(loan)
+	check("M17", r[0], [7, true], r[1], [13, false])
 
 
 func _ai() -> void:
