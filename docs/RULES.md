@@ -4378,6 +4378,22 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
   of the start's draws can fall on a slot that is no room; a destroyed carrier's own crew is drawn for again for each
   machine on board; giving up spares the crews on duty and draws for all the others.
 
+**Part 2, mission 5** (Purser; TACTICS2 ovseg 27; `verify_pc98_p12.py p2m5`, notes/p2m5-reading.md)
+
+- *The launch.* No flight: the talk with the submarine, its route on the area map, and group 0 comes down at the drop point.
+- *The trailers* (units 48–51) go from one bridge to the other. Beside one, 20 AP inspect it; the first inspected gives
+  the alarm and adds the X4+ to the mission. At the next turn the trailers blow themselves up.
+- *The X4+* (184–191). Once the enemy knows, each trailer in play lets two out beside it, and their group sets out.
+- *The bridges.* Three sites each, no timer: with two charged, each turn asks whether to blow the bridge; the trailers
+  turn round to the other. Blown up before the trailers have come (or a timed charge about to go off then), or
+  the squad seen before that: the mission is lost at once.
+- *The alarm* sends groups 31–36 and 42–45 to the drop point; groups 23–26 follow at hours 0xB7–0xBF, 37 at 0xD9.
+- *Leaving* is by helicopter or shuttle (1-3's rules, 2-4's question). Trailers and X4+ on the east or west edge are gone.
+- *Ends.* 0x83 with a trailer inspected and somebody away on board, else 0x82. The score told: 20, 10 a trailer inspected, 5 an
+  X4+ destroyed or never let out of a destroyed trailer, less half of what is missing to 40 of units 68–161 still alive.
+- *Kept slips.* A timed charge about to go off alarms six wrong groups (36–41) and looks for the trailers in group 0
+  only, 64 times; the squad called off loses every other machine of group 0; killing the enemy costs points.
+
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's
 turn scripts call it while the approach is not flown (block +0x4E bit 0): the radar opens

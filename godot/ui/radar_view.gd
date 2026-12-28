@@ -190,6 +190,8 @@ func _draw_top(ci: CanvasItem) -> void:
 		var t := tex("%s/images/%s/%02d.bmp" % [root, f[0], f[1]])
 		if t:
 			ci.draw_texture(t, Vector2(f[2], f[3]))
+	if box.size.x:
+		ci.draw_rect(Rect2(box), pal(15))
 	if not route.is_empty():
 		if route_xor:
 			var ops := []
@@ -363,10 +365,17 @@ func _blink(c: Vector2i) -> void:
 
 
 var route: Array = []          # 0x453CD0's squares drawn so far (Vector2i, the window's DIB)
+var box := Rect2i()                 # a script's white box (Advanced 2-5's submarine)
 var route_size := 4
 var route_colour := 15
 var route_xor := false
 static var route_skip := false   # DS:0x523E58: a right click during a route skips the waits from then on
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible:
+		route = []
+		box = Rect2i()
 
 
 func route_line(p0: Vector2i, p1: Vector2i, step := 4, sz := 4, colour := 15, xor := false, erase := false) -> void:

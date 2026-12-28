@@ -5,7 +5,8 @@ extends SceneTree
 ## the unit that leaves by the west edge, the ends; 2-2's charges laid by the hour, one defused,
 ## the flood's step, a dam blown up, the enemy worn down; 2-3's stores searched, charged and blown
 ## up, a truck's arrival, the machines taken, the ends; 2-4's rooms and valves closed, its sites blown up,
-## a machine taken on board, the state troops, the ends. Prints what was said; fails on a fault.
+## a machine taken on board, the state troops, the ends; 2-5's launch,
+## a trailer inspected, the X4+ let out, both bridges blown up, the ends. Prints what was said; fails on a fault.
 ## godot [--headless] --path engine/godot -s tests/adv_part2_scene.gd [-- folder for pictures]
 
 var ok := true
@@ -101,6 +102,11 @@ func _init() -> void:
 	await process_frame
 	tw = await begin(gd, 4)
 	await plant(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
+	said(tw)
+	b.queue_free()
+	await process_frame
+	tw = await begin(gd, 5)
+	await trailers(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
 	said(tw)
 	print("adv_part2_scene ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
@@ -420,3 +426,79 @@ func plant(tw: Pd2World, hk, rng: Pd2Random) -> void:
 	want(tw.ds[0xF2] == 0x83 and lines[-1].contains("95"), "the state troops there: 0x%X, %s" % [tw.ds[0xF2], lines.slice(n)])
 	AdvScripts.run(tw, rng, 4, "over", hk)
 	want(tw.ds[0xF2] == 0x82 and tw.fault == "", "the squad lost: 0x%X" % tw.ds[0xF2])
+
+
+## 2-5: the launch, a trailer inspected, its X4+ out, the bridges, the ends
+func trailers(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	want(b.adv_tactics_hooks.m == 5, "2-5 begun, script %d" % b.adv_tactics_hooks.m)
+	tw.ds[0x4E] &= 0xFE
+	AdvPart1.setG(tw, 0, 0x16, 0xFF)
+	AdvScripts.run(tw, rng, 5, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1 and AdvPart1.G(tw, 0, 0x16) == tw.ds8(0x50AD95) and tw.fault == "", "launched to the drop point, fault '%s'" % tw.fault)
+	hk.radar_open()                           # (the launch's drawings on the area map)
+	await process_frame
+	b.radar_box(Rect2i(0x11C, 0x162, 8, 8))
+	await b.radar_route(Vector2i(0x11C, 0x162), Vector2i(0x8D, 0xD3))
+	await picture("launch", Vector2i(30, 30))
+	hk.radar_close()
+	for k in 254:
+		if tw.sb(k, 0x36) < 3 or k >= 0x28 and k < 0x34 or k >= 0xB8 and k < 0xC0:
+			AdvPart1.put(tw, k, 0xFF, 0xFF)
+	tw.setb(0, 0, 0xC)
+	tw.setb(0, 0xD, 100)
+	tw.setb(0, 0x36, 0)
+	tw.setb(0, 0x34, 0xFF)
+	AdvPart1.put(tw, 0, 30, 30)
+	AdvPart1.put(tw, 0x30, 31, 30)
+	tw.setb(0x30, 0, 0xC)
+	Mission.rebuild_occupancy(tw)
+	var l: String = b.adv_mission_entry(5, AdvScripts.run(tw, rng, 5, "menu", hk, 0))
+	want(l == "Inspect  20AP", "the menu's '%s'" % l)
+	tw.setb(0, 0xE, 50)
+	b.scripted = [Vector2i(31, 30), 0]
+	AdvScripts.run(tw, rng, 5, "command", hk, 0)
+	want(tw.ub(0, 0xE) == 30 and AdvPart2.p2m5_seen(tw) == 1 and tw.ds8(0x50AD80) & 0x40 != 0, "a trailer inspected: %s" % [lines.slice(-7)])
+	b.scripted = []
+	hk.refresh()
+	await picture("trailer", Vector2i(30, 30))
+	AdvScripts.run(tw, rng, 5, "turn", hk, 1)
+	var out := range(0xB8, 0xC0).filter(func(k: int) -> bool: return tw.ub(k, 9) != 0xFF)
+	want(out.size() == 2 and AdvPart1.G(tw, 0x26, 2) & 0xF0 == 0xA0, "two X4+ let out, at %s" % [out.map(func(k): return AdvPart1.pos(tw, k))])
+	AdvScripts.run(tw, rng, 5, "turn", hk, 0)
+	want(tw.ub(0x30, 9) == 0xFF and tw.ds8(0x50AD7C) & 0x40 != 0 and tw.fault == "", "the trailer blown up by its crew, fault '%s'" % tw.fault)
+	for b2 in 2:
+		var site := AdvPart2.xy(tw, AdvPart2.P2M5_SITES, 3 * b2)
+		for i in 2:
+			site = AdvPart2.xy(tw, AdvPart2.P2M5_SITES, 3 * b2 + i)
+			AdvPart1.put(tw, 0, site.x, site.y)
+			Mission.rebuild_occupancy(tw)
+			b.scripted = [0]
+			want(AdvScripts.run(tw, rng, 5, "place", hk, 0) == 0x15 + 3 * b2 + i, "a charge on bridge %d" % (b2 + 1))
+		AdvPart1.put(tw, 0, 30, 30)
+		Mission.rebuild_occupancy(tw)
+		var before := tw.T.duplicate()
+		hk.refresh()
+		await picture("span%d" % b2, site)
+		b.scripted = [0]
+		AdvScripts.run(tw, rng, 5, "turn", hk, 0)
+		b.scripted = []
+		hk.refresh()
+		await picture("span%d_gone" % b2, site)
+		want(tw.T != before and AdvPart2.low(tw, 0x51 + 6 * b2) == 2 and tw.fault == "", "bridge %d gone, fault '%s'" % [b2 + 1, tw.fault])
+	AdvScripts.run(tw, rng, 5, "redo", hk)
+	tw.setb(30, 0, 0xC)
+	tw.setb(30, 0xD, 100)
+	tw.setb(30, 0x36, 1)
+	tw.setb(30, 0xC, 7)
+	tw.setb(0, 0x33, 30)
+	tw.setb(0, 0x34, 30)
+	for k in 254:
+		if tw.sb(k, 0x36) < 3:
+			AdvPart1.put(tw, k, 0xFF, 0xFF)
+	Mission.rebuild_occupancy(tw)
+	tw.ds[0xF2] = 0
+	AdvScripts.run(tw, rng, 5, "turn", hk, 1)
+	want(tw.ds[0xF2] == 0x83 and lines[-1].contains("%/100"), "away on board: 0x%X, %s" % [tw.ds[0xF2], lines.slice(-1)])
+	tw.setb(0, 0x34, 0xFF)
+	AdvScripts.run(tw, rng, 5, "over", hk)
+	want(tw.ds[0xF2] == 0x82 and tw.fault == "", "nobody away: 0x%X" % tw.ds[0xF2])

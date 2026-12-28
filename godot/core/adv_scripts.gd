@@ -62,6 +62,12 @@ class Hooks:
 	func map_line(x1: int, y1: int, x2: int, y2: int) -> void:     # res 5AC:15CF: a line on it (XOR: twice, gone)
 		pass
 
+	func map_box(x1: int, y1: int, x2: int, y2: int) -> void:      # res 11A1:8: a white box on it
+		pass
+
+	func map_route(x1: int, y1: int, x2: int, y2: int) -> void:    # res 5AC:15CF(.., 4, 4, 15, 0): a white route on it
+		pass
+
 	func picture(n: int) -> void:                  # 1-7's 0x32E4: MMAP1.ASK's picture n in a window
 		pass
 

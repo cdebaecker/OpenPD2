@@ -914,7 +914,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 7, "adv2": 4, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 7, "adv2": 5, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -2862,8 +2862,8 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		var l := [GameData.adv_area_text(c, "agreed") if labels == 0
 				else GameData.adv_area_text(c, "p2m2.defuse") if labels == 3
 				else GameData.adv_area_text(c, "p2m3.set") if labels == 4
-				else GameData.adv_area_text(c, "p2m4.do") if labels == 5 else GameData.exe_text(c, 0x510454),
-				GameData.exe_text(c, 0x51045C)]
+				else GameData.adv_area_text(c, "p2m4.do") if labels in [5, 6] else GameData.exe_text(c, 0x510454),
+				GameData.adv_area_text(c, "p2m5.wait") if labels == 6 else GameData.exe_text(c, 0x51045C)]
 		return int(battle.ask_order(_text(msg, args), l, 4))
 
 	func click() -> Variant:                      # res 7E4:4D8 mode 2
@@ -2895,6 +2895,14 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		if battle != null:
 			battle.script_window(battle.radar_map_line.bind(Vector2i(x1, y1), Vector2i(x2, y2), _line_on))
 		_line_on = not _line_on
+
+	func map_box(x1: int, y1: int, x2: int, y2: int) -> void:    # (with the map open: opening it draws over the box)
+		if battle != null:
+			battle.call_deferred("radar_box", Rect2i(x1, y1, x2 - x1 + 1, y2 - y1 + 1))
+
+	func map_route(x1: int, y1: int, x2: int, y2: int) -> void:
+		if battle != null:
+			battle.script_window(battle.radar_route.bind(Vector2i(x1, y1), Vector2i(x2, y2)))
 
 	func picture(n: int) -> void:
 		if battle != null:
@@ -12272,6 +12280,13 @@ func radar_route(p0: Vector2i, p1: Vector2i) -> void:
 	var r := _radar()
 	if r.visible:
 		await r.route_line(p0, p1, 4, 4, 15, false)
+
+
+func radar_box(r: Rect2i) -> void:
+	## res 11A1:8 with colour 15 filled
+	if _radar().visible:
+		_radar().box = r
+		_radar()._redraw()
 
 
 func radar_shot(a: Vector2i, b: Vector2i) -> void:

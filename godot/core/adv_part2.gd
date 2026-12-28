@@ -1094,8 +1094,8 @@ static func _p2m4_dies(w: Pd2World, k: int) -> void:
 
 
 ## 0xC8B: 75 crews in 100 lost at 0x82, else 20: a destroyed carrier's and (its own, once for each: kept)
-## those on board; the machines that died on board; at 0x82 who is left there, half of them destroyed
-static func _p2m4_crews(w: Pd2World, rng: Pd2Random, code: int) -> void:
+## those on board; the machines that died on board; at 0x82 (hurt: at both, 2-5's) who is left there, half of them destroyed
+static func _p2m4_crews(w: Pd2World, rng: Pd2Random, code: int, hurt := false) -> void:
 	var many := 0x4B if code == 0x82 else 0x14
 	for i in 254:
 		var f := w.ub(i, 0)
@@ -1119,7 +1119,7 @@ static func _p2m4_crews(w: Pd2World, rng: Pd2Random, code: int) -> void:
 		elif w.ub(i, 0x36) or not f & 8:
 			continue
 		elif not f & 1:
-			if w.ub(i, 9) == 0xFF or code != 0x82 or rng.r16(100) >= 0x4B:
+			if w.ub(i, 9) == 0xFF or not hurt and code != 0x82 or rng.r16(100) >= many:
 				continue
 			lost(w, i)
 			if rng.r16(100) % 2 == 1:
@@ -1209,7 +1209,7 @@ static func _p2m4_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -
 
 
 ## stage 1: the helicopter groups whose time has come: leave now?
-static func _p2m4_flights(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+static func _p2m4_flights(w: Pd2World, hooks: AdvScripts.Hooks, mes := [0xD0, 0xCF]) -> void:
 	for g in 23:
 		var due := AdvPart1.G(w, g, 0x20)
 		if AdvPart1.G(w, g, 0x21) & 0xF0 != 0x60 or AdvPart1.G(w, g, 2) & 0xF0 != 0xA0 or not due in [1, 2] \
@@ -1221,7 +1221,7 @@ static func _p2m4_flights(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
 				if k != 0xFF and not w.ub(k, 0) & 1:
 					hooks.scroll(w.sb(k, 9), w.sb(k, 0xA))
 					break
-		if hooks.agree(0xD0 if due == 1 else 0xCF, [["call", AdvPart1.G(w, g, 1)]], 1):
+		if hooks.agree(mes[0] if due == 1 else mes[1], [["call", AdvPart1.G(w, g, 1)]], 1):
 			AdvPart1.setG(w, g, 0x20, 2)
 			continue
 		AdvPart1.setG(w, g, 0x20, 0)
@@ -1305,6 +1305,448 @@ static func p2m4_blast(w: Pd2World, rng: Pd2Random, i: int, hooks: AdvScripts.Ho
 	return 0
 
 
+# --- mission 5 (TACTICS2 ovseg 27; rules.p2m5_*) --------------------------------------
+## Four trailers (units 48-51) drive between two bridges: inspect them, blow the bridges up, destroy the X4+
+## machines (184-191) they let out. The DS block: tools/rules.py.
+
+const P2M5_SITES := 0x97CA
+const P2M5_HOURS := {0xB7: 23, 0xB9: 24, 0xBD: 25, 0xBF: 26}     # hour: the group sent to the drop point
+
+
+static func _p2m5_dead(w: Pd2World, k: int) -> bool:
+	return not w.ub(k, 0xD) or w.ub(k, 0) & 1 != 0
+
+
+static func _p2m5_there(w: Pd2World, k: int) -> bool:
+	return not _p2m5_dead(w, k) and w.ub(k, 9) != 0xFF
+
+
+static func _p2m5_bit(w: Pd2World, a: int) -> bool:
+	return w.ds8(A + a) & 0x40 != 0
+
+
+## the trailers inspected
+static func p2m5_seen(w: Pd2World) -> int:
+	return [0x84, 0x86, 0x88, 0x8A].filter(func(a: int) -> bool: return _p2m5_bit(w, a)).size()
+
+
+## bridge b (0, 1) blown up
+static func _p2m5_gone(w: Pd2World, b: int) -> bool:
+	return low(w, 0x57 if b else 0x51) == 2
+
+
+static func _p2m5_send(w: Pd2World, g: int, now := true) -> void:
+	Ai.group_retarget(w, g, Pd2World.s16(w.ds16(A + 0x95)), Pd2World.s16(w.ds16(A + 0x97)), true)
+	if now:
+		AdvPart1.setG(w, g, 0x1C, 1)
+
+
+## the enemy knows: groups 31-36 and 42-45 (some: those with members) to the drop point
+static func _p2m5_alarm(w: Pd2World, some := false) -> void:
+	w.set_ds8(A + 0xF1, 1)
+	for g in range(0x1F, 0x25) + range(0x2A, 0x2E):
+		if not some or AdvPart1.G(w, g, 5):
+			_p2m5_send(w, g)
+	flip(w, 0x78)
+
+
+## the trailers not come yet stay away
+static func _p2m5_unborn(w: Pd2World) -> void:
+	for k in range(0x30, 0x34):
+		if not w.ub(k, 0) & 8:
+			Action.take_off_map_pc98(w, k)
+
+
+## the trailers not come yet leave the groups that list them; all (0x96E): on duty too, but group 0's list is
+## searched 64 times and no other (kept)
+static func _p2m5_leave_groups(w: Pd2World, all: bool) -> void:
+	for k in range(0x30, 0x34):
+		for n in 64:
+			var g: int = 0 if all else n
+			for m in 16:
+				if AdvPart1.G(w, g, 6 + m) == k and (all or not w.ub(k, 0) & 8):
+					Action.group_drop_pc98(w, g, k)
+
+
+static func _p2m5_command(hooks: AdvScripts.Hooks) -> void:
+	hooks.talk(0x10, 0x2A, 0)
+	hooks.talk(2, 0x2A, 1)
+
+
+static func _p2m5_face(w: Pd2World, rng: Pd2Random, g := 0) -> int:
+	return AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g))
+
+
+## 0x215F (0xAC: the bridge heard), 0x1287 (0xB1: seen): the trailers turn back, the squad is called off
+static func _p2m5_failed(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, mes: int) -> void:
+	var sign := [["sign", 0]]
+	_p2m5_command(hooks)
+	hooks.text(0xAA, 0x2A, sign)
+	hooks.talk(_p2m5_face(w, rng), 0xB)
+	hooks.text(0xAB, 0xB, sign)
+	hooks.text(mes, 0x2A)
+	hooks.text(mes + 1, 0xB)
+	hooks.talk(7, 0x2A, 0)
+	hooks.text(mes + 2, 0x2A)
+	hooks.text(0xAF, 0xB)
+	hooks.talk(0x10, 0x2A, 0)
+	hooks.text(0xB0, 0x2A)
+	hooks.wait()
+
+
+## the X4+ told to headquarters by group g: destroy them all
+static func _p2m5_x4(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, g: int, mes: int) -> void:
+	var sign := [["sign", g / 2]]
+	hooks.talk(_p2m5_face(w, rng, g), 0xB)
+	hooks.text(0xBD, 0xB, sign)
+	_p2m5_command(hooks)
+	hooks.text(0xBE, 0x2A)
+	hooks.text(mes, 0xB)
+	hooks.text(0xC0, 0x2A, sign)
+	hooks.text(0xC1, 0xB)
+	hooks.wait()
+
+
+static func p2m5_menu(w: Pd2World, u: int) -> Variant:
+	return [1, 0 if AdvPart1._p1m3_carrier(w, u, false)[0] >= 0 else 1, null]
+
+
+## 0x38: on board, or the trailers beside the unit inspected, 20 AP each
+static func p2m5_command(w: Pd2World, rng: Pd2Random, u: int, hooks: AdvScripts.Hooks) -> int:
+	var got := AdvPart1._p1m3_carrier(w, u, true, hooks, [0xC4, 0xC2])
+	if got[0] >= 0:
+		return AdvPart1._p1m3_board(w, u, got[1], hooks, [0xC3, 0xC5], false)
+	if got[0] == -2:
+		return 0
+	if w.sb(u, 0xE) < 20:
+		hooks.line(0xBB)
+		return 0
+	var p := AdvPart1.pos(w, u)
+	var n := 0
+	for d in 6:
+		var q: Vector2i = p + Move.NEIGHBOURS[p.y & 1][d]
+		var k := AdvScripts.occ(w, q.x, q.y)
+		if k >= 0x30 and k <= 0x33:
+			MissionScripts.set_target_mark(w, q.x, q.y)
+			n += 1
+	if not n:
+		hooks.line(0xBA)
+		return 0
+	hooks.scroll(p.x, p.y)
+	while n and w.sb(u, 0xE) >= 20 and w.fault == "":
+		var c := AdvPart1._p1m3_click(w, hooks)
+		if c[0] == -2:
+			break
+		if not MissionScripts.target_mark_at(w, c[1], c[2]):
+			continue
+		if _p2m5_bit(w, 0x24 + 2 * c[0]):
+			hooks.message(0xB9)
+		else:
+			if hooks.agree(0xB6, [], 1):
+				hooks.message(0xB8)
+				continue
+			if not w.ds8(A + 0x80) & 0xC0:
+				hooks.message(0xD8)
+				var g := AdvScripts.first_alive(w)
+				if g != -1:
+					_p2m5_x4(w, rng, hooks, g, 0xD9)
+					hooks.refresh()
+				flip(w, 0x80)
+				_p2m5_unborn(w)
+				_p2m5_alarm(w, true)
+				AdvPart1._orb(w, 0x78, 0x40)
+			w.setb(u, 0xE, w.ub(u, 0xE) - 20 & 0xFF)
+			AdvPart1._orb(w, 0x24 + 2 * AdvScripts.occ(w, c[1], c[2]), 0x40)     # (one not come yet has left: -1, kept)
+			hooks.message(0xB7, [["num", p2m5_seen(w)]])
+		w.F[c[1] + MAP * c[2]] &= 0xFD
+		hooks.view()
+		n -= 1
+	MissionScripts.clear_target_marks(w)
+	hooks.view()
+	return 0
+
+
+## 0x26D9: once the enemy knows, each trailer in play lets two X4+ out (on the first free hexes at it or beside
+## it), their group (38-41) on its way
+static func _p2m5_release(w: Pd2World) -> void:
+	if not _p2m5_bit(w, 0x78) or w.ds8(A + 0x80) & 0x80:
+		return
+	AdvPart1._orb(w, 0x80, 0x80)
+	for t in 4:
+		if not _p2m5_there(w, 0x30 + t) or not w.ub(0x30 + t, 0) & 8:
+			continue
+		for k in [0xB8 + 2 * t, 0xB9 + 2 * t]:
+			if _p2m5_dead(w, k) or w.ub(k, 0) & 8:
+				continue
+			for h in AdvPart1._p1m3_around(AdvPart1.pos(w, 0x30 + t), 1):
+				if AdvScripts.occ(w, h.x, h.y) == -1:
+					AdvPart1.put(w, k, h.x, h.y)
+					w.setb(k, 0, w.ub(k, 0) | 8)
+					w.O[h.x + MAP * h.y] = k + 1 & 0xFF
+					break
+		AdvPart1.setG(w, 0x26 + t, 2, AdvPart1.G(w, 0x26 + t, 2) & 0xF | 0xA0)
+
+
+## a trailer in play: +0x76 bit 6
+static func _p2m5_come(w: Pd2World) -> void:
+	if range(0x30, 0x34).any(func(k: int) -> bool: return w.ub(k, 0) & 8 != 0 and _p2m5_there(w, k)):
+		AdvPart1._orb(w, 0x76, 0x40)
+
+
+static func _p2m5_turned(w: Pd2World, k: int, order: int) -> void:
+	w.setb(k, 4, w.ub(k, 4) & 0xF0 | order)
+	w.setb(k, 7, 0)
+	w.setb(k, 8, 0)
+
+
+static func _p2m5_east(w: Pd2World, k: int) -> bool:
+	var p := AdvPart1.pos(w, k)
+	return w.ub(k, 0) & 8 != 0 and p.x - int(p.y % 2 == 0) == 0x45
+
+
+## a unit off the map's edge: trailers (0) destroyed, X4+ (1) and others (2) taken off
+static func _p2m5_exit(w: Pd2World, hooks: AdvScripts.Hooks, k: int, kind: int) -> void:
+	var p := AdvPart1.pos(w, k)
+	if kind == 0:
+		Action.destroy_pc98(w, k)
+	else:
+		Action.take_off_map_pc98(w, k)
+	hooks.redraw_hex(p.x, p.y)
+	if kind == 0:
+		hooks.line2(0xBC)
+	elif kind == 1 and _p2m5_bit(w, 0x80):
+		hooks.line2(0xD7)
+
+
+## (null: the turn goes on)
+static func _p2m5_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> Variant:
+	w.mission_turn = w.mission_turn + 1 & 0xFFFF
+	_p2m5_come(w)
+	for b in 2:
+		var sites := range(3 * b, 3 * b + 3)
+		if sites.filter(func(s: int) -> bool: return low(w, 0x51 + 2 * s) == 1).size() < 2:
+			continue
+		if b:
+			hooks.scroll(9, 0x3B)
+		else:
+			hooks.scroll(0x3B, 0x13)
+		if hooks.agree(0xA9, [], 6):
+			continue
+		for s in sites:
+			var p := xy(w, P2M5_SITES, s)
+			hooks.refresh()
+			AdvScripts.explosion(w, hooks, p.x, p.y)
+			set_low(w, 0x51 + 2 * s, 2)
+		p2m2_patch(w, hooks, 0x3C + b, 1)
+		if not _p2m5_bit(w, 0x76):
+			_p2m5_failed(w, rng, hooks, 0xAC)
+			w.set_ds8(A + 0xF2, 0x82)
+			return 0
+		if not _p2m5_bit(w, 0x78):
+			_p2m5_leave_groups(w, false)
+			_p2m5_alarm(w)
+		if not _p2m5_gone(w, 1 - b):
+			for k in range(0x30, 0x34):
+				if _p2m5_there(w, k):
+					_p2m5_turned(w, k, 1 - b)
+	if range(15).any(func(i: int) -> bool: return w.bombs[4 * i] != 0xFF and w.bombs[4 * i + 2] == 1):
+		if not _p2m5_bit(w, 0x76):
+			_p2m5_failed(w, rng, hooks, 0xAC)
+			w.set_ds8(A + 0xF2, 0x82)
+			return 0
+		if not _p2m5_bit(w, 0x78):
+			_p2m5_leave_groups(w, true)
+			w.set_ds8(A + 0xF1, 1)
+			for g in range(0x24, 0x2A):              # (six groups from the wrong one on, no hour: kept)
+				_p2m5_send(w, g, false)
+			flip(w, 0x78)
+			if not (_p2m5_gone(w, 0) and _p2m5_gone(w, 1)):
+				for k in range(0x30, 0x34):
+					_p2m5_turned(w, k, int(w.sb(k, 9) <= 0x23))
+	if (p2m5_seen(w) or _p2m5_gone(w, 0) and _p2m5_gone(w, 1)) and not _p2m5_bit(w, 0x7C):
+		AdvPart1._orb(w, 0x78, 0x40)
+		flip(w, 0x7C)
+		_p2m5_release(w)
+		for k in range(0x30, 0x34):
+			if _p2m5_dead(w, k) or not w.ub(k, 0) & 8:
+				continue
+			var p := AdvPart1.pos(w, k)
+			hooks.scroll(p.x, p.y)
+			hooks.refresh()
+			AdvScripts.explosion(w, hooks, p.x, p.y)
+			Action.take_off_map_pc98(w, k)
+			hooks.message(0xB4)
+	for k in range(0x30, 0x34):
+		if _p2m5_east(w, k):
+			_p2m5_exit(w, hooks, k, 0)
+	for k in range(0xB8, 0xC0):
+		if _p2m5_east(w, k):
+			_p2m5_exit(w, hooks, k, 1)
+	var back := _p2m5_gone(w, 0) or _p2m5_gone(w, 1) or _p2m5_bit(w, 0x78)
+	for k in range(0x30, 0x34):
+		if back and w.ub(k, 9) == 1 and w.ub(k, 0) & 8:
+			_p2m5_exit(w, hooks, k, 0)
+	for k in range(0xB8, 0xC0):
+		if w.ub(k, 9) == 1:
+			_p2m5_exit(w, hooks, k, 1)
+	if w.start_time + w.mission_turn & 0xFFFF == 0xD9:
+		_p2m5_send(w, 0x25, false)
+	for k in range(0x28, 0x30):
+		if _p2m5_east(w, k) or w.ub(k, 9) == 1 and w.ub(k, 0) & 8:
+			_p2m5_exit(w, hooks, k, 2)
+	hooks.message(0xDA, [["num", p2m5_seen(w)]])
+	if w.fault == "":
+		AdvScripts._flight_turn(w, rng, hooks)
+	return null
+
+
+## the squad seen: an enemy among units 0-63 hurt, or a unit of the player's groups with +0 bits 3 and 4
+static func _p2m5_known(w: Pd2World) -> bool:
+	for k in 64:
+		if w.sb(k, 0x36) >= 3 and w.ub(k, 0) & 0xC == 0xC and (w.ub(k, 0xD) != 100 or w.ub(k, 0) & 1):
+			return true
+	for g in 23:
+		for i in 16:
+			var k := AdvPart1.G(w, g, 6 + i)
+			if k != 0xFF and w.ub(k, 0) & 0x18 == 0x18:
+				return true
+	return false
+
+
+static func _p2m5_stage1(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> Variant:
+	_p2m5_come(w)
+	_p2m4_flights(w, hooks, [0xD2, 0xD1])
+	if not _p2m5_bit(w, 0x78) and _p2m5_known(w):
+		if not _p2m5_bit(w, 0x76):
+			_p2m5_failed(w, rng, hooks, 0xB1)
+			for i in 16:                              # (the list moves up under it: every other one, kept)
+				var k := AdvPart1.G(w, 0, 6 + i)
+				if k != 0xFF:
+					Action.destroy_pc98(w, k)
+			w.set_ds8(A + 0xF2, 0x82)
+			return 0
+		_p2m5_unborn(w)
+		_p2m5_alarm(w)
+	if not _p2m5_bit(w, 0x80) and range(0xB8, 0xC0).any(func(k: int) -> bool:
+			return w.ub(k, 0xD) != 100 or w.ub(k, 0) & 0x11 != 0):
+		_p2m5_x4(w, rng, hooks, 0, 0xBF)
+		flip(w, 0x80)
+	_p2m5_release(w)
+	var hour := w.start_time + w.mission_turn & 0xFFFF
+	if hour in P2M5_HOURS:
+		_p2m5_send(w, P2M5_HOURS[hour])
+	return null
+
+
+## 0x1670: launched from the submarine, group 0 on its way down at the drop point
+static func _p2m5_start(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	AdvScripts.group_scan_pc98(w)
+	hooks.map_box(0x11C, 0x162, 0x123, 0x169)
+	_p2m5_command(hooks)
+	hooks.text(0xC8, 0x2A)
+	hooks.talk(7, 0x2A, 0)
+	hooks.text(0xC9, 0x2A)
+	hooks.talk(0x10, 0x2A, 0)
+	hooks.text(0xCA, 0x2A, [["sign", 0]])
+	hooks.wait(2)
+	hooks.talk(_p2m5_face(w, rng), 0x1B, 0)
+	hooks.talk(0xC, 0x1B, 1)
+	hooks.text(0xCB, 0x1B)
+	hooks.wait()
+	_p2m5_command(hooks)
+	hooks.text(0xCC, 0x2A)
+	hooks.talk(7, 0x2A, 0)
+	hooks.text(0xCD, 0x2A)
+	hooks.talk(0x10, 0x2A, 0)
+	hooks.text(0xCE, 0x2A)
+	hooks.text(0xCF, 0x2A)
+	hooks.map_route(0x11C, 0x162, 0x8D, 0xD3)
+	hooks.wait()
+	hooks.talk(_p2m5_face(w, rng), 0x2A, 0)
+	hooks.talk(4, 0x2A, 1)
+	hooks.text(0xD0, 0x2A)
+	hooks.wait()
+	AdvPart1.setG(w, 0, 2, AdvPart1.G(w, 0, 2) & 0xF | 0x20)
+	for i in 3:
+		AdvPart1.setG(w, 0, 0x16 + 2 * i, w.ds8(A + 0x95))
+		AdvPart1.setG(w, 0, 0x17 + 2 * i, w.ds8(A + 0x97))
+	AdvPart1._orb(w, 0x4E, 1)
+
+
+## 0x1ED4: a trailer inspected and somebody away on board: 0x83 and the score told: 10 a trailer, 5 an X4+
+## destroyed (its trailer gone: not let out too), 20 less half of what is missing to 40 of units 68-161 left (kept)
+static func _p2m5_grade(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	var away := range(254).any(func(k: int) -> bool:
+		var c := w.ub(k, 0x34)
+		return w.sb(k, 0x36) < 3 and w.ub(k, 0) & 0xC == 0xC and w.ub(k, 9) == 0xFF and c != 0xFF \
+				and w.ub(k, 0x33) == c and not w.ub(c, 0) & 1)
+	var n := p2m5_seen(w)
+	var code := 0x82
+	if n and away:
+		var score := 10 * n + 20
+		for i in 8:
+			if _p2m5_dead(w, 0xB8 + i) or _p2m5_dead(w, 0x30 + i / 2) and not w.ub(0xB8 + i, 0) & 8:
+				score += 5
+		var left := 0x5D
+		for k in range(0x44, 0xA2):
+			if w.ub(k, 0) & 8 and not _p2m5_there(w, k):
+				left -= 1
+		if left < 0x28:
+			score -= (0x28 - left) / 2
+		hooks.message(0xC6, [["num", score]])
+		code = 0x83
+	w.set_ds8(A + 0xF2, code)
+	return code
+
+
+static func p2m5_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	var r: Variant = null
+	if stage == 0:
+		r = _p2m5_stage0(w, rng, hooks)
+	elif stage == 1:
+		r = _p2m5_stage1(w, rng, hooks)
+	if r != null:
+		return r
+	if w.fault != "":
+		return 0
+	if not w.ds8(A + 0x4E) & 1:
+		_p2m5_start(w, rng, hooks)
+	elif AdvScripts.players_on_map(w) == 0:
+		return p2m5_over(w, rng, hooks)
+	return 0
+
+
+static func p2m5_over(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> int:
+	_p2m4_crews(w, rng, _p2m5_grade(w, hooks), true)
+	return 0
+
+
+## 0x18E7: a charge on the bridge's site under the unit
+static func p2m5_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks) -> int:
+	var at := AdvPart1.pos(w, u)
+	for s in 6:
+		if xy(w, P2M5_SITES, s) != at:
+			continue
+		var b := s / 3
+		if low(w, 0x51 + 2 * s) or _p2m5_gone(w, b):
+			return -1
+		var n := range(3 * b, 3 * b + 3).filter(func(i: int) -> bool: return low(w, 0x51 + 2 * i) == 1).size()
+		hooks.message(0xA2 + mini(n, 2))
+		if hooks.agree(0xA5, [], 4) == 1:
+			hooks.line2(0xA6)
+			return -2
+		set_low(w, 0x51 + 2 * s, 1)
+		return s + 0x15
+	return -1
+
+
+static func p2m5_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	for b in 2:
+		if _p2m5_gone(w, b):
+			p2m2_patch(w, hooks, 0x3C + b, 0)
+	return 0
+
+
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScripts.Hooks, arg := 0) -> Variant:
@@ -1315,46 +1757,54 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				2: return AdvScripts._flight_turn(w, rng, hooks)
 				3: return AdvScripts._flight_turn(w, rng, hooks)
 				4: return AdvScripts._flight_turn(w, rng, hooks)
+				5: return AdvScripts._flight_turn(w, rng, hooks)
 		"menu":
 			match m:
 				1: return p2m1_menu(w, arg)
 				2: return p2m2_menu(w, arg)
 				3: return p2m3_menu(w, arg)
 				4: return p2m4_menu(w, arg)
+				5: return p2m5_menu(w, arg)
 		"command":
 			match m:
 				1: return p2m1_command(w, rng, arg, hooks)
 				2: return p2m2_command(w, rng, arg, hooks)
 				3: return p2m3_command(w, rng, arg, hooks)
 				4: return p2m4_command(w, rng, arg, hooks)
+				5: return p2m5_command(w, rng, arg, hooks)
 		"turn":
 			match m:
 				1: return p2m1_turn(w, rng, arg, hooks)
 				2: return p2m2_turn(w, rng, arg, hooks)
 				3: return p2m3_turn(w, rng, arg, hooks)
 				4: return p2m4_turn(w, rng, arg, hooks)
+				5: return p2m5_turn(w, rng, arg, hooks)
 		"over":
 			match m:
 				1: return p2m1_over(w, rng, hooks)
 				2: return p2m2_over(w, rng, hooks)
 				3: return p2m3_over(w, rng, hooks)
 				4: return p2m4_over(w, rng, hooks)
+				5: return p2m5_over(w, rng, hooks)
 		"place":
 			match m:
 				1: return p2m1_place(w, arg, hooks, rng)
 				2: return -1
 				3: return p2m3_place(w, arg, hooks)
 				4: return p2m4_place(w, arg, hooks)
+				5: return p2m5_place(w, arg, hooks)
 		"redo":
 			match m:
 				1: return p2m1_redo(w, hooks)
 				2: return p2m2_redo(w, hooks)
 				3: return p2m3_redo(w, hooks)
 				4: return p2m4_redo(w, hooks)
+				5: return p2m5_redo(w, hooks)
 		"blast":
 			match m:
 				1: return p2m1_blast(w, arg, hooks)
 				2: return p2m2_blast(w, arg, hooks)
 				3: return p2m3_blast(w, arg, hooks)
 				4: return p2m4_blast(w, rng, arg, hooks)
+				5: return 0
 	return 0
