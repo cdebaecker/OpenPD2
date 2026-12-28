@@ -49,7 +49,7 @@ func _init() -> void:
 		l = _find(boot.title.holder, "title_list")
 	var rows: Array = l.items if l.items.size() > 0 else []
 	print("rows %d: %s" % [rows.size(), rows])
-	ok = ok and rows.size() == 12
+	ok = ok and rows.size() == 13
 	l.answer(2)
 	await process_frame
 	await process_frame
@@ -76,7 +76,21 @@ func _init() -> void:
 	while l == null:
 		await process_frame
 		l = _find(boot.title.holder, "title_list")
-	l.answer(11)                                 # Back
+	# "Rules": each game's own, Plus Dash, Advanced, and round again
+	var seen := [st.rules]
+	for i in 3:
+		l.answer(11)
+		await process_frame
+		await process_frame
+		c.load(st.path)
+		seen.append(str(c.get_value("options", "rules", "-")))
+		l = null
+		while l == null:
+			await process_frame
+			l = _find(boot.title.holder, "title_list")
+	print("rules %s, last row %s" % [seen, str(l.items[11])])
+	ok = ok and seen == ["", "dash", "adv", ""]
+	l.answer(12)                                 # Back
 	var back := false
 	for i in 60:
 		await process_frame

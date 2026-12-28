@@ -30,7 +30,18 @@ var T: PackedByteArray
 var F: PackedByteArray
 var O: PackedByteArray          # occupancy (unit + 1), 72 x 72; empty = not used
 var campaign: int = 0
-var pc98 := false               # Advanced POWER DoLLS 2 (PC-98) rules: RULES §6 (rules.py pc98=True)
+## Advanced POWER DoLLS 2 (PC-98): the world's data and its program's ways: RULES §6 (rules.py pc98=True)
+var pc98 := false:
+	set(v):
+		pc98 = v
+		adv = v if rules == "" else rules == "adv"
+## The Options' "Rules" (notes/rules-choice.md): "" each game's own, "dash", "adv". Set when a
+## mission starts, and by a battle's save, never during a battle
+var rules := "":
+	set(v):
+		rules = v
+		adv = pc98 if v == "" else v == "adv"
+var adv := false                # Advanced's AI and combat rules (read by the swapped rules; never set directly)
 var pc98_gap := PackedByteArray()  # PC-98: TACTICS DS:0x47A2-0x4880, read past group 63 (rules w.pc98_gap)
 var phase := 3                  # DS:0x50DDC8: 0 = the player's phase (the mine dialogs)
 var memory: PackedByteArray     # AI memory DS:0x551DA0: 40 x 3 B (x, y, 0xFF)
@@ -173,6 +184,7 @@ func duplicate_world() -> Pd2World:
 	c.script_no = script_no
 	c.stash = stash.duplicate()
 	c.pc98 = pc98
+	c.rules = rules
 	c.pc98_gap = pc98_gap
 	c.pc98_static = pc98_static
 	c.pc98_raw = pc98_raw

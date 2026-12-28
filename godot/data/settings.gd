@@ -14,10 +14,13 @@ extends Node
 ##   cells) or "game" (the game's default without userinf.dat: 0x180 x 0x168, 8 x 10 cells);
 ## - fix_bugs: the original's gameplay bugs corrected (Pd2World.fix_bugs), read when a mission
 ##   starts: a battle keeps the rules it began with, its saves too;
+## - rules: the AI and combat rules (Pd2World.rules), "" each game's own, "dash", "adv"; read
+##   and kept as fix_bugs;
 
 var path := "user://settings.cfg"   # (tests point it elsewhere)
 const LANGUAGES := ["auto", "en", "fr", "ja"]
 const WINDOWS := ["x1", "x2", "x3", "full"]
+const RULES := ["", "dash", "adv"]
 const SOURCES := ["ask", "cd", "midi"]
 const STEP_MS := [0x21, 12, 0]          # a unit's hex step (the game: 0x21 ms)
 const ANIM_SCALE := [1.0, 0.5, 0.25]    # the anime's frame waits
@@ -35,6 +38,7 @@ var skip_logos := false
 var map_window := "full"
 var map_zoom := false               # the port's: the battle map zoomed with the wheel, dragged
 var fix_bugs := false
+var rules := ""
 var geometry := Rect2i()               # the window's last place and size (x1-x3 only)
 
 var _headless := false
@@ -66,6 +70,7 @@ func load_file() -> void:
 	map_window = "game" if str(c.get_value("options", "map_window", map_window)) == "game" else "full"
 	map_zoom = bool(c.get_value("options", "map_zoom", map_zoom))
 	fix_bugs = bool(c.get_value("options", "fix_bugs", fix_bugs))
+	rules = _pick(str(c.get_value("options", "rules", rules)), RULES, rules)
 	var g: Variant = c.get_value("window", "geometry", null)
 	if g is Rect2i:
 		geometry = g
@@ -84,6 +89,7 @@ func save_file() -> void:
 	c.set_value("options", "map_window", map_window)
 	c.set_value("options", "map_zoom", map_zoom)
 	c.set_value("options", "fix_bugs", fix_bugs)
+	c.set_value("options", "rules", rules)
 	if geometry.size != Vector2i.ZERO:
 		c.set_value("window", "geometry", geometry)
 	c.save(path)

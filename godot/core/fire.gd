@@ -51,7 +51,7 @@ static func _aa(mode: int) -> bool:
 ## All the terms of the hit chance (0x415B50). Raises nothing; a weapon range of 0 at a
 ## distance > 0 divides by zero in the game: returns {"error": true} then.
 static func hit_terms(w: Pd2World, s: int, t: int, slot: int, mode: int, aim: int, pc98 := false, ranged := true) -> Dictionary:
-	pc98 = pc98 or w.pc98
+	pc98 = pc98 or w.adv
 	var wh := w.warhead(s, slot)
 	var t_air := w.unit_class(t) >= 2
 	var lid := w.launcher_id(s, slot)
@@ -171,9 +171,14 @@ static func fire_damage(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, 
 	if a == 0:
 		return 0
 	var div := cover_divisor(w, t, dclass)
-	if w.pc98:
-		if dclass == 201 and s == -1:
-			a = a / 2
+	if dclass == 201 and s == -1:
+		a = a / 2
+	return _damage(w, rng, s, t, a, dclass, div, easy)
+
+
+## One hit's damage core: Plus Dash's (0x413A90) or, with Advanced's rules, _damage_pc98.
+static func _damage(w: Pd2World, rng: Pd2Random, s: int, t: int, a: int, dclass: int, div: int, easy: bool) -> int:
+	if w.adv:
 		return _damage_pc98(w, rng, s, t, a, dclass, div, easy)
 	var arm := w.umachine(t, 5 if (s != -1 and w.unit_class(s) > 1) else 4)
 	var crew_def := W.s8(w.ucrew(t, 13))
@@ -182,8 +187,6 @@ static func fire_damage(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, 
 		var n := (((a - crew_def) / div) * (100 - arm)) / 100
 		dmg = (rng.r16(n) + rng.r16(n) + rng.r16(n)) / 2
 	else:
-		if dclass == 201 and s == -1:
-			a = a / 2
 		var v := ((a - crew_def) * (100 - arm) * dclass) / 10000
 		var spread := mini(10, maxi(2, v / 4))
 		dmg = maxi(1, rng.r16(spread) + v - spread / 2 + 1)
@@ -208,7 +211,7 @@ static func fire_damage_pc98(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: 
 	if a == 0:
 		return 0
 	var div := 1 if no_cover else cover_divisor(w, t, dclass)
-	return _damage_pc98(w, rng, s, t, a, dclass, div, easy)
+	return _damage(w, rng, s, t, a, dclass, div, easy)
 
 
 ## The 16-bit damage core of both PC-98 damage functions (ovseg 22 0x10F, ovseg 5 0x961):

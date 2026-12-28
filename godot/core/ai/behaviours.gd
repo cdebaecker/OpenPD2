@@ -523,7 +523,7 @@ static func _b7(t: T) -> int:
 	var count := 0
 	var done := false
 	while true:
-		if t.w.pc98 and not t.search(0):      # PC-98 (ovseg 11 0x59B2, R21): a search opens each round
+		if t.w.adv and not t.search(0):       # PC-98 (ovseg 11 0x59B2, R21): a search opens each round
 			return 0
 		if t.ap() > 0 and not _fight(t, 1, 3):
 			return 0
@@ -804,7 +804,7 @@ static func _b9(t: T) -> int:
 		t.conceal()
 		t.support(-1)
 		t.search_count(0)
-		if t.w.pc98:                          # PC-98 (ovseg 11 0x5EF2, R11): one shot in range
+		if t.w.adv:                           # PC-98 (ovseg 11 0x5EF2, R11): one shot in range
 			var rg := t.longest()
 			if rg > 0 and t.within(rg) and t.engage(-1, 1, -1) == 0:
 				return 0

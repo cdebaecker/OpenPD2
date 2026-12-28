@@ -3720,6 +3720,9 @@ pocket's count with round −1, read from launcher 95's end, §6).
 In play, the title's Options can correct the certain ones ("Fix bugs", off by default): the list
 with ids B / M / A / D, and what stays and why, is in `notes/engine-choices.md`.
 
+**The "Rules" option.** Each campaign plays by its own game's rules; the title's Options can swap
+the AI and combat rules (Plus Dash / Advanced): `notes/rules-choice.md`.
+
 ### 5.24 The info panel's buttons: Emulated
 
 The battle screen's COMMAND buttons that change the game (the player phase 0x4EF600's

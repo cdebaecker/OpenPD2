@@ -262,9 +262,12 @@ func _ready() -> void:
 	else:
 		w = Mission.build(tables, doc, campaign, save, pick, crt, carried.is_empty() and pick != null and campaign == "pd2")
 	w.play_safe = true          # in play: the game's crashes / hangs take RULES.md 5.23's logged safe path
-	# "Fix bugs": the option as the mission starts, or the setting a battle's save was made with
-	set_fix_bugs(SaveFiles.marked(Title.rec_name((w.ds8(0x50AD94) & 0xFF) - 1)) if carried.get("resume", false)
-			else Settings.fix_bugs)
+	# "Fix bugs" and "Rules": the options as the mission starts, or what a battle's save was made with
+	if carried.get("resume", false):
+		var rec := Title.rec_name((w.ds8(0x50AD94) & 0xFF) - 1)
+		set_choices(SaveFiles.marked(rec), SaveFiles.rules_of(rec))
+	else:
+		set_choices(Settings.fix_bugs, Settings.rules)
 	# DS:0x50CE72, the mission number (0x46D780): PD2 chunks are 1-10, DASH chunks 11-22;
 	# after a debrief, the number it set
 	script_no = mission_index + (1 if campaign == "pd2" else 11)
@@ -383,10 +386,12 @@ func _scene_setup(hud := true) -> void:
 		_build_hud()
 
 
-func set_fix_bugs(on: bool) -> void:
-	## the Options' "Fix bugs" for this battle, and for the saves it writes
-	w.fix_bugs = on
-	SaveFiles.fix_bugs = on
+func set_choices(fix: bool, rules: String) -> void:
+	## the Options' "Fix bugs" and "Rules" for this battle, and for the saves it writes
+	w.fix_bugs = fix
+	SaveFiles.fix_bugs = fix
+	w.rules = rules
+	SaveFiles.rules = rules
 
 
 func _ready_loaded(carried: Dictionary) -> void:
@@ -411,7 +416,7 @@ func _ready_adv(carried: Dictionary) -> void:
 	## is not ported: the start ends at the title.
 	w = carried.adv_world
 	w.play_safe = true
-	set_fix_bugs(Settings.fix_bugs)
+	set_choices(Settings.fix_bugs, Settings.rules)
 	rng = Pd2Random.new(int(Time.get_ticks_usec()) & 0xFFFF, true)
 	script_no = 0
 	_battle_hooks()
@@ -722,6 +727,7 @@ class AdvSaveHooks extends Brief3.SaveHooks:
 
 	func loaded(name: String) -> void:
 		SaveFiles.fix_bugs = SaveFiles.adv_marked(name)
+		SaveFiles.rules = SaveFiles.adv_rules_of(name)
 
 	func note(t: Variant) -> void:
 		d.said.append(["note", t])
@@ -814,9 +820,11 @@ func _adv_battle_start() -> int:
 	if adv_tactics_w == null:
 		return -2
 	var tw := adv_tactics_w
-	# (a battle's save goes on with its own setting: its load marked the hand-over)
+	# (a battle's save goes on with its own settings: its load marked the hand-over)
 	tw.fix_bugs = SaveFiles.adv_marked(Brief3.HANDOVER) if tw.ds[0x94] else Settings.fix_bugs
+	tw.rules = SaveFiles.adv_rules_of(Brief3.HANDOVER) if tw.ds[0x94] else Settings.rules
 	SaveFiles.fix_bugs = tw.fix_bugs
+	SaveFiles.rules = tw.rules
 	var m := adv_tactics_ds[0x143]
 	var doc := GameData.mission(campaign, m - 1)
 	tw.ds[0xF2] = 0
@@ -2435,6 +2443,8 @@ class AdvTacticsMenuHooks extends Brief3.MenuHooks:
 	func loaded(name: String) -> void:
 		w.fix_bugs = SaveFiles.adv_marked(name)
 		SaveFiles.fix_bugs = w.fix_bugs
+		w.rules = SaveFiles.adv_rules_of(name)
+		SaveFiles.rules = w.rules
 
 	func menu() -> int:
 		var labels := []
@@ -8938,7 +8948,7 @@ func _open_select(x: int, y: int, labels: Array, cols: int, role := "") -> void:
 	var ww := (cols + (3 if n > sh else 0)) * 8 + 16
 	var hh := (mini(n, sh) + 1) * 16
 	var gw := GameWindow.select_window(clampi(x, 0, maxi(0, MAIN_W - ww)), clampi(y, 0, maxi(0, MAIN_H - hh)),
-			cols, 0, 0, labels, cols, [], true, true)
+			cols, 0, 0, labels, cols, [], true, 12)
 	if role != "":
 		gw.role = role
 	_hold([gw])
@@ -10327,7 +10337,7 @@ class MenuDriveHooks extends Title.BattleSaveHooks:
 	func load_script() -> void:
 		loaded = true
 		if not dry:
-			battle.set_fix_bugs(SaveFiles.marked(rec))
+			battle.set_choices(SaveFiles.marked(rec), SaveFiles.rules_of(rec))
 			MissionScripts.run_load(battle.w)
 
 	func start_script() -> int:

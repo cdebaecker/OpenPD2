@@ -11,7 +11,8 @@ extends SceneTree
 ##    is set up again from the save (the unit back).
 ## 4. the options: entry 2 (アニメ) answered yes flips DS:0x551D29 bit 4; entry 5 answered
 ##    no leaves bit 13.
-## 5. "Fix bugs" on as the battle starts, then off: the continue and the LOAD keep it on.
+## 5. "Fix bugs" on and "Rules" on Advanced as the battle starts, then back: the continue and
+##    the LOAD keep them.
 ## The files are removed after.
 
 const SLOT := 37
@@ -50,6 +51,8 @@ func _init() -> void:
 	var settings: Node = root.get_node("Settings")
 	var option: bool = settings.fix_bugs
 	settings.fix_bugs = true
+	var rules: String = settings.rules
+	settings.rules = "adv"
 	# 1. DASH mission 12 (chunk 2) in the campaign, a turn, then SAVE
 	var b = load("res://ui/battle.tscn").instantiate()
 	b.campaign = "dash"
@@ -78,8 +81,9 @@ func _init() -> void:
 	var units := w.units.duplicate()
 	var groups := w.groups.duplicate()
 	var script_no: int = w.script_no
-	var fixes: Array = [w.fix_bugs]
+	var fixes: Array = [w.fix_bugs, w.adv]
 	settings.fix_bugs = false
+	settings.rules = ""
 	b.queue_free()
 	await process_frame
 	# 2. the title's continue: bit 0x80, the battle resumes
@@ -108,7 +112,7 @@ func _init() -> void:
 	print("resumed: same units %s, groups %s, smoke %s, memory %s, phase %d, over %s" % [str(rw.units == units),
 		str(rw.groups == groups), str(rw.F[100] & 1 != 0), str(rw.memory[5] == 0x21), rw.phase, str(r.mission_over)])
 	ok = ok and cont and same
-	fixes.append(rw.fix_bugs)
+	fixes.append_array([rw.fix_bugs, rw.adv])
 	# 3. a unit moved, then LOAD: the battle set up again from the save
 	var u := -1
 	for k in 27:
@@ -130,7 +134,7 @@ func _init() -> void:
 			var lw: Pd2World = l.w
 			moved = lw.pos(u) == p and lw.units == units and lw.F[100] & 1 and not l.mission_over and lw.phase == 0
 			print("loaded in battle: unit %d back at %s: %s" % [u, str(p), str(moved)])
-			fixes.append(lw.fix_bugs)
+			fixes.append_array([lw.fix_bugs, lw.adv])
 			r = l
 	ok = ok and moved
 	# 4. the options
@@ -145,10 +149,12 @@ func _init() -> void:
 	print("options: 0x%X -> 0x%X (entry 2 yes: %s, entry 5 no: %s)" % [before, ow.options, str(anim), str(kept)])
 	ok = ok and anim and kept
 	r.queue_free()
-	print("fix bugs on when started, resumed, loaded: %s" % str(fixes))
-	ok = ok and fixes == [true, true, true]
+	print("fix bugs, Advanced rules on when started, resumed, loaded: %s" % str(fixes))
+	ok = ok and fixes == [true, true, true, true, true, true]
 	settings.fix_bugs = option
+	settings.rules = rules
 	SF.fix_bugs = false
+	SF.rules = ""
 	SF._mark("PD2REC%02d.BIN" % SLOT)
 	for f in ["PD2REC%02d.BIN", "MEMBER%02d.DAT", "KEMURI%02d.DAT"]:
 		DirAccess.remove_absolute(SF.DIR.path_join(f % SLOT))

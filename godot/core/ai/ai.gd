@@ -46,7 +46,7 @@ static func cat_of(w: Pd2World, u: int) -> int:
 
 ## The AI's "player unit" test: status 0; PC-98 (R12) any status below 3.
 static func target_status(w: Pd2World, k: int) -> bool:
-	return w.sb(k, 0x36) < 3 if w.pc98 else w.sb(k, 0x36) == 0
+	return w.sb(k, 0x36) < 3 if w.adv else w.sb(k, 0x36) == 0
 
 
 static func mem(w: Pd2World, k: int) -> Vector2i:
@@ -260,7 +260,7 @@ static func ai_fire_score(w: Pd2World, rng: Pd2Random, s: int, t: int, slot: int
 	var d := ai_expected_damage(w, rng, s, slot, t, mode)
 	if ap == 0:
 		return 0
-	if w.pc98:      # TACTICS ovseg 11 0x13AC: 16-bit words
+	if w.adv:       # TACTICS ovseg 11 0x13AC: 16-bit words
 		return W.s16(W.s16((w.sb(s, 0xE) / ap) * h) / 10 * d)
 	return ((w.sb(s, 0xE) / ap) * h / 10) * d
 
@@ -372,7 +372,7 @@ static func _df_expand(w: Pd2World, field: PackedInt32Array, buckets: Array, st:
 ## PC-98: the kind-1 finder (TACTICS ovseg 11 0x12F7, R13) compares the best range with
 ## itself and never picks.
 static func ai_best_weapon(w: Pd2World, u: int, kind: int, cls := -1) -> int:
-	if w.pc98 and kind == 1:
+	if w.adv and kind == 1:
 		return -1
 	var best := 0
 	var slot := -1
@@ -436,7 +436,7 @@ static func _cdiv8(v: int) -> int:
 static func ai_tactical_field(w: Pd2World, u: int, w_flag: int, w_area: int, w_cover: int, w_k1: int, w_k0: int,
 		dx: int, dy: int, dfield: PackedInt32Array, sight: PackedByteArray) -> PackedInt32Array:
 	var cls := w.unit_class(u)
-	var p98 := w.pc98
+	var p98 := w.adv
 	var s0 := ai_best_weapon(w, u, 0)
 	var s1 := ai_best_weapon(w, u, 1)
 	var r0 := w.weapon_range(u, s0) if s0 != -1 else 0
@@ -859,7 +859,7 @@ static func ai_pick_indirect(w: Pd2World, rng: Pd2Random, u: int, radius := -1) 
 						acc -= ai_fire_score(w, rng, u, o, s)
 					elif w.ub(o, 0) & 0x10:
 						acc += ai_fire_score(w, rng, u, o, s)
-					if w.pc98:
+					if w.adv:
 						acc = W.s16(acc)
 				if acc > best:
 					best = acc
@@ -894,9 +894,9 @@ static func ai_pick_direct(w: Pd2World, rng: Pd2Random, u: int, radius := -1) ->
 				var o := w.O[h.x + MAP * h.y] - 1
 				if o == -1 or not (w.ub(o, 0) & 0x10):
 					continue
-				if w.pc98 and w.sb(o, 0x36) < 3:      # TACTICS ovseg 11 0x165B (R12): 16-bit
+				if w.adv and w.sb(o, 0x36) < 3:      # TACTICS ovseg 11 0x165B (R12): 16-bit
 					acc = W.s16(acc + W.s16(ai_fire_score(w, rng, u, o, s)) * mult)
-				elif not w.pc98 and w.sb(o, 0x36) == 0:
+				elif not w.adv and w.sb(o, 0x36) == 0:
 					acc += ai_fire_score(w, rng, u, o, s) * mult
 			if acc > best:
 				best = acc
@@ -931,7 +931,7 @@ static func ai_pick_aa(w: Pd2World, rng: Pd2Random, u: int) -> Array:
 			if not _los2(w, up, kp):
 				continue
 			var sc := ai_fire_score(w, rng, u, k, s) * mult
-			if w.pc98:
+			if w.adv:
 				sc = W.s16(sc)
 			if sc > best:
 				best = sc
@@ -989,7 +989,7 @@ static func ai_engage(w: Pd2World, rng: Pd2Random, u: int, radius: int, threshol
 
 ## 0x47CCA0 (less its redraw)
 static func spend_ap(w: Pd2World, u: int, n: int) -> void:
-	if w.pc98:      # TACTICS res 7DC:1550 (R18): unsigned, a unit at negative AP pays in full
+	if w.adv:       # TACTICS res 7DC:1550 (R18): unsigned, a unit at negative AP pays in full
 		w.setb(u, 0xE, 0 if (w.sb(u, 0xE) & 0xFFFF) < (n & 0xFFFF) else (w.ub(u, 0xE) - n) & 0xFF)
 		return
 	w.setb(u, 0xE, 0 if w.sb(u, 0xE) < n else w.ub(u, 0xE) - n)

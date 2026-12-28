@@ -94,7 +94,7 @@ static func text_window(x: int, y: int, c: int, r: int, flags := 1, f := true) -
 
 
 static func select_window(x: int, y: int, head_cols: int, head_rows: int, head_flags: int,
-		its: Array, its_cols: int, regs: Array, cancel: bool, rows12 := false) -> GameWindow:
+		its: Array, its_cols: int, regs: Array, cancel: bool, most := 0) -> GameWindow:
 	## the popup builder 0x40C090(items, cols, x, y, regions, right-click cancel, header text,
 	## header cols, rows, 16, flags); x rounded down to 8 px; the width the larger of the
 	## header's and the items' (+3 with the scroll bar)
@@ -106,8 +106,8 @@ static func select_window(x: int, y: int, head_cols: int, head_rows: int, head_f
 	gw.item_cols = its_cols
 	gw.regions = regs
 	gw.right_cancel = cancel
-	if rows12 and its.size() <= 12:
-		gw.shown = 12                 # (5AC:A61 with DS:0x5E27 set: 12 rows, no scroll bar)
+	if its.size() <= most:
+		gw.shown = most               # (12: 5AC:A61 with DS:0x5E27 set, no scroll bar; the port's Options: all)
 	var ic := its_cols + (3 if its.size() > gw.shown else 0)
 	gw.cols = maxi(head_cols, ic) if not its.is_empty() else head_cols
 	gw.position = Vector2((x >> 3) << 3, y)
