@@ -96,7 +96,7 @@ func refresh() -> void:
 	if battle == null:
 		return
 	_sub(0x30, 3, 18, 1, 12, "\u0001" + char(0x7F) + SaveFiles.mission_name(battle.script_no))
-	var w: Pd2World = battle.w
+	var w: Pd2World = battle.shown_w()
 	_sub(0x30, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, w.ds_506651))
 	_sub(0x98, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, 0))
 	_unit()
@@ -170,7 +170,7 @@ func minimap() -> void:
 	## alternating, the pixels it leaves black); then the view's frame (0x40E920)
 	if battle == null:
 		return
-	var w: Pd2World = battle.w
+	var w: Pd2World = battle.shown_w()
 	if w.terrain.size() < 512 or w.T.is_empty():
 		return
 	_view_rect = []
@@ -233,7 +233,7 @@ func readouts(x: int, y: int, occ: int) -> void:
 	_ro = []
 	if battle == null:
 		return
-	var w: Pd2World = battle.w
+	var w: Pd2World = battle.shown_w()
 	var cls := 0
 	if occ != -1 and not (w.is_enemy(occ) and not (w.ub(occ, 0) & 0x10)):
 		cls = w.unit_class(occ)
@@ -257,7 +257,7 @@ func readouts(x: int, y: int, occ: int) -> void:
 
 
 func _unit() -> void:
-	var w: Pd2World = battle.w
+	var w: Pd2World = battle.shown_w()
 	var u := unit
 	if u < 0 or u > 0xFD:
 		_rect(8, 0x30, 199, 0xD3, 1, 0xF, 2)
@@ -291,7 +291,7 @@ func _weapons(x: int, y: int, c: int, r: int, id: int) -> void:
 	## 0x466DF0: the slots' launcher codes, COVER UP (concealed, +0 bit 0x20), STACK (the
 	## gear's damage +1 bits 2-3 + bits 4-5 at 3 or more: red) and CARRY (+0x34), each
 	## inverse when it holds (8 px font)
-	var w: Pd2World = battle.w
+	var w: Pd2World = battle.shown_w()
 	var u := unit
 	var lc: Dictionary = GameData.tables(battle.campaign).get("launcher_codes", {})
 	var blank := GameData.exe_text(battle.campaign, 0x516F48)

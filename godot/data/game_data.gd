@@ -392,8 +392,8 @@ func adv_save() -> Dictionary:
 ## SAVEDATA.ORG (Brief3.new_game), the SAVEDATA.TMP it writes (Brief3.save_image) read back
 ## by BRIEFn, then BRIEFn's mission load (Brief3.mission_load: INITq / NPCq, chunk DS:0x121 -
 ## 1, from the import's missions). BRIEFn's data segment (0x10000 B), or empty without the
-## import or with a chunk missing.
-func adv_new_campaign(part: int) -> PackedByteArray:
+## import or with a chunk missing. mission_no: that mission instead (tests/adv_autoplay.gd).
+func adv_new_campaign(part: int, mission_no := 0) -> PackedByteArray:
 	var sv := adv_save()
 	if sv.is_empty():
 		return PackedByteArray()
@@ -403,6 +403,8 @@ func adv_new_campaign(part: int) -> PackedByteArray:
 	for i in img.size():
 		ds[int(sv.base) + i] = img[i]
 	Brief3.new_game(ds, sv.makeinit_ds, part)
+	if mission_no > 0:
+		ds[0x121] = mission_no
 	var tmp := Brief3.save_image(ds)
 	ds.fill(0)
 	for i in tmp.size():
@@ -424,8 +426,8 @@ func adv_new_campaign(part: int) -> PackedByteArray:
 ## BRIEFn's entry (Brief3.entry: the mission's SCN_MIS record from the import), then
 ## Brief3.world_from_ds on the part's PC-98 records. null without the import, with a chunk
 ## missing or a mission outside 1-3.
-func adv_brief3_world(part: int) -> Pd2World:
-	var ds := adv_new_campaign(part)
+func adv_brief3_world(part: int, mission_no := 0) -> Pd2World:
+	var ds := adv_new_campaign(part, mission_no)
 	if ds.is_empty():
 		return null
 	var doc := mission("adv%d" % part, ds[0x121] - 1)

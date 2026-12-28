@@ -1007,9 +1007,12 @@ static func crew_bit(w: Pd2World, u: int) -> int:
 	return (w.cb(cn, 8) >> 1) & 1
 
 
-## res 7E4:1538: the class of the unit's machine (+0 low nibble)
+## res 7E4:1538: the class of the unit's machine (+0 low nibble); a machine from -7 to -1 (none:
+## -1) reads the DS block before the table (rules.adv_class)
 static func unit_class(w: Pd2World, u: int) -> int:
 	var t := w.sb(u, 0xC)
+	if t >= -7 and t < 0:
+		return ADV_CLASS.get(w.ds[0xF5 + 31 * t] & 0xF, 2)
 	if t < 0 or t >= 32:
 		w.fault = "machine outside the table"
 		return 2

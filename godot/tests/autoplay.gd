@@ -69,6 +69,8 @@ var mission_key := ""
 var mission_battle := 0          # the battle node of the current mission (a new one each mission)
 var forced := 0
 var idle_frames := 0
+var idle_ms := 0                 # (since the last action: --fixed-fps runs the frames faster than time)
+var choices_battle := 0
 var stuck_tries := 0
 var battle_log_ms := 0           # (the battle's last log line: a long enemy phase is not a stall)
 var refusals := 0
@@ -486,6 +488,9 @@ func step() -> bool:
 	if TOUGH and b0 != null and b0.w != null and not b0.w.tough:
 		b0.w.tough = true
 		say("  TOUGH: the player's side takes no damage (Pd2World.tough, tests only)")
+	if b0 != null and b0.w != null and b0.get_instance_id() != choices_battle and int(b0.script_no) > 0:
+		choices_battle = b0.get_instance_id()
+		say("  options: fix bugs %s, rules '%s' (Advanced's %s)" % [b0.w.fix_bugs, b0.w.rules, b0.w.adv])
 	if b0 != null and b0.mission_over and b0.get_instance_id() != ended_battle:
 		ended_battle = b0.get_instance_id()
 		say("battle over: end code 0x%X, debrief result %d, mode word %d" % [b0.end_code, b0.debrief_result,
@@ -1859,6 +1864,9 @@ func _init() -> void:
 		st.sfx = 0
 		st.auto_text = false
 		st.language = "en"
+		# AUTOPLAY_FIX=1: "Fix bugs" on; AUTOPLAY_RULES=dash / adv: the "Rules" option
+		st.fix_bugs = OS.get_environment("AUTOPLAY_FIX") != ""
+		st.rules = OS.get_environment("AUTOPLAY_RULES")
 	say("autoplay: max %d turns a mission" % MAX_TURNS)
 	var hb := Timer.new()
 	hb.wait_time = 30.0
@@ -1883,6 +1891,7 @@ func _init() -> void:
 		var acted := await step()
 		if acted:
 			idle_frames = 0
+			idle_ms = Time.get_ticks_msec()
 			stuck_tries = 0
 		else:
 			idle_frames += 1
@@ -1906,9 +1915,12 @@ func _init() -> void:
 			# (the battle still logging: a long enemy phase (AUTOPLAY_TOUGH: every enemy firing
 			# at dolls it cannot hurt, phases of minutes), not a stall)
 			idle_frames = 0
+		if idle_frames > 1800 and Time.get_ticks_msec() - idle_ms < 30000:
+			idle_frames = FLIGHT_IDLE + 1
 		if idle_frames > 1800:
 			stuck_tries += 1
 			idle_frames = 0
+			idle_ms = Time.get_ticks_msec()
 			say("STUCK (%d): %s" % [stuck_tries, describe()])
 			await shot("stuck")
 			if stuck_tries > int(OS.get_environment("AUTOPLAY_STUCK_MAX") if OS.get_environment("AUTOPLAY_STUCK_MAX") != "" else "3"):

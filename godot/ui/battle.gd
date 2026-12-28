@@ -1367,7 +1367,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		return r[0]
 
 	func draw(_u: int) -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func input() -> Array:
 		## 7E4:4D8 mode 1 (Turn.input_pc98): its first 0xD regions (the minimap, the scrolls,
@@ -1383,13 +1383,13 @@ class AdvSessionHooks extends Turn.SessionHooks:
 
 	func clear_marks() -> void:
 		MissionScripts.clear_target_marks(w)
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func range_free() -> void:
 		Turn.player_move_free_pc98(w)
 		mmap = null
 		dests = []
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func walk(x: int, y: int, c: int) -> void:
 		_step(true, x, y, c)                # ovseg 0 0x21FC: the step
@@ -1412,7 +1412,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		else:
 			res = Action.ai_path(w, rng, mover, x, y, c, mmap, sh, w.adv_easy)
 		battle.adv_steps.append([mover, w.pos(mover), res])     # (for the probes)
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func melee(u: int, k: int) -> int:
 		## ovseg 8 0x77A: MES 0x1A7's buttons (7E4:2672, default no) for a weapon pocket
@@ -1425,10 +1425,10 @@ class AdvSessionHooks extends Turn.SessionHooks:
 
 	func hex(x: int, y: int) -> void:
 		end_hex = Vector2i(x, y)
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func redraw() -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func destroy(k: int) -> void:
 		Action.destroy_pc98(w, k)
@@ -1442,7 +1442,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 		var sh := AdvSupportHooks.new()
 		sh.battle = battle
 		sh.w = w
-		sh.cmd = self
+		sh.cmd = battle.adv_cmd_hooks()
 		var res: Variant = Strike.support_request_pc98(w, u, sh)
 		if res is Array:
 			for o in res:
@@ -1472,7 +1472,7 @@ class AdvSessionHooks extends Turn.SessionHooks:
 				battle.adv_tactics_ds[0x143], hk)
 		battle.adv_tactics_debug = d
 		battle.adv_tactics_hooks.debug = d
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func mission_menu(u: int) -> int:
 		var m: int = battle.adv_tactics_hooks.m
@@ -1522,7 +1522,7 @@ func adv_melee(a: int, b: int, ask: Callable) -> int:
 	## window (ovseg 8 0x0 / 0x24) drawn by melee_ui
 	var tw := adv_tactics_w
 	var res := Melee.melee(tw, adv_tactics_rng, a, b, tw.ds8(0x50ADF1), tw.adv_easy, ask, melee_ui.bind(a, b))
-	call_deferred("_adv_redraw")
+	adv_show()
 	return res
 
 
@@ -1644,10 +1644,10 @@ class AdvStepHooks extends AiHooks:
 		Action.destroy_pc98(w, k)
 
 	func mine_blast(_x: int, _y: int) -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func shown(_u: int) -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func mine_found(_u: int) -> void:
 		battle.call_deferred("note_box", battle.msg(0x1A6))
@@ -1726,10 +1726,10 @@ class AdvCmdHooks extends Action.AllHooks:
 		battle.call_deferred("scroll_to_hex", x, y)
 
 	func view() -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func map_done() -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func spotted(k: int) -> void:
 		var p := w.pos(k)
@@ -1842,7 +1842,7 @@ class AdvStatusHooks extends Action.StatusHooks:
 	## AdvCmdHooks.
 	var battle
 	var w: Pd2World
-	var cmd
+	var cmd: AdvCmdHooks
 	var u := -1
 	var slot := 0
 
@@ -1954,7 +1954,7 @@ class AdvSupportHooks extends Strike.SupportCmdHooks:
 	## marked hexes, the scroll and the redraws through the session's command hooks.
 	var battle
 	var w: Pd2World
-	var cmd
+	var cmd: AdvCmdHooks
 
 	func short_ap(cost: int) -> void:
 		cmd.short_ap(cost)
@@ -2044,10 +2044,10 @@ class AdvFireHooks extends Action.FireCmdHooks:
 		return 0 if battle.ask_box(battle.msg(mes, args), false) else 1
 
 	func view() -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func map_done() -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 
 func adv_item_check(u: int, s: int) -> Array:
@@ -2093,7 +2093,7 @@ func adv_fire(u: int, mode: int) -> void:
 	for k in tw.n_units:
 		if tw.ub(k, 0) & 1 and not before[k]:
 			call_deferred("say", "unit %d destroyed" % k)
-	call_deferred("_adv_redraw")
+	adv_show()
 
 
 func adv_fire_list(entries: Array) -> void:
@@ -2159,7 +2159,7 @@ func adv_react(u: int, flag: int, fire: AiHooks, easy: bool, cands: Variant = nu
 		tw.fault = ""
 	if r:
 		call_deferred("say", "reaction fire at unit %d%s" % [u, ": destroyed" if r >= 4 else ""])
-	call_deferred("_adv_redraw")
+	adv_show()
 	return r
 
 
@@ -2321,6 +2321,23 @@ func _adv_view(x: int, y: int) -> void:
 	_adv_redraw()
 
 
+func adv_show() -> void:
+	## a redraw from the loop's thread: the overlay's copy of the world as it is now, then the
+	## map and the panel redrawn (the loop goes on, changing the world itself)
+	call_deferred("_adv_shown", w.duplicate_world())
+
+
+func _adv_shown(c: Pd2World) -> void:
+	if adv_loop_on and busy:
+		view_w = c
+	_adv_redraw()
+
+
+func shown_w() -> Pd2World:
+	## the world the screen shows: the copy while Advanced's loop runs, else the battle's
+	return view_w if adv_loop_on and busy and view_w != null else w
+
+
 func _adv_redraw() -> void:
 	if overlay:
 		overlay.queue_redraw()
@@ -2425,7 +2442,7 @@ func adv_system_menu() -> int:
 	adv_tactics_debug = int(r[1])
 	adv_tactics_w.adv_easy = adv_tactics_debug & 2 != 0
 	adv_tactics_w.adv_debug = adv_tactics_debug
-	call_deferred("_adv_redraw")
+	adv_show()
 	if str(r[0]) == "exit":
 		return 0x81
 	return int(r[0])
@@ -2494,7 +2511,7 @@ class AdvTacticsMenuHooks extends Brief3.MenuHooks:
 		return battle.adv_tactics_hooks.redo() if battle.adv_tactics_hooks else 0
 
 	func mission_window() -> void:
-		battle.call_deferred("_adv_redraw")
+		battle.adv_show()
 
 	func scroll(u: int) -> void:
 		Turn.center_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(),
@@ -2769,11 +2786,11 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 
 	func redraw_hex(_x: int, _y: int) -> void:
 		if battle != null:
-			battle.call_deferred("_adv_redraw")
+			battle.adv_show()
 
 	func map_redraw() -> void:
 		if battle != null:
-			battle.call_deferred("_adv_redraw")
+			battle.adv_show()
 
 
 class AdvStartHooks extends Turn.LoopHooks:
@@ -8279,7 +8296,7 @@ var panel_ds := -1                # DS:0x50DE02: the unit 0x466790 last showed (
 
 func panel_refresh() -> void:
 	if info_panel and is_instance_valid(info_panel):
-		info_panel.unit = panel_unit if panel_unit != -1 and w.active(panel_unit) else selected
+		info_panel.unit = panel_unit if panel_unit != -1 and shown_w().active(panel_unit) else selected
 		info_panel.refresh()
 		panel_ds = info_panel.unit
 
@@ -9117,7 +9134,11 @@ func _open_choice(text: String, options: Array, kind := "list") -> void:
 			gw.chosen.connect(func(v: int): _answer_reaction(cancel if v == -2 else vals[v]))
 
 
-var waiting_on := ""             # (tests: the main-thread window a worker waits for)
+var waiting_on := "":            # (tests: the main-thread window a worker waits for)
+	set(v):
+		waiting_on = v
+		if v != "" and adv_loop_on and OS.get_thread_caller_id() != OS.get_main_thread_id():
+			adv_show()                      # (Advanced: the map under the question as it is now)
 var dialog_msg := -1            # (tests: the message id of the script's question last asked)
 var start_seed := -1              # tests: the RNG's seed at the battle's start (-1: the clock's)
 
@@ -13056,7 +13077,9 @@ func _draw_overlay() -> void:
 		return
 	MapPieces.use(campaign)                 # (Advanced: its own 16 colours)
 	var dw := w
-	if (ai_running or move_thread != null) and react_panel == null:
+	if adv_loop_on and busy:
+		dw = shown_w()                      # (Advanced's loop on its thread: its last redraw or question)
+	elif (ai_running or move_thread != null) and react_panel == null:
 		# the rules run on a worker thread: draw the world as it was when the worker last
 		# stopped for the display (a step, an animation's frame, a question)
 		if view_w == null:

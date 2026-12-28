@@ -61,6 +61,15 @@ func _init() -> void:
 			tw.fault = ""
 		var o: Variant = AdvScripts.run(tw, rng, m, "over", hk)
 		print("  mission %d over: %s" % [m, str(o)])
+	# a unit with no machine (-1): its class from the DS block's +0xD6 (verify_pc98_p3 class)
+	var mc := tw.ub(253, 0xC)
+	var d6 := tw.ds[0xD6]
+	tw.setb(253, 0xC, 0xFF)
+	for e in [[0x10, 0], [0x36, 1], [0x29, 3], [0x02, 2]]:
+		tw.ds[0xD6] = e[0]
+		ok = ok and AdvScripts.unit_class(tw, 253) == e[1] and tw.fault == ""
+	tw.ds[0xD6] = d6
+	tw.setb(253, 0xC, mc)
 	tw.bombs[0] = 30                      # (a charge going off at (30, 30), its blast hook run)
 	tw.bombs[1] = 30
 	tw.bombs[2] = 1
