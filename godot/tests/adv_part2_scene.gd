@@ -4,7 +4,8 @@ extends SceneTree
 ## ship on its way by the turn), a trailer searched, a bridge charged and blown up, the alarm,
 ## the unit that leaves by the west edge, the ends; 2-2's charges laid by the hour, one defused,
 ## the flood's step, a dam blown up, the enemy worn down; 2-3's stores searched, charged and blown
-## up, a truck's arrival, the machines taken, the ends. Prints what was said; fails on a fault.
+## up, a truck's arrival, the machines taken, the ends; 2-4's rooms and valves closed, its sites blown up,
+## a machine taken on board, the state troops, the ends. Prints what was said; fails on a fault.
 ## godot [--headless] --path engine/godot -s tests/adv_part2_scene.gd [-- folder for pictures]
 
 var ok := true
@@ -95,6 +96,11 @@ func _init() -> void:
 	await process_frame
 	tw = await begin(gd, 3)
 	await stores(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
+	said(tw)
+	b.queue_free()
+	await process_frame
+	tw = await begin(gd, 4)
+	await plant(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
 	said(tw)
 	print("adv_part2_scene ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
@@ -320,4 +326,97 @@ func leave(tw: Pd2World, hk, rng: Pd2Random) -> void:
 	want(tw.ub(0, 9) == 0xFF and tw.ds8(0x50AD8A) & 0x40 != 0, "the unit away by the west edge")
 	want(tw.ds[0xF2] == 0x80, "ten destroyed, one away: the end's code 0x%X" % tw.ds[0xF2])
 	AdvScripts.run(tw, rng, 1, "over", hk)
+	want(tw.ds[0xF2] == 0x82 and tw.fault == "", "the squad lost: 0x%X" % tw.ds[0xF2])
+
+
+## 2-4: the start, a room's and a valve's work, a tank shut, a valve blown up, on board, the troops, the ends
+func plant(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	want(b.adv_tactics_hooks.m == 4, "2-4 begun, script %d" % b.adv_tactics_hooks.m)
+	tw.ds[0x4E] &= 0xFE
+	AdvScripts.run(tw, rng, 4, "turn", hk, 2)
+	var shut := range(20, 31).filter(func(s: int) -> bool: return AdvPart2.low(tw, 0x4F + 2 * s) != 0)
+	want(tw.ds[0x4E] & 1 == 1 and shut.size() < 6 and tw.fault == "", "the start, %d closed already, fault '%s'" % [shut.size(), tw.fault])
+	for s in range(20, 31):
+		AdvPart2.set_low(tw, 0x4F + 2 * s, 0)
+	for k in 254:
+		if tw.sb(k, 0x36) < 3:
+			AdvPart1.put(tw, k, 0xFF, 0xFF)
+	tw.setb(0, 0, 0xC)
+	tw.setb(0, 0xD, 100)
+	tw.setb(0, 0x36, 0)
+	tw.setb(0, 0x34, 0xFF)
+	var site := AdvPart2.xy(tw, AdvPart2.P2M4_SITES, 0)
+	AdvPart1.put(tw, 0, site.x, site.y)
+	Mission.rebuild_occupancy(tw)
+	var l: String = b.adv_mission_entry(4, AdvScripts.run(tw, rng, 4, "menu", hk, 0))
+	want(l == "Work", "the menu's '%s'" % l)
+	tw.setb(0, 0xE, 40)
+	b.scripted = [0]
+	AdvScripts.run(tw, rng, 4, "command", hk, 0)
+	want(tw.ub(0, 0xE) == 10 and AdvPart2.low(tw, 0x79) == 1, "a room's valves closed: %s" % [lines.slice(-2)])
+	AdvPart2.set_low(tw, 0x7B, 1)
+	AdvPart2.set_low(tw, 0x87, 9)
+	site = AdvPart2.xy(tw, AdvPart2.P2M4_SITES, 7)
+	AdvPart1.put(tw, 0, site.x, site.y)
+	Mission.rebuild_occupancy(tw)
+	tw.setb(0, 0xE, 40)
+	var before := tw.T.duplicate()
+	hk.refresh()
+	await picture("valve", site)
+	b.scripted = [0]
+	AdvScripts.run(tw, rng, 4, "command", hk, 0)
+	want(tw.ub(0, 0xE) == 20 and AdvPart2.low(tw, 0x87) == 10 and tw.T != before, "the valve's last tenth, the tank shut: %s" % [lines.slice(-2)])
+	b.scripted = [0]
+	want(AdvScripts.run(tw, rng, 4, "place", hk, 0) == 8, "a charge's place at the valve")
+	b.scripted = []
+	AdvPart1.put(tw, 0, 20, 20)
+	Mission.rebuild_occupancy(tw)
+	tw.bombs[3] = 8
+	AdvScripts.run(tw, rng, 4, "blast", hk, 0)
+	var smoke := range(72 * 72).filter(func(i: int) -> bool: return tw.F[i] & 1 != 0).size()
+	want(AdvPart2.low(tw, 0x5F) == 2 and smoke > 0 and tw.fault == "", "the valve gone, %d hexes in smoke, fault '%s'" % [smoke, tw.fault])
+	hk.refresh()
+	await picture("valve_gone", site)
+	AdvScripts.run(tw, rng, 4, "redo", hk)
+	AdvPart1.put(tw, 30, 21, 20)              # (a helicopter beside it)
+	tw.setb(30, 0, 0xC)
+	tw.setb(30, 0xD, 100)
+	tw.setb(30, 0x36, 1)
+	tw.setb(30, 0xC, 7)
+	Mission.rebuild_occupancy(tw)
+	l = b.adv_mission_entry(4, AdvScripts.run(tw, rng, 4, "menu", hk, 0))
+	want(l.begins_with("Board"), "the menu's '%s'" % l)
+	b.scripted = [true]
+	want(AdvScripts.run(tw, rng, 4, "command", hk, 0) == -1 and tw.ub(0, 0x34) == 30 and tw.ub(0, 9) == 0xFF, "on board")
+	b.scripted = []
+	for s in range(21, 31):
+		AdvPart2.set_low(tw, 0x4F + 2 * s, 1 if s < 28 else 10)
+	tw.mission_turn = 0x18
+	for t in AdvPart2.P2M4_TROOPS:
+		AdvPart1.setG(tw, t[0], 0x16, 3)
+	AdvPart1.setG(tw, 0x1B, 0x16, tw.ds8(0x50AD95))
+	AdvPart1.setG(tw, 0x1B, 0x17, tw.ds8(0x50AD97))
+	tw.ds[0xF2] = 0
+	AdvPart1.setG(tw, 0, 6, 1)                 # (the squad's one in play)
+	tw.setb(1, 0, 0xC)
+	tw.setb(1, 0xD, 100)
+	tw.setb(1, 0x36, 0)
+	AdvPart1.put(tw, 1, 22, 22)
+	Mission.rebuild_occupancy(tw)
+	var n := lines.size()
+	AdvScripts.run(tw, rng, 4, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0 and lines.size() - n >= 4 and tw.fault == "", "the enemy's retreat told: %s, fault '%s'" % [lines.slice(n), tw.fault])
+	var alone := tw.duplicate_world()
+	AdvPart1.put(alone, 1, 0xFF, 0xFF)
+	AdvPart1.put(alone, 30, 0xFF, 0xFF)
+	AdvScripts.run(alone, rng, 4, "turn", load("res://ui/battle.gd").AdvMissionHooks.new(alone), 1)
+	want(alone.ds[0xF2] == 0x83, "everything closed, away on board: 0x%X" % alone.ds[0xF2])
+	for t in AdvPart2.P2M4_TROOPS:
+		AdvPart1.setG(tw, t[0], 0x16, t[1])
+		AdvPart1.setG(tw, t[0], 0x17, t[2])
+	AdvPart1.setG(tw, 0, 0x16, 7)
+	n = lines.size()
+	AdvScripts.run(tw, rng, 4, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0x83 and lines[-1].contains("95"), "the state troops there: 0x%X, %s" % [tw.ds[0xF2], lines.slice(n)])
+	AdvScripts.run(tw, rng, 4, "over", hk)
 	want(tw.ds[0xF2] == 0x82 and tw.fault == "", "the squad lost: 0x%X" % tw.ds[0xF2])

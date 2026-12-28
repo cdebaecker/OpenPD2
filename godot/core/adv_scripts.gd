@@ -314,11 +314,11 @@ static func _patch_records(w: Pd2World, file: int, hooks: Hooks) -> Array:
 ## parts 1-3's patch (part 3: ovseg 23 0xC4B, ovseg 24 0x12AD); show is cleared on entry
 ## (no explosion window, kept); with destroy, the unit on the hex (but unit 67) and the
 ## unit it carried are destroyed; the tile and height set, the hex redrawn; the view redrawn.
-static func map_patch(w: Pd2World, hooks: Hooks, file: int, show: int, destroy: int, spared := 0x43) -> int:
+static func map_patch(w: Pd2World, hooks: Hooks, file: int, show: int, destroy: int, spared := 0x43, but := []) -> int:
 	for r in _patch_records(w, file, hooks):
 		if destroy:
 			var u := occ(w, r[0], r[1])
-			if u != -1 and u != spared:
+			if u != -1 and u != spared and not u in but:
 				var c := w.ub(u, 0x34)
 				Action.destroy_pc98(w, u)
 				w.setb(u, 0xD, 0)

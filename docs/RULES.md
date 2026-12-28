@@ -4362,6 +4362,22 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
 - **Kept:** the count can pass nine trucks without the retreat; without the relief the last radio talk calls
   the second squad by the third's sign; the south edge takes units not on duty, the east edge does not.
 
+**Part 2, mission 4** (Conservation; TACTICS2 ovseg 26; `verify_pc98_p12.py p2m4`, notes/p2m4-reading.md)
+
+- *The work.* Seven control rooms are closed for 30 AP each, three valves are turned a tenth at a time for 20 AP. Up to
+  five of these are closed already at the start, at random. A tank whose rooms and valve are closed changes on the map.
+- *Blowing up.* Twelve sites take charges: the rooms, the valves and two tank intakes. A valve blown up counts as closed, a
+  room does not; valves and intakes blown up smoke each turn. Units 198–203, 248 and 249 survive the blasts.
+- *Leaving.* A machine within 2 hexes of a helicopter or shuttle can be taken on board (0 AP; 1-3's rules). A helicopter
+  group whose time has come asks to take off.
+- *The state troops.* After hour 18 groups 37–42 set out for the drop point. The first of groups 27–36 there has the
+  enemy's retreat told. All six of groups 58–63 at their places end the battle.
+- *Ends.* 0x83 with everything closed and a machine away on board or the troops there, else 0x82; never 0x80. The score told:
+  100, less 5 a site blown up and, without the troops, up to 20 for the time from turn 24 on.
+- *Kept slips.* The count that would tell the retreat early reads the sites, not the valves, and never gets there; one
+  of the start's draws can fall on a slot that is no room; a destroyed carrier's own crew is drawn for again for each
+  machine on board; giving up spares the crews on duty and draws for all the others.
+
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's
 turn scripts call it while the approach is not flown (block +0x4E bit 0): the radar opens

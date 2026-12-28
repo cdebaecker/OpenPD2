@@ -1610,7 +1610,7 @@ static func p1m3_menu(w: Pd2World, u: int) -> Variant:
 
 ## on board t: a helicopter with room takes the machine (mes 0), else only its pilot goes, the
 ## machine blown up (mes 1): -1 done, 0 refused
-static func _p1m3_board(w: Pd2World, u: int, t: int, hooks: AdvScripts.Hooks, mes := [0x109, 0x106]) -> int:
+static func _p1m3_board(w: Pd2World, u: int, t: int, hooks: AdvScripts.Hooks, mes := [0x109, 0x106], named := true) -> int:
 	var p := pos(w, u)
 	if w.sb(t, 0xC) == 7 and _p1m3_aboard(w, t) < 4:
 		if hooks.ask(mes[0]) == 0:
@@ -1619,7 +1619,7 @@ static func _p1m3_board(w: Pd2World, u: int, t: int, hooks: AdvScripts.Hooks, me
 		hooks.redraw_hex(p.x, p.y)
 	else:
 		var n := Pd2World.s8(w.ucrew(u, 0))
-		if hooks.ask(mes[1], [["name", n], ["name2", n]]) == 0:
+		if hooks.ask(mes[1], [["name", n], ["name2", n]] if named else []) == 0:
 			return 0
 		hooks.refresh()
 		AdvScripts.explosion(w, hooks, p.x, p.y)
