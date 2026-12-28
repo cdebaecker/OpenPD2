@@ -912,7 +912,8 @@ static func ai_pick_aa(w: Pd2World, rng: Pd2Random, u: int) -> Array:
 	var b_slot := -1
 	var b_t := -1
 	for k in w.n_units:
-		if not target_status(w, k) or not w.active(k) or not (w.ub(u, 0) & 0x10):
+		# (A1: the target spotted; the game asks whether the shooter is)
+		if not target_status(w, k) or not w.active(k) or not (w.ub(k if w.fix_bugs else u, 0) & 0x10):
 			continue
 		if w.unit_class(k) <= 1:
 			continue
@@ -1278,7 +1279,7 @@ static func support_target(w: Pd2World, rng: Pd2Random, k: int, slot: int, easy 
 			acc = W.s16(acc)
 		if acc > best2:
 			best2 = acc
-			found = area.back()
+			found = tp if w.fix_bugs else area.back()     # (A2: the area scored is around the target)
 	if found == null and rng.r16(100) < 10:
 		for t in mini(40, w.n_units):
 			var m := mem(w, t)

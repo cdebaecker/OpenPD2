@@ -212,17 +212,20 @@ static func melee(w: Pd2World, rng: Pd2Random, a: int, b: int, alert := 0, easy 
 		_outcome(w, a, b, b)
 		return 0
 	a_n -= 1
+	# (B1, "Fix bugs": a side with no strike left keeps none; the game counts on below 0 and
+	# takes that for strikes again)
+	var least := 0 if w.fix_bugs else -1000
 	var rounds := 0
 	while true:
 		if rng.r16(100) < 50:
 			if a_n == 0 or strike(w, a, b, alert, easy, ui, a, b) != 0:
-				a_n -= 1
+				a_n = maxi(a_n - 1, least)
 				if b_n != 0:
 					strike(w, b, a, alert, easy, ui, a, b)
 					b_n -= 1
 		else:
 			if b_n == 0 or strike(w, b, a, alert, easy, ui, a, b) != 0:
-				b_n -= 1
+				b_n = maxi(b_n - 1, least)
 				if a_n != 0:
 					strike(w, a, b, alert, easy, ui, a, b)
 					a_n -= 1
@@ -242,7 +245,7 @@ static func melee(w: Pd2World, rng: Pd2Random, a: int, b: int, alert := 0, easy 
 			return 0
 		return 1
 	if w.ub(b, 0xD) != 0:
-		_outcome(w, b, a, b)
+		_outcome(w, b, a, a if w.fix_bugs else b)     # (B2: the victim is a; the game credits b with b)
 		return 2
 	kill_credit(w, b, a)
 	kill_credit(w, a, b)

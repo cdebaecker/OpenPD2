@@ -262,6 +262,9 @@ func _ready() -> void:
 	else:
 		w = Mission.build(tables, doc, campaign, save, pick, crt, carried.is_empty() and pick != null and campaign == "pd2")
 	w.play_safe = true          # in play: the game's crashes / hangs take RULES.md 5.23's logged safe path
+	# "Fix bugs": the option as the mission starts, or the setting a battle's save was made with
+	set_fix_bugs(SaveFiles.marked(Title.rec_name((w.ds8(0x50AD94) & 0xFF) - 1)) if carried.get("resume", false)
+			else Settings.fix_bugs)
 	# DS:0x50CE72, the mission number (0x46D780): PD2 chunks are 1-10, DASH chunks 11-22;
 	# after a debrief, the number it set
 	script_no = mission_index + (1 if campaign == "pd2" else 11)
@@ -380,6 +383,12 @@ func _scene_setup(hud := true) -> void:
 		_build_hud()
 
 
+func set_fix_bugs(on: bool) -> void:
+	## the Options' "Fix bugs" for this battle, and for the saves it writes
+	w.fix_bugs = on
+	SaveFiles.fix_bugs = on
+
+
 func _ready_loaded(carried: Dictionary) -> void:
 	## The system menu's load (Title.battle_menu entry 1) has set the mission up again from
 	## the save (possibly another mission: the scene is the loaded chunk's); the player's
@@ -402,6 +411,7 @@ func _ready_adv(carried: Dictionary) -> void:
 	## is not ported: the start ends at the title.
 	w = carried.adv_world
 	w.play_safe = true
+	set_fix_bugs(Settings.fix_bugs)
 	rng = Pd2Random.new(int(Time.get_ticks_usec()) & 0xFFFF, true)
 	script_no = 0
 	_battle_hooks()
@@ -513,7 +523,7 @@ func _adv_page_view() -> void:
 	for it in Brief3.PAGES.get(m, [[], [], [], []])[plan_st.k]:
 		if it[0] == "text":
 			ats[int(it[1])] = GameData.base_raw(campaign, int(it[1]), mission_index).count("@")
-	var steps := Brief3.page_steps(m, plan_st.k, ats)
+	var steps := Brief3.page_steps(m, plan_st.k, ats, w.fix_bugs)
 	var st: Dictionary = steps[mini(plan_st.j, steps.size() - 1)]
 	plan_view.page_title = _adv_heading(str(st.title))
 	plan_view.lines = st.texts.map(func(t): return _adv_page_text(int(t[0]), int(t[1])))
@@ -710,6 +720,9 @@ class AdvSaveHooks extends Brief3.SaveHooks:
 	func ask(text: PackedByteArray) -> int:
 		return d._next(["save_ask", text], 0)
 
+	func loaded(name: String) -> void:
+		SaveFiles.fix_bugs = SaveFiles.adv_marked(name)
+
 	func note(t: Variant) -> void:
 		d.said.append(["note", t])
 
@@ -801,6 +814,9 @@ func _adv_battle_start() -> int:
 	if adv_tactics_w == null:
 		return -2
 	var tw := adv_tactics_w
+	# (a battle's save goes on with its own setting: its load marked the hand-over)
+	tw.fix_bugs = SaveFiles.adv_marked(Brief3.HANDOVER) if tw.ds[0x94] else Settings.fix_bugs
+	SaveFiles.fix_bugs = tw.fix_bugs
 	var m := adv_tactics_ds[0x143]
 	var doc := GameData.mission(campaign, m - 1)
 	tw.ds[0xF2] = 0
@@ -1005,7 +1021,7 @@ class AdvReportHooks extends Report3.MainHooks:
 
 	func score() -> void:
 		log.append(["score"])
-		screens.append(["adv_score", Report3.score(ds)])
+		screens.append(["adv_score", Report3.score(ds, SaveFiles.fix_bugs)])
 
 	func ending(k: int) -> void:
 		log.append(["ending", k])
@@ -1030,6 +1046,7 @@ func _adv_report(code: int) -> void:
 	var hk := AdvReportHooks.new()
 	hk.ds = ds
 	hk.play_safe = true
+	hk.fix_bugs = SaveFiles.fix_bugs
 	var now := SaveFiles.dos_now()
 	var r := Report3.main(ds, disk, (code + 0xB0) & 0xFF, hk, now, true, part)
 	for nm in disk:                       # (files closed without setftime: DOS's clock)
@@ -2414,6 +2431,10 @@ class AdvTacticsMenuHooks extends Brief3.MenuHooks:
 	## on the mission's S / M / H as the start's), redo hook, panel reset and view.
 	var battle
 	var w: Pd2World
+
+	func loaded(name: String) -> void:
+		w.fix_bugs = SaveFiles.adv_marked(name)
+		SaveFiles.fix_bugs = w.fix_bugs
 
 	func menu() -> int:
 		var labels := []
@@ -10253,6 +10274,7 @@ class MenuDriveHooks extends Title.BattleSaveHooks:
 	var request: Variant = null
 	var dry := true
 	var out := {}
+	var rec := ""                    # the last PD2RECnn.BIN read (its "Fix bugs" mark)
 	var notes: Array = []
 	var loaded := false
 
@@ -10288,6 +10310,8 @@ class MenuDriveHooks extends Title.BattleSaveHooks:
 		notes.append(text)
 
 	func read(name: String) -> Variant:
+		if name.begins_with("PD2REC"):
+			rec = name
 		return out[name] if out.has(name) else SaveFiles.read(name)
 
 	func write(name: String, data: PackedByteArray) -> bool:
@@ -10303,6 +10327,7 @@ class MenuDriveHooks extends Title.BattleSaveHooks:
 	func load_script() -> void:
 		loaded = true
 		if not dry:
+			battle.set_fix_bugs(SaveFiles.marked(rec))
 			MissionScripts.run_load(battle.w)
 
 	func start_script() -> int:

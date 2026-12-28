@@ -105,12 +105,13 @@ static func near_sight(w: Pd2World, b: int, t: int) -> bool:
 	var a := Vector2i(tx, ty)
 	var c := Vector2i(tx, ty)
 	var step := 1
+	var row := ty if w.fix_bugs else tx     # (B4: t's row parity; the game takes it from its column)
 	while true:
 		if a == tp:
-			var P := line_point(2 * tx + (tx & 1), ty, 2 * bx + (by & 1), by, step)
+			var P := line_point(2 * tx + (row & 1), ty, 2 * bx + (by & 1), by, step)
 			a = Vector2i((P.x + ((~P.y) & P.x & 1)) >> 1, P.y)
 		if c == tp:
-			var Q := line_point(2 * tx - ((~tx) & 1), ty, 2 * bx - ((~by) & 1), by, step)
+			var Q := line_point(2 * tx - ((~row) & 1), ty, 2 * bx - ((~by) & 1), by, step)
 			c = Vector2i((Q.x + ((~Q.y) & 1)) >> 1, Q.y)
 		step += 1
 		if a != tp and c != tp:

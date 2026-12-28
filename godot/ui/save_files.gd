@@ -17,7 +17,47 @@ static func write(name: String, data: PackedByteArray) -> bool:
 	if f == null:
 		return false
 	f.store_buffer(data)
+	f.close()
+	if name.begins_with("PD2REC"):
+		_mark(name)
 	return true
+
+
+# --- "Fix bugs" and the saves ---------------------------------------------------------
+## The running battle's Pd2World.fix_bugs. The save files keep the game's own layout, so the
+## setting they were made with is kept beside them: fixbugs.json here, a fourth value in
+## stamps.json for Advanced's. A save without a mark (an older one) is a faithful battle's.
+static var fix_bugs := false
+
+
+static func _marks() -> Dictionary:
+	var p := DIR.path_join("fixbugs.json")
+	if not FileAccess.file_exists(p):
+		return {}
+	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(p))
+	return v if v is Dictionary else {}
+
+
+static func _mark(name: String) -> void:
+	var m := _marks()
+	if bool(m.get(name, false)) == fix_bugs:
+		return
+	m[name] = fix_bugs
+	var f := FileAccess.open(DIR.path_join("fixbugs.json"), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(m))
+
+
+## Was this save's battle played with the fixes?
+static func marked(name: String) -> bool:
+	return bool(_marks().get(name, false))
+
+
+static func adv_marked(name: String) -> bool:
+	for e in _adv_stamps():
+		if str(e[0]) == name:
+			return e.size() > 3 and bool(e[3])
+	return false
 
 
 ## The world the title runs on (0x46D780): the exe's data and the memory as DASH's
@@ -166,16 +206,20 @@ static func adv_disk() -> Dictionary:
 ## Write what a run changed (files new or different; none is deleted by BRIEFn's save)
 static func adv_commit(before: Dictionary, after: Dictionary) -> void:
 	DirAccess.make_dir_recursive_absolute(ADV_DIR)
+	var marks := {}
+	for e in _adv_stamps():
+		marks[str(e[0])] = e.size() > 3 and bool(e[3])
 	for nm in after:
 		var f: Dictionary = after[nm]
 		if before.has(nm) and before[nm].data == f.data and before[nm].time == f.time and before[nm].date == f.date:
 			continue
+		marks[nm] = fix_bugs
 		var fa := FileAccess.open(ADV_DIR.path_join(nm), FileAccess.WRITE)
 		if fa != null:
 			fa.store_buffer(f.data)
 	var st := []
 	for nm in after:
-		st.append([nm, after[nm].time, after[nm].date])
+		st.append([nm, after[nm].time, after[nm].date, bool(marks.get(nm, false))])
 	var fs := FileAccess.open(ADV_DIR.path_join("stamps.json"), FileAccess.WRITE)
 	if fs != null:
 		fs.store_string(JSON.stringify(st))

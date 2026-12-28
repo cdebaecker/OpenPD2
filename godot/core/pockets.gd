@@ -176,6 +176,8 @@ static func hand_over_marks(w: Pd2World, u: int, item: int, ap: int) -> Array:
 static func hand_over_transfer(w: Pd2World, u: int, item: int, o: int) -> int:
 	if item < 10:
 		var s := item
+		if w.fix_bugs and not range(12).any(func(q): return w.pocket_ammo(o, q) == -1):
+			return -1                    # (B6: no empty pocket, no transfer, as a pocket's item)
 		var t := 3 if w.launcher_id(o, 2) != -1 else 2
 		w.setb(o, 0xF + 2 * t, w.ub(u, 0xF + 2 * s))
 		w.setb(o, 0x10 + 2 * t, (w.ub(o, 0x10 + 2 * t) & 0xCF) | (w.slot_state(u, s) << 4))

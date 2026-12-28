@@ -93,6 +93,10 @@ var fault := ""                 # set where rules.py raises (division by zero): 
 ## path instead of setting `fault`, and logs it (safe_hit). Off by default: the ports,
 ## fixtures and tests stay faithful and fault there; the battle and the title turn it on.
 var play_safe := false
+## The Options' "Fix bugs" (notes/engine-choices.md lists each fix by id): the original's
+## gameplay bugs corrected. Off (the default, the fixtures and tests): the faithful copy. Set
+## when a mission starts, and by a battle's save (SaveFiles.marked), never during a battle.
+var fix_bugs := false
 var safe_log: PackedStringArray = []
 var events: Array = []          # side effects left to the caller: ["grow", unit, ability, n] ...
 
@@ -133,6 +137,7 @@ func _init(machines: PackedByteArray, launchers: PackedByteArray, ammo: PackedBy
 func duplicate_world() -> Pd2World:
 	var c := Pd2World.new(PackedByteArray(), PackedByteArray(), PackedByteArray(), terrain, n_units)
 	c.play_safe = play_safe
+	c.fix_bugs = fix_bugs
 	c.units = units.duplicate()
 	c.crew = crew.duplicate()
 	c.records = records

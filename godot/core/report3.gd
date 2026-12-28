@@ -137,6 +137,7 @@ static func counters(ds: PackedByteArray, base := BASE) -> Array:
 ## ("wounded" / "missing" and the crew). play_safe takes the P18 path instead of the hang.
 class Hooks:
 	var play_safe := false
+	var fix_bugs := false
 	var safe_log := []
 
 	func unlock(_kind: String, _idx: Array) -> void:
@@ -337,7 +338,8 @@ static func next_mission(ds: PackedByteArray, hooks: Hooks) -> bool:
 			for k in 6:
 				if ds[u + 0x10 + 2 * k] & 0xF == j:
 					# (the original's slip: slot k, the weapon's number, is refilled, not j)
-					ds[u + 0x1C + 2 * k] = ds[(0x5282 + 0xB * _s8(ds[u + 0x1B + 2 * k])) & 0xFFFF] & 0x3F
+					var q: int = j if hooks.fix_bugs else k           # (B8)
+					ds[u + 0x1C + 2 * q] = ds[(0x5282 + 0xB * _s8(ds[u + 0x1B + 2 * q])) & 0xFFFF] & 0x3F
 					break
 		var T := addr(0x92CA)
 		for k in 6:
@@ -816,7 +818,7 @@ static func score_record(ds: PackedByteArray, c: int) -> Array:
 	return [[ds[a], ds[a + 1], ds[a + 2], ds[a + 3]], _g16(ds, a + 4), _g16(ds, a + 6)]
 
 
-static func score(ds: PackedByteArray) -> Array:
+static func score(ds: PackedByteArray, fix_bugs := false) -> Array:
 	## c74:3 (rules.report_score_pc98): the crews' score screens as the operations it does:
 	## ["fade", v], ["picture", name, index, x, y], ["rect", x1, y1, x2, y2, 0, 0xB, 2],
 	## ["window", 0, x, y, cols, rows, line px, 1] (filled with DS:0x8986: solid colour
@@ -855,7 +857,7 @@ static func score(ds: PackedByteArray) -> Array:
 		var rate := hits * 10000 / shots if shots else 0
 		var s1 := str(rate / 100)
 		s1 = " ".repeat(maxi(0, 3 - s1.length())) + s1
-		if s1.length() > 3:
+		if s1.length() > 3 and not fix_bugs:       # (D5)
 			var raw := s1.to_ascii_buffer()
 			raw.append(0)
 			for j in raw.size() - 4:

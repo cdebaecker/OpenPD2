@@ -203,7 +203,7 @@ static func run(w: Pd2World, rng: Pd2Random, hooks: AiTurnHooks = null, alert :=
 				break
 			if w.ub(k, 0) & 9 or not w.on_map(w.sb(k, 9), w.sb(k, 10)):
 				continue
-			if not enter_hex(w, k, cls):
+			if not enter_hex(w, k, w.unit_class(k) if w.fix_bugs else cls):      # (A3)
 				continue
 			var res2 := dispatch(w, rng, k, _nib(w.ub(k, 3), alert), sight, hooks, alert, STALE_FIRE_POINT)
 			if res2 == Ai.UNDEFINED:
@@ -233,7 +233,7 @@ static func player_sight_map_pc98(w: Pd2World) -> PackedByteArray:
 					sight[i] = m & 0xFF
 					sight[i + 1] = (m >> 8) & 0xFF
 				else:
-					sight[i + 2] &= (1 << (k - 16)) & 0xFF
+					sight[i + 2] &= (~(1 << (k - 16)) if w.fix_bugs else 1 << (k - 16)) & 0xFF     # (A4)
 		var p := w.pos(k)
 		var box := Move.move_box(p.x, p.y, SIGHT_RADIUS)
 		var wd: int = box[2]
@@ -296,7 +296,7 @@ static func run_pc98(w: Pd2World, rng: Pd2Random, hooks: AiTurnHooks = null, ale
 				break
 			if w.ub(k, 0) & 9 or not w.on_map(w.sb(k, 9), w.sb(k, 10)):
 				continue
-			if not enter_hex(w, k, cls):
+			if not enter_hex(w, k, w.unit_class(k) if w.fix_bugs else cls):      # (A3)
 				continue
 			if _run_pc98(w, rng, k, _nib(w.ub(k, 3), alert), sight, hooks, alert, slots, units, undefined) and strict:
 				return Ai.UNDEFINED

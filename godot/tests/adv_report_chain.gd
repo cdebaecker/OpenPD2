@@ -33,6 +33,7 @@ func _run() -> bool:
 	if bw == null:
 		print("adv_report_chain: no import")
 		return false
+	ProbeSortie.landed(bw)          # (else the approach ends the battle at once with 0x82)
 	var b = load("res://ui/battle.tscn").instantiate()
 	b.campaign = "adv3"
 	b.carry = {"adv_world": bw}

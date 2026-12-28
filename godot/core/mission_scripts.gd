@@ -458,6 +458,8 @@ static func m01_command(w: Pd2World, u: int, hooks: Hooks) -> int:
 	for i in ring.size() - 1:
 		if w.terrain[w.T[flat[1 + i] & 0xFFFF]] in [7, 8]:
 			near = true
+	if w.fix_bugs:
+		near = building_near(w, x, y)
 	if near:
 		res = hooks.message(0xA7)
 		if res in AI_ABORT:
@@ -1453,8 +1455,18 @@ static func smoke_anywhere(w: Pd2World) -> bool:
 	return false
 
 
+## M1 ("Fix bugs"): a building (terrain type 7 or 8) on the unit's hex or beside it
+static func building_near(w: Pd2World, x: int, y: int) -> bool:
+	for p in Ai.spiral(x, y, 1):
+		if w.on_map(p.x, p.y) and w.terrain[w.T[p.x + MAP * p.y]] in [7, 8]:
+			return true
+	return false
+
+
 ## the capture missions' building test (rules.spiral_terrain_quirk)
 static func spiral_terrain_quirk(w: Pd2World, x: int, y: int) -> bool:
+	if w.fix_bugs:
+		return building_near(w, x, y)
 	var flat := []
 	for p in Ai.spiral(x, y, 1):
 		flat.append(p.x)
@@ -3553,7 +3565,7 @@ static func m12_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> i
 			var r5 := m12_blast(w, rng, 2, 1, hooks)
 			if r5 in AI_ABORT:
 				return r5
-			m12_rnd(w, rng, 0x1A, [[0x36, 0x2C], [0x37, 0x2C]], 0x15)
+			m12_rnd(w, rng, 0x1A, [[0x36, 0x2C], [0x37, 0x2C]], -1 if w.fix_bugs else 0x15)     # (M2)
 			w.set_ds8(0x50ADF1, 1)
 			m12_step(w, 0x50AD52)
 			m12_step(w, 0x50AD8C)
@@ -4115,6 +4127,8 @@ static func m15_bomb_rule(w: Pd2World, u: int, hooks: Hooks) -> int:
 	var x := w.sb(u, 9)
 	var y := w.sb(u, 10)
 	var p := Vector2i(x, y)
+	# (M5: the walls' and gates' broken flags are 0xC bytes on: the bomb hook sets DS:0x50AD60-67)
+	var off := 0xC if w.fix_bugs else 0
 	var idx := m15_find(w, x, y, 0x51CA50, 0x19)
 	var site := 0
 	if idx == -1 or w.ds8(0x50AD50) & 1:
@@ -4123,22 +4137,22 @@ static func m15_bomb_rule(w: Pd2World, u: int, hooks: Hooks) -> int:
 		if idx == -1 or w.ds8(0x50AD52) & 1:
 			if w.ds8(0x50AD50) & 1:
 				if p == Vector2i(0x33, 0x1B):
-					return -1 if w.ds8(0x50AD54) & 0x40 else 3
+					return -1 if w.ds8(0x50AD54 + off) & 0x40 else 3
 				if p == Vector2i(0x34, 0x1C):
-					return -1 if w.ds8(0x50AD54) & 0x80 else 3
+					return -1 if w.ds8(0x50AD54 + off) & 0x80 else 3
 				if p == Vector2i(0x33, 0x1D):
-					return -1 if w.ds8(0x50AD55) & 0xF else 3
+					return -1 if w.ds8(0x50AD55 + off) & 0xF else 3
 			if w.ds8(0x50AD52) & 1:
 				if p == Vector2i(0x11, 0x23):
-					return -1 if w.ds8(0x50AD56) & 0x40 else 4
+					return -1 if w.ds8(0x50AD56 + off) & 0x40 else 4
 				if p == Vector2i(0x12, 0x24):
-					return -1 if w.ds8(0x50AD56) & 0x80 else 4
+					return -1 if w.ds8(0x50AD56 + off) & 0x80 else 4
 				if p == Vector2i(0x11, 0x25):
-					return -1 if w.ds8(0x50AD57) & 0xF else 4
+					return -1 if w.ds8(0x50AD57 + off) & 0xF else 4
 			if p == Vector2i(0x34, 0x28):
-				if not w.ds8(0x50AD58) & 0x41:
+				if not w.ds8(0x50AD58 + off) & 0x41:
 					return 5
-			elif p == Vector2i(0x13, 0x1C) and not w.ds8(0x50AD5A) & 0x41:
+			elif p == Vector2i(0x13, 0x1C) and not w.ds8(0x50AD5A + off) & 0x41:
 				return 6
 			return -1
 	var flag_a := 0x50AD4E + 2 * idx
@@ -4170,7 +4184,7 @@ static func m15_bomb_rule(w: Pd2World, u: int, hooks: Hooks) -> int:
 		if r3 in AI_ABORT:
 			return r3
 		w.set_ds8(state + 1, w.ds8(state + 1) & 0xF1 | 1)
-		if site == 1:
+		if site == 1 or w.fix_bugs:              # (M4: bridge A's third charge marks its point too)
 			ds_or(w, flag_a, 1)
 		return code
 	var r4 := hooks.line(msg)
@@ -4377,9 +4391,10 @@ static func m15_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> i
 				if r0 in AI_ABORT:
 					return r0
 				var gx := Pd2World.s8(g(w, found, 0x16))
+				var area := [gx, Pd2World.s8(g(w, found, 0x17))] if w.fix_bugs else [gx]     # (D2: "area %d-%d")
 				var lf := func() -> int: return face_of(w, rng, lead)
 				r0 = radio_scene(w, hooks, [["face", 9, 10, null], ["say", 0xCC, 10, sign], ["face", lf, 0x1B, 0],
-						["say", 0xCD, 0x1B, sign], ["say", 0xCE, 10, [gx]], ["say", 0xCF, 0x1B, sign], ["close"]])
+						["say", 0xCD, 0x1B, sign], ["say", 0xCE, 10, area], ["say", 0xCF, 0x1B, sign], ["close"]])
 				if r0:
 					return r0
 		if w.ds8(0x50AD5C) & 1 and not w.ds8(0x50AD5E) & 1:
@@ -5400,7 +5415,7 @@ static func m17_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> i
 			m17_send(w, 0x19, 0x19)
 			ds_or(w, 0x50AD6E, 1)
 		if not w.ds8(0x50AD70) & 1 and Flight.group_alive(w, 0x16) < 5:
-			m17_send(w, 0x17, 0x1A)
+			m17_send(w, 0x17, 0x17 if w.fix_bugs else 0x1A)       # (M6)
 			ds_or(w, 0x50AD70, 1)
 		if not w.ds8(0x50AD72) & 1 and w.ds8(0x50AD7C) & 0x3E in [10, 0xC]:
 			m17_send(w, 0x1A, 0x1A)
@@ -9246,13 +9261,34 @@ static func m13_board(w: Pd2World, rng: Pd2Random, hooks: Hooks) -> int:
 				return res
 			hooks.talk_close(h0)
 			hooks.talk_close(-2)
-			var h2 := hooks.talk(hs[1], 0x15F, [], -1, 0)   # (the game takes the second window's slot as the face)
+			var h2 := hooks.talk(m13_last_face(w, lst, hs), 0x15F, [], -1, 0)
 			if h2 in AI_ABORT:
 				hooks.talk_close(-2)
 				return h2
 			hooks.talk_close(h2)
 	w.set_ds8(0x50AD6C, w.ds8(0x50AD6C) | 1)
 	return 0
+
+
+## 0x15F's portrait: the game takes the second window's slot as the face (D1: its speaker's)
+static func m13_last_face(w: Pd2World, lst: Array, hs: Array) -> int:
+	return m13_face(w, lst[1]) if w.fix_bugs else int(hs[1])
+
+
+## groups 21 / 22 sent to unit 0x2F's hex. The game writes group 21's x twice, y over x (M3).
+static func m13_chase(w: Pd2World) -> void:
+	var bl := w.ub(0x2F, 9)
+	for i in 16:
+		var m := g(w, 0x15, 6 + i)
+		if m != 0xFF:
+			w.setb(m, 7, bl)
+			w.setb(m, 8 if w.fix_bugs else 7, w.ub(0x2F, 10))
+			bl = w.ub(0x2F, 9)
+		m = g(w, 0x16, 6 + i)
+		if m != 0xFF:
+			w.setb(m, 7, bl)
+			w.setb(m, 8, w.ub(0x2F, 10))
+			bl = w.ub(0x2F, 9)
 
 
 static func m13_place_at(w: Pd2World, k: int, x: int, y: int) -> void:
@@ -9780,18 +9816,7 @@ static func m13_stage1(w: Pd2World, rng: Pd2Random, hooks: Hooks, st: Dictionary
 			elif n > 2:
 				dests = true
 			if dests:
-				var bl := w.ub(0x2F, 9)
-				for i in 16:
-					var m := g(w, 0x15, 6 + i)
-					if m != 0xFF:
-						w.setb(m, 7, bl)
-						w.setb(m, 7, w.ub(0x2F, 10))        # (the game writes x twice: y over x)
-						bl = w.ub(0x2F, 9)
-					m = g(w, 0x16, 6 + i)
-					if m != 0xFF:
-						w.setb(m, 7, bl)
-						w.setb(m, 8, w.ub(0x2F, 10))
-						bl = w.ub(0x2F, 9)
+				m13_chase(w)
 	if six == "4503":
 		var v := w.ds8(0x50AD6E)
 		if v & 1 and v & 0x3E < 0x3C:

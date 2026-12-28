@@ -33,6 +33,36 @@ static func _add(w: Pd2World, addr: int, d: int) -> void:
 	w.mem_write(addr, w.mem8(addr) + d)
 
 
+## B5 ("Fix bugs"): the stock (32 machines, 96 launchers, 96 rounds) with what unit k holds
+static func stock_total(w: Pd2World, k: int, sign := 1) -> Array:
+	var out := []
+	for i in 224:
+		out.append(w.mem8(STOCK_MACH + i))
+	var base := UNITS + 55 * k
+	var m := Flight.s8(w.mem8(base + 0xC))
+	if m != -1:
+		out[m] += sign
+	for s in 6:
+		var lid := Flight.s8(w.mem8(base + 0xF + 2 * s))
+		if lid != -1:
+			out[32 + lid] += sign
+	for p in 12:
+		var a := Flight.s8(w.mem8(base + 0x1B + 2 * p))
+		if a != -1:
+			out[128 + a] += sign
+	return out
+
+
+## B5: after an undo, the stock such that nothing is gained or lost (the game frees every
+## pocket and takes back 0-5 only: a magazine in 6-11 is gained each time)
+static func stock_settle(w: Pd2World, k: int, total: Array) -> void:
+	for i in 224:
+		w.mem_write(STOCK_MACH + i, total[i])
+	var left := stock_total(w, k, -1)
+	for i in 224:
+		w.mem_write(STOCK_MACH + i, left[i])
+
+
 static func _t92(w: Pd2World) -> int:
 	return w.ds16(0x50AD92)
 
@@ -250,6 +280,7 @@ static func step(w: Pd2World, sess: Dictionary, hooks: Hooks, b: Variant) -> voi
 					sess.done = true
 					return
 				if hooks.ask(0x1A5) == 1:
+					var total := stock_total(w, k)
 					free_all(w, k)
 					for i in 55:
 						w.mem_write(base + i, copy[i])
@@ -263,6 +294,8 @@ static func step(w: Pd2World, sess: Dictionary, hooks: Hooks, b: Variant) -> voi
 							if a != -1:
 								_add(w, STOCK_AMMO + a, -1)
 						_add(w, STOCK_MACH + Flight.s8(w.mem8(base + 0xC)), -1)
+					if w.fix_bugs:
+						stock_settle(w, k, total)
 					log.append(["undo"])
 					sess.done = true
 					return

@@ -208,10 +208,10 @@ func _window_hold(gw: GameWindow) -> Control:
 	return hold
 
 
-func list_window(x: int, y: int, cols: int, labels: Array, cancel: bool) -> int:
+func list_window(x: int, y: int, cols: int, labels: Array, cancel: bool, rows12 := false) -> int:
 	## 0x452A10(NULL, n, list, x, y, cols, .., right click allowed): the pick; -2 on a right
 	## click when allowed
-	var gw := GameWindow.select_window(x, y, cols, 0, 1, labels, cols, [], cancel)
+	var gw := GameWindow.select_window(x, y, cols, 0, 1, labels, cols, [], cancel, rows12)
 	gw.blink_ms = 50                 # (a 0x452A10 list: 50 ms blinks)
 	gw.pal16 = title.pal16()
 	gw.role = "title_list"
@@ -263,6 +263,7 @@ const OPTIONS := [
 	["UI_OPT_LOGOS", "skip_logos", [false, true], ["UI_OPT_PLAY", "UI_OPT_SKIP"]],
 	["UI_OPT_MAP_WINDOW", "map_window", ["full", "game"], ["UI_OPT_MAP_FULL", "UI_OPT_MAP_GAME"]],
 	["UI_OPT_MAP_ZOOM", "map_zoom", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
+	["UI_OPT_FIX_BUGS", "fix_bugs", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
 ]
 const OPTIONS_COLS := 38
 
@@ -292,7 +293,7 @@ func options() -> void:
 	## once), Back or a right click closes it
 	var x := ((80 - (OPTIONS_COLS + 2)) / 2) * 8
 	while true:
-		var pick: int = await list_window(x, 0x50, OPTIONS_COLS, option_rows(), true)
+		var pick: int = await list_window(x, 0x50, OPTIONS_COLS, option_rows(), true, true)
 		if pick < 0 or pick >= OPTIONS.size():
 			return
 		option_step(pick)

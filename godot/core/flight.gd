@@ -393,6 +393,7 @@ static func area_cells_pc98(w: Pd2World, st: AreaDraw) -> Array:
 		for g in es:
 			E[(gb(w, g, 2) >> 1) & 7] += 1
 		var t1 := 0xFF
+		var t2 := 0xFF
 		var kf := 0
 		var ke := 0
 		for i in 5:
@@ -402,7 +403,10 @@ static func area_cells_pc98(w: Pd2World, st: AreaDraw) -> Array:
 				kf += 1
 		for i in 5:
 			if E[i]:
-				t1 = i                        # (the slip: t2 tested, t1 written)
+				if not w.fix_bugs:
+					t1 = i                    # (the slip: t2 tested, t1 written)
+				elif t2 == 0xFF:              # (D4)
+					t2 = i
 				ke += 1
 		if fs.size() + es.size():
 			out.append(["glyph", x, y, 0, 0, 0x1C])
@@ -414,7 +418,8 @@ static func area_cells_pc98(w: Pd2World, st: AreaDraw) -> Array:
 			elif gs.size() >= 4:
 				var gl := 0x17
 				if e[2] == 1:
-					gl = (t1 + 0x18) & 0xFF if e[0] == 2 or s8(t1) < 3 else 0x1B
+					var ty := t2 if w.fix_bugs and e[0] == 2 else t1
+					gl = (ty + 0x18) & 0xFF if e[0] == 2 or s8(ty) < 3 else 0x1B
 				out += [["glyph", x, y, e[0], 0, gl], ["pos", k, 1, e[0]], ["print", k, ["fmt", e[3], gs.size()]]]
 	w.grid = PackedByteArray()
 	w.grid.resize(PC98_GRID)

@@ -49,7 +49,7 @@ func _init() -> void:
 		l = _find(boot.title.holder, "title_list")
 	var rows: Array = l.items if l.items.size() > 0 else []
 	print("rows %d: %s" % [rows.size(), rows])
-	ok = ok and rows.size() == 11
+	ok = ok and rows.size() == 12
 	l.answer(2)
 	await process_frame
 	await process_frame
@@ -64,7 +64,19 @@ func _init() -> void:
 		l = _find(boot.title.holder, "title_list")
 	var row2: String = str(l.items[2])
 	print("pace row after the step: %s" % row2)
-	l.answer(10)                                 # Back
+	# "Fix bugs": off at first, on once stepped, and saved
+	var fix0: bool = st.fix_bugs
+	l.answer(10)
+	await process_frame
+	await process_frame
+	c.load(st.path)
+	print("fix bugs %s -> %s, saved %s" % [fix0, st.fix_bugs, c.get_value("options", "fix_bugs", "-")])
+	ok = ok and not fix0 and st.fix_bugs and bool(c.get_value("options", "fix_bugs", false))
+	l = null
+	while l == null:
+		await process_frame
+		l = _find(boot.title.holder, "title_list")
+	l.answer(11)                                 # Back
 	var back := false
 	for i in 60:
 		await process_frame

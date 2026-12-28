@@ -286,8 +286,10 @@ static func map_patch(w: Pd2World, hooks: Hooks, file: int, show: int, destroy: 
 ## destruction never happens (the height is read after it was written; kept)
 static func p3m3_patch(w: Pd2World, hooks: Hooks, file: int, flag: int) -> int:
 	for r in _patch_records(w, file, hooks):
+		var was: int = w.H[r[0] + MAP * r[1]]
 		MissionScripts.set_height_tile(w, r[0], r[1], r[2], r[3])
-		if flag and w.H[r[0] + MAP * r[1]] == 0x1E and r[3] == 0x1F:
+		# (M11: the height before the water rose; the game reads it back after)
+		if flag and (was if w.fix_bugs else w.H[r[0] + MAP * r[1]]) == 0x1E and r[3] == 0x1F:
 			for _i in 2:
 				var u := occ(w, r[0], r[1])
 				if u != -1:
@@ -520,6 +522,18 @@ static func _p3m1_second(w: Pd2World, g: int, c: int, e: int) -> int:
 	return e
 
 
+## the second speaker. M7 ("Fix bugs"): the next groups while nobody is found; the game has
+## the test the wrong way round, and with group 0 dead starts from a stack word
+static func _p3m1_second_of(w: Pd2World, c: int, stack: int) -> int:
+	var e := 0xFF if w.fix_bugs else s16(stack)
+	if Flight.group_alive(w, 0):
+		e = _p3m1_second(w, 0, c, 0xFF)
+	for g in [2, 4]:
+		if Flight.group_alive(w, g) and (e == 0xFF if w.fix_bugs else e != 0xFF):
+			e = _p3m1_second(w, g, c, e)
+	return e
+
+
 ## 0x200 (stage); stack: the word at [bp - 0x12] on entry (rules.p3m1_turn)
 static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, stack := 0) -> int:
 	if stage == 0:
@@ -537,13 +551,7 @@ static func p3m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks, sta
 				var c := _p3m1_caller(w)
 				var d := 0xFF
 				if n > 1:
-					var e := s16(stack)
-					if Flight.group_alive(w, 0):
-						e = _p3m1_second(w, 0, c, 0xFF)
-					for g in [2, 4]:
-						if Flight.group_alive(w, g) and e != 0xFF:
-							e = _p3m1_second(w, g, c, e)
-					d = e
+					d = _p3m1_second_of(w, c, stack)
 				hooks.radar_open()
 				hooks.text(0xA6, 0x3B)
 				hooks.talk(talk_face(w, rng, c), 0xA)
@@ -787,11 +795,13 @@ static func _p3m2_reinforce(w: Pd2World) -> void:
 					var t := static_bytes(w, P3M2_TEMPLATES + 55 * jj, 55)
 					if t.size() == 55 and t[0xC] == w.ub(k, 0xC):
 						tp = t
-						j = jj
+						if not w.fix_bugs:           # (M8: the template search on the entries' counter)
+							j = jj
 						found = true
 						break
 				if not found:
-					j = 7
+					if not w.fix_bugs:
+						j = 7
 					tp = static_bytes(w, P3M2_TEMPLATES, 55)
 					if tp.size() != 55:
 						return
@@ -802,7 +812,8 @@ static func _p3m2_reinforce(w: Pd2World) -> void:
 				for g in [23, 24]:
 					var slot := -1
 					for i in 16:
-						if G(w, g, 6 + i) == 0xFF and c23 < 0x10:
+						# (M9: each group's own count; the game reads group 23's for both)
+						if G(w, g, 6 + i) == 0xFF and (G(w, g, 5) if w.fix_bugs else c23) < 0x10:
 							slot = i
 							break
 					if slot != -1:
@@ -882,7 +893,8 @@ static func p3m2_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 					orb(w, f76, 1)
 			if _p3m2_player_in(w, 1):
 				if not w.ds8(f76) & 0xC0:
-					for gt in [[25, 0x1E], [26, 0x28], [28, 0x28], [28, 0x32]]:
+					# (M10: group 29 last; the game sends group 28 twice, and 29 stays)
+					for gt in [[25, 0x1E], [26, 0x28], [28, 0x28], [29 if w.fix_bugs else 28, 0x32]]:
 						_p3m2_send(w, gt[0], gt[1])
 					w.set_ds8(f76, (w.ds8(f76) & 0xC1) | 0x80 | 0xA)
 				elif w.ds8(f76) & 0x40:
@@ -1077,7 +1089,7 @@ static func _p3m3_charge(w: Pd2World, rng: Pd2Random, s: int, hooks: Hooks) -> v
 	var tgt := sp
 	hooks.scroll(sp.x, sp.y)
 	var p := sp
-	for k in 6:
+	for k in 7 if w.fix_bugs else 6:         # (M12: the hex and its six neighbours)
 		if w.on_map(p.x, p.y):
 			explosion(w, hooks, p.x, p.y)
 			var u := occ(w, p.x, p.y)
@@ -1098,7 +1110,8 @@ static func _p3m3_charge(w: Pd2World, rng: Pd2Random, s: int, hooks: Hooks) -> v
 					_p3m3_apply(w, rng, u, d)
 		if w.fault != "":
 			return
-		p = MissionScripts.hex_step(sp.x, sp.y, k)
+		if k < 6:
+			p = MissionScripts.hex_step(sp.x, sp.y, k)
 
 
 static func _p3m3_work_turn(w: Pd2World, s: int, hooks: Hooks) -> void:
@@ -1130,6 +1143,29 @@ static func _pair(hooks: Hooks, a: int, b: int, col: int) -> void:
 
 static func _both(w: Pd2World) -> bool:
 	return (w.ds8(A + 0x60) & 0x80) != 0 and (w.ds8(A + 0x62) & 0x80) != 0
+
+
+## the units sent to the player's charges. M14 ("Fix bugs"): each to one charge; the game picks
+## the x of one and the y of another
+static func _p3m3_to_charges(w: Pd2World, rng: Pd2Random, pts: Array) -> void:
+	for k in range(46, 55):
+		var a: Vector2i = pts[rng.r16(pts.size())]
+		var b: Vector2i = a if w.fix_bugs else pts[rng.r16(pts.size())]
+		w.setb(k, 7, a.x)
+		w.setb(k, 8, b.y)
+
+
+## the opening talk's second speaker: the game reads groups 0, 1, 2's members for groups 0, 2,
+## 4 (M13: the groups' own)
+static func _p3m3_second(w: Pd2World, c: int) -> int:
+	var second := 0xFF
+	for j in 3:
+		if Flight.group_alive(w, 2 * j):
+			for i in 16:
+				var m := G(w, 2 * j if w.fix_bugs else j, 6 + i)
+				if m != 0xFF and m < second and m != c:
+					second = m
+	return second
 
 
 ## 0xBD (stage); see notes/p3m3-reading.md (rules.p3m3_turn)
@@ -1164,9 +1200,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 				if w.on_map(p.x, p.y) and w.bombs[4 * i + 2] == 1:
 					pts.append(p)
 			if not pts.is_empty():
-				for k in range(46, 55):
-					w.setb(k, 7, pts[rng.r16(pts.size())].x)
-					w.setb(k, 8, pts[rng.r16(pts.size())].y)
+				_p3m3_to_charges(w, rng, pts)
 		for s in range(1, 9):
 			var a := A + 0x4E + 2 * s
 			if w.ds8(a) & 1 or not w.ds8(a) & 0x40:
@@ -1370,13 +1404,7 @@ static func p3m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: Hooks) -> 
 			w.setb(m, 9, 2)
 			w.setb(m, 10, 0xD)
 	c = caller(w)
-	var second := 0xFF
-	for j in 3:                     # groups 0, 1, 2's members read for groups 0, 2, 4 (kept)
-		if Flight.group_alive(w, 2 * j):
-			for i in 16:
-				var m := G(w, j, 6 + i)
-				if m != 0xFF and m < second and m != c:
-					second = m
+	var second := _p3m3_second(w, c)
 	_pair(hooks, 2, 0x12, 0x2A)
 	hooks.text(0xA1, 0x2A)
 	hooks.talk(8, 0xB)

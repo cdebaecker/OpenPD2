@@ -465,7 +465,7 @@ static func command(w: Pd2World, rng: Pd2Random, u: int, p: int, ap: int, x: int
 				w.sensors[4 * i + 1] = y & 0xFF
 				w.sensors[4 * i + 2] = 4
 				w.sensors[4 * i + 3] = a_id & 0xFF
-				i = 0x15
+				i = 42 if w.fix_bugs else 0x15    # (B7: placed once; the game goes on at entry 22)
 			i += 1
 		var res = sensor_search(w, x, y, a_id, true, hooks)
 		if res is int and res in ABORT:
@@ -522,7 +522,7 @@ static func command_pc98(w: Pd2World, rng: Pd2Random, u: int, p: int, ap: int, h
 						w.sensors[4 * i + j] = vals[j]
 						if 4 * i + j >= PC98_SENSOR_BYTES:      # (past DS:0x4801: the block)
 							w.ds[4 * i + j - PC98_SENSOR_BYTES] = vals[j]
-					i = 0x15
+					i = 42 if w.fix_bugs else 0x15    # (B7)
 				i += 1
 			var found = sensor_search(w, x, y, a_id, false, hooks)
 			if found is Array and not (found as Array).is_empty():

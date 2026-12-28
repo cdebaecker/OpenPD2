@@ -3716,6 +3716,10 @@ block, a plan type's time list of negative length (none in the 17 shipped missio
 faithful: a volley's round below 0 (a slot emptied on the armament screen keeps its
 pocket's count with round −1, read from launcher 95's end, §6).
 
+**The "Fix bugs" option.** The rules here are the original's, its bugs included ("quirk", "slip").
+In play, the title's Options can correct the certain ones ("Fix bugs", off by default): the list
+with ids B / M / A / D, and what stays and why, is in `notes/engine-choices.md`.
+
 ### 5.24 The info panel's buttons: Emulated
 
 The battle screen's COMMAND buttons that change the game (the player phase 0x4EF600's

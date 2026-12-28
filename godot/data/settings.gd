@@ -12,6 +12,8 @@ extends Node
 ## - skip_logos: the logos not played at start;
 ## - map_window: the battle's map window, "full" (the screen left of the panel: 9 x 14
 ##   cells) or "game" (the game's default without userinf.dat: 0x180 x 0x168, 8 x 10 cells);
+## - fix_bugs: the original's gameplay bugs corrected (Pd2World.fix_bugs), read when a mission
+##   starts: a battle keeps the rules it began with, its saves too;
 
 var path := "user://settings.cfg"   # (tests point it elsewhere)
 const LANGUAGES := ["auto", "en", "fr", "ja"]
@@ -32,6 +34,7 @@ var music_source := "ask"
 var skip_logos := false
 var map_window := "full"
 var map_zoom := false               # the port's: the battle map zoomed with the wheel, dragged
+var fix_bugs := false
 var geometry := Rect2i()               # the window's last place and size (x1-x3 only)
 
 var _headless := false
@@ -62,6 +65,7 @@ func load_file() -> void:
 	skip_logos = bool(c.get_value("options", "skip_logos", skip_logos))
 	map_window = "game" if str(c.get_value("options", "map_window", map_window)) == "game" else "full"
 	map_zoom = bool(c.get_value("options", "map_zoom", map_zoom))
+	fix_bugs = bool(c.get_value("options", "fix_bugs", fix_bugs))
 	var g: Variant = c.get_value("window", "geometry", null)
 	if g is Rect2i:
 		geometry = g
@@ -79,6 +83,7 @@ func save_file() -> void:
 	c.set_value("options", "skip_logos", skip_logos)
 	c.set_value("options", "map_window", map_window)
 	c.set_value("options", "map_zoom", map_zoom)
+	c.set_value("options", "fix_bugs", fix_bugs)
 	if geometry.size != Vector2i.ZERO:
 		c.set_value("window", "geometry", geometry)
 	c.save(path)

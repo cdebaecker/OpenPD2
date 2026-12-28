@@ -200,7 +200,8 @@ static func sortie_check(w: Pd2World, log: Array, mission: int) -> Array:
 					bad = Flight.gb(w, g, 5) > 5
 				7:
 					bad = Campaign._ammo12_sum(w, members) < 10
-					c = 16                  # its member scan runs on the group counter (kept)
+					if not w.fix_bugs:      # (M15)
+						c = 16              # its member scan runs on the group counter (kept)
 				9:
 					bad = not MissionScripts.table_byte(w, 0x3384 + 0x46 * g) & 1
 				10:
@@ -1096,7 +1097,9 @@ const PAGES := {
 ## ["wait"] a '@' in a text, ["points", pairs], ["area", x1, y1, x2, y2, colour, fill],
 ## ["cell", col, row, colour, mode]; null the end)}]. "map_close" puts back what the map's
 ## window saved (the map and its dots are gone). ats: {MES id: its '@' count}.
-static func page_steps(mission: int, page: int, ats := {}) -> Array:
+## friends: page D headed 味方兵力 ("friendly forces", D3 of "Fix bugs"): the program has the
+## word, never used, and heads both C and D with 敵兵力 ("enemy forces").
+static func page_steps(mission: int, page: int, ats := {}, friends := false) -> Array:
 	var steps := []
 	var title := ""
 	var texts := []
@@ -1104,7 +1107,7 @@ static func page_steps(mission: int, page: int, ats := {}) -> Array:
 	for it in PAGES.get(mission, [[], [], [], []])[page]:
 		match str(it[0]):
 			"title":
-				title = it[1]
+				title = "味方兵力" if friends and page == 3 else it[1]
 			"text":
 				for j in int(ats.get(int(it[1]), 0)):
 					steps.append({"title": title, "texts": texts + [[it[1], j]], "views": views, "blink": ["wait"]})
@@ -1627,6 +1630,7 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 			if not changed:
 				return log
 			if _arm_ask(hooks, log, 0x1A5, 1):
+				var total := Equipment.stock_total(w, k)
 				Equipment.free_all(w, k)
 				for i in 55:
 					w.mem_write(base + i, copy[i])
@@ -1640,6 +1644,8 @@ static func equipment_screen(w: Pd2World, k: int, hooks: ArmHooks, buttons: Arra
 						if a != -1:
 							_stock_add(w, STOCK_AMMO + a, -1)
 					_stock_add(w, STOCK_MACH + Flight.s8(w.mem8(base + 0xC)), -1)
+				if w.fix_bugs:
+					Equipment.stock_settle(w, k, total)     # (B5)
 				return log
 		elif b >= 6 and b <= 11:
 			var s := b - 6
@@ -2629,6 +2635,10 @@ class SaveHooks:
 	func note(_t: Variant) -> void:
 		pass
 
+	## (the port's: the file a load has read, for its "Fix bugs" mark)
+	func loaded(_name: String) -> void:
+		pass
+
 	## FDC:60C: a text (bytes), or ["reload"] (1145:7: the mission's texts read again)
 	func line(_t: Variant) -> void:
 		pass
@@ -3017,6 +3027,7 @@ static func load(ds: PackedByteArray, disk: Dictionary, hooks: SaveHooks) -> Var
 		if r == 5:
 			hooks.note(["mes", 9])
 			return "exit"
+		hooks.loaded(name)
 		hooks.line(["reload"])
 		ds[0x4873] = (s + 1) & 0xFF
 		return (s + 1) & 0xFFFF
