@@ -1747,6 +1747,289 @@ static func p2m5_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
 	return 0
 
 
+# --- mission 6 (TACTICS2 ovseg 28; rules.p2m6_*) --------------------------------------
+## Fifteen buildings: search them for the way down, or wait for the last call. The DS block: tools/rules.py.
+
+const P2M6_SITES := 0x981A
+const P2M6_MINES := [[0x6E, "five"], [0x6F, "low"], [0x6F, "high"], [0x70, "five"], [0x71, "low"]]
+const P2M6_SMOKE := [[0x71, "high"], [0x72, "five"], [0x73, "low"], [0x73, "high"], [0x75, "low"]]
+const P2M6_HOURS := {0x90: [[0xB9, 0x1A], [0xBA, 0xB], [0xBB, 0x1A]], 0x96: [[0xBC, 0x1A], [0xBD, 0xB], [0xBE, 0x1A]],
+		0x9C: [[0xBF, 0x1A], [0xC0, 0xB], [0xC1, 0x1A], [0xC2, 0xB]]}
+
+
+## a counter in five bits (1-5) or in a nibble of the block's byte; add: one more
+static func _p2m6_count(w: Pd2World, at: Array, add := false) -> int:
+	var f := w.ds8(A + at[0])
+	var n := f >> 1 & 0x1F if at[1] == "five" else f & 0xF if at[1] == "low" else f >> 4
+	if add:
+		n += 1
+		w.set_ds8(A + at[0], f & 0xC1 | (n & 0x1F) << 1 if at[1] == "five" else f & 0xF0 | n & 0xF if at[1] == "low"
+				else f & 0xF | (n & 0xF) << 4)
+	return n
+
+
+static func _p2m6_there(w: Pd2World, k: int) -> bool:
+	return w.ub(k, 0xD) != 0 and w.ub(k, 9) != 0xFF and w.ub(k, 0) & 0xD == 0xC
+
+
+## 0x17A7 (its explosions switched off at the start: kept): units 240-247 stay
+static func _p2m6_patch(w: Pd2World, hooks: AdvScripts.Hooks, s: int, destroy: int) -> void:
+	if w.fault == "":
+		AdvScripts.map_patch(w, hooks, 0x44 + s, 0, destroy, -1, range(0xF0, 0xF8))
+
+
+## the building (1-15) under the unit, else 16
+static func _p2m6_site(w: Pd2World, u: int) -> int:
+	var at := AdvPart1.pos(w, u)
+	for i in 15:
+		if xy(w, P2M6_SITES, i) == at:
+			return i + 1
+	return 16
+
+
+## 0x193E: 0x83 with somebody gone down (0x177B: but at 0x82 group 42's members are destroyed), else 0x82
+static func _p2m6_end(w: Pd2World) -> int:
+	var code := 0x83 if w.ds8(A + 0x74) & 0x80 else 0x82
+	w.set_ds8(A + 0xF2, code)
+	if code != 0x82:
+		for i in 16:
+			var k := AdvPart1.G(w, 42, 6 + i)
+			if k != 0xFF:
+				Action.destroy_pc98(w, k)
+	return 0
+
+
+## 0x1BC6 before a call from headquarters: nobody of the player's left on the map ends the battle
+static func _p2m6_over(w: Pd2World) -> bool:
+	if AdvScripts.players_on_map(w) == 0:
+		_p2m6_end(w)
+	return w.ds8(A + 0xF2) != 0
+
+
+## 0x19B4: the way down told to headquarters
+static func _p2m6_report(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	var g := AdvScripts.first_alive(w)
+	if g != -1:
+		var sign := [["sign", g / 2]]
+		hooks.talk(AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g)), 0xA)
+		hooks.text(0xB1, 0xA, sign)
+		hooks.talk(0x15, 0x1B, 0)
+		hooks.talk(0x10, 0x1B, 1)
+		hooks.text(0xB2, 0x1B)
+		hooks.text(0xB3, 0xA)
+		hooks.text(0xB4, 0x1B)
+		hooks.talk(0x1B, 0x1B, 0)
+		hooks.text(0xB5, 0x1B, sign)
+		hooks.text(0xB6, 0xA)
+		hooks.wait()
+	flip(w, 0x74)
+
+
+## 0xA: "search, 20 AP" always
+static func p2m6_menu(_w: Pd2World, _u: int) -> Variant:
+	return [1, 0, null]
+
+
+## 0x18: the building under the unit searched, 20 AP; from the five with a lift the unit may go down (1)
+static func p2m6_command(w: Pd2World, rng: Pd2Random, u: int, hooks: AdvScripts.Hooks) -> int:
+	if w.sb(u, 0xE) <= 0x13:
+		hooks.line(0xB0)
+		return 0
+	var i := _p2m6_site(w, u) - 1
+	if i < 15 and low(w, 0x51 + 2 * i) == 2:
+		hooks.message(0xC3)
+		i += 15                              # (the first building's: "nothing in particular" after it, kept)
+	if i < 5:
+		hooks.message(0xF6 + i)
+		var down := hooks.agree(0xAB, [], 7) == 0
+		if down:
+			hooks.message(0xAC)
+			var p := AdvPart1.pos(w, u)
+			Action.take_off_map_pc98(w, u)
+			hooks.redraw_hex(p.x, p.y)
+			w.setb(u, 8, i)
+			AdvPart1._orb(w, 0x74, 0x80)
+		else:
+			hooks.message(0xAD)
+		if not w.ds8(A + 0x74) & 0x40:
+			_p2m6_report(w, rng, hooks)
+			hooks.refresh()
+		if down:
+			return 1
+	elif i < 13:
+		hooks.message([0xFB, 0xF6, 0xFC, 0xF6, 0xFC, 0xF8, 0xF9, 0xFD][i - 5])
+		hooks.message(0xAE)
+	elif i < 15:
+		hooks.message(0xFE)
+	elif i == 15:
+		hooks.message(0xAF)
+	w.setb(u, 0xE, w.ub(u, 0xE) - 20 & 0xFF)
+	return 0
+
+
+## headquarters calls group g
+static func _p2m6_call(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, g: int) -> void:
+	var sign := [["sign", g / 2]]
+	hooks.talk(0x15, 0x1A, 0)
+	hooks.talk(0x10, 0x1A, 1)
+	hooks.text(0xB7, 0x1A, sign)
+	hooks.talk(AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g)), 0xB)
+	hooks.text(0xB8, 0xB, sign)
+
+
+## 0x1AFA: unit k in play: the hexes of the list `file` smoke
+static func _p2m6_smoke(w: Pd2World, k: int, file: int, hooks: AdvScripts.Hooks) -> void:
+	if not _p2m6_there(w, k) or w.fault != "":
+		return
+	if file >= w.map_chg.size():
+		w.fault = "MAP_CHG.PCK entry %X: the program exits" % file
+		return
+	var d: PackedByteArray = w.map_chg[file]
+	hooks.map_file(file)
+	for j in d.size() >> 1:
+		var x := Pd2World.s8(d[2 * j])
+		var y := Pd2World.s8(d[2 * j + 1])
+		if w.on_map(x, y):
+			w.F[x + MAP * y] |= 1
+	hooks.view()
+
+
+## (null: the turn goes on)
+static func _p2m6_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> Variant:
+	w.mission_turn = w.mission_turn + 1 & 0xFFFF
+	var hour := w.start_time + w.mission_turn & 0xFFFF
+	if not w.ds8(A + 0x74) & 0x40 and hour == 0x8A:
+		if _p2m6_over(w):
+			return 0
+		var g := AdvScripts.first_alive(w)
+		if g != -1:
+			var sign := [["sign", g / 2]]
+			var face := AdvScripts.talk_face(w, rng, AdvScripts.min_crew(w, g))
+			hooks.talk(0x15, 0x1A, 0)
+			hooks.talk(0x10, 0x1A, 1)
+			hooks.text(0xA7, 0x1A, sign)
+			hooks.talk(face, 0xB)
+			hooks.text(0xA8, 0xB, sign)
+			hooks.text(0xA9, 0x1A)
+			hooks.text(0xAA, 0xB)
+			hooks.wait()
+		flip(w, 0x74)
+	for i in 5:                              # the roused sectors' layers mine the hexes they stand on, four turns
+		if not w.ds8(A + 0x76 + 2 * i) & 0x40 or _p2m6_count(w, P2M6_MINES[i]) >= 4:
+			continue
+		for m in 16:
+			var k := AdvPart1.G(w, 23 + 5 * i, 6 + m)
+			if k == 0xFF or not _p2m6_there(w, k):
+				continue
+			var p := AdvPart1.pos(w, k)
+			if p.x + MAP * p.y < 0 or p.x + MAP * p.y >= w.F.size():
+				w.fault = "a mine outside the layer"
+				return 0
+			w.F[p.x + MAP * p.y] |= 0x80
+		_p2m6_count(w, P2M6_MINES[i], true)
+	for i in 5:                              # their smoke layers, every third turn (the nibbles never reach 20: no end)
+		if w.ds8(A + 0x76 + 2 * i) & 0x40 and _p2m6_count(w, P2M6_SMOKE[i]) < 0x14 and five(w, 0x8C) in [2, 5, 8, 11, 14]:
+			for j in 3:
+				_p2m6_smoke(w, 40 + 40 * i + j, 0x54 + 3 * i + j, hooks)
+			_p2m6_count(w, P2M6_SMOKE[i], true)
+	var h := AdvScripts.first_alive(w)
+	if hour in P2M6_HOURS and h != -1:
+		if _p2m6_over(w):
+			return 0
+		_p2m6_call(w, rng, hooks, h)
+		for t in P2M6_HOURS[hour]:
+			hooks.text(t[0], t[1])
+		hooks.wait()
+		if hour == 0x9C:
+			w.set_ds8(A + 0xF2, 0x82)
+			return 0
+	if w.fault == "":
+		AdvScripts._flight_turn(w, rng, hooks)
+	return null
+
+
+## the sectors roused: a unit of theirs hurt, or one of the player's seen (+0 bit 4); the clock; reserves sent
+static func _p2m6_stage1(w: Pd2World) -> void:
+	var seen := range(254).any(func(k: int) -> bool:
+		return w.ub(k, 0x36) == 0 and w.ub(k, 9) != 0xFF and w.ub(k, 0) & 0x1D == 0x1C)
+	for i in 5:
+		if not w.ds8(A + 0x76 + 2 * i) & 0x40 and (seen or range(40 + 40 * i, 48 + 40 * i).any(
+				func(k: int) -> bool: return w.ub(k, 0xD) != 100 and w.ub(k, 0) & 8 != 0)):
+			flip(w, 0x76 + 2 * i)
+	var t := five(w, 0x8C)
+	t = 0 if t == 15 else t + 1 & 0x1F
+	set_five(w, 0x8C, t)
+	for i in 5:
+		if w.ds8(A + 0x76 + 2 * i) & 0x40 and t % 3 == i % 3 and t <= 12 + i % 3:
+			for g in range(24 + 5 * i, 27 + 5 * i):
+				if not AdvPart1.G(w, g, 2) & 0x30:
+					AdvPart1.setG(w, g, 0x1D, w.mission_turn & 0xFF)
+					AdvPart1.setG(w, g, 0x1E, w.mission_turn >> 8 & 0xFF)
+					break
+
+
+static func p2m6_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	if stage == 0:
+		var r: Variant = _p2m6_stage0(w, rng, hooks)
+		if r != null:
+			return r
+	elif stage == 1:
+		_p2m6_stage1(w)
+	if w.fault != "":
+		return 0
+	if not w.ds8(A + 0x4E) & 1:
+		AdvScripts.group_scan_pc98(w)
+		AdvScripts._speech_window(w, rng, hooks, 6)
+		AdvPart1._orb(w, 0x4E, 1)
+	elif AdvScripts.players_on_map(w) == 0:
+		return _p2m6_end(w)
+	return 0
+
+
+static func p2m6_over(w: Pd2World, _rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
+	w.set_ds8(A + 0xF2, 0x82)
+	return 0
+
+
+## 0x151B: a charge in the building under the unit
+static func p2m6_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks) -> int:
+	var s := _p2m6_site(w, u)
+	if s == 16 or low(w, 0x4F + 2 * s):
+		return -1
+	if AdvScripts.bomb_on(w, s):
+		hooks.message(0xA3 if s <= 13 else 0x109)
+		return -2
+	hooks.message(0xA2 if s <= 13 else 0x108)
+	if hooks.agree(0xA4, [], 4):
+		hooks.line2(0xA5)
+		return -2
+	hooks.line2(0xA6)
+	return s
+
+
+static func p2m6_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	for s in range(1, 16):
+		if low(w, 0x4F + 2 * s) == 2:
+			_p2m6_patch(w, hooks, s, 0)
+	return 0
+
+
+## 0x1670: the building blown up; the first five hold their sector's reserves not come yet; every sector roused
+static func p2m6_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
+	var s := Pd2World.s8(w.bombs[4 * i + 3])
+	if s >= 1 and s <= 15:
+		set_low(w, 0x4F + 2 * s, 2)
+		_p2m6_patch(w, hooks, s, 1)
+		for g in range(5 * s + 19, 5 * s + 22) if s < 6 else []:
+			for m in 16:
+				var k := AdvPart1.G(w, g, 6 + m)
+				if k != 0xFF and not w.ub(k, 0) & 8:
+					Action.group_drop_pc98(w, g, k)
+	for a in range(0x76, 0x80, 2):
+		AdvPart1._orb(w, a, 0x40)
+	return 0
+
+
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScripts.Hooks, arg := 0) -> Variant:
@@ -1758,6 +2041,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return AdvScripts._flight_turn(w, rng, hooks)
 				4: return AdvScripts._flight_turn(w, rng, hooks)
 				5: return AdvScripts._flight_turn(w, rng, hooks)
+				6: return AdvScripts._flight_turn(w, rng, hooks)
 		"menu":
 			match m:
 				1: return p2m1_menu(w, arg)
@@ -1765,6 +2049,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_menu(w, arg)
 				4: return p2m4_menu(w, arg)
 				5: return p2m5_menu(w, arg)
+				6: return p2m6_menu(w, arg)
 		"command":
 			match m:
 				1: return p2m1_command(w, rng, arg, hooks)
@@ -1772,6 +2057,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_command(w, rng, arg, hooks)
 				4: return p2m4_command(w, rng, arg, hooks)
 				5: return p2m5_command(w, rng, arg, hooks)
+				6: return p2m6_command(w, rng, arg, hooks)
 		"turn":
 			match m:
 				1: return p2m1_turn(w, rng, arg, hooks)
@@ -1779,6 +2065,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_turn(w, rng, arg, hooks)
 				4: return p2m4_turn(w, rng, arg, hooks)
 				5: return p2m5_turn(w, rng, arg, hooks)
+				6: return p2m6_turn(w, rng, arg, hooks)
 		"over":
 			match m:
 				1: return p2m1_over(w, rng, hooks)
@@ -1786,6 +2073,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_over(w, rng, hooks)
 				4: return p2m4_over(w, rng, hooks)
 				5: return p2m5_over(w, rng, hooks)
+				6: return p2m6_over(w, rng, hooks)
 		"place":
 			match m:
 				1: return p2m1_place(w, arg, hooks, rng)
@@ -1793,6 +2081,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_place(w, arg, hooks)
 				4: return p2m4_place(w, arg, hooks)
 				5: return p2m5_place(w, arg, hooks)
+				6: return p2m6_place(w, arg, hooks)
 		"redo":
 			match m:
 				1: return p2m1_redo(w, hooks)
@@ -1800,6 +2089,7 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_redo(w, hooks)
 				4: return p2m4_redo(w, hooks)
 				5: return p2m5_redo(w, hooks)
+				6: return p2m6_redo(w, hooks)
 		"blast":
 			match m:
 				1: return p2m1_blast(w, arg, hooks)
@@ -1807,4 +2097,5 @@ static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScr
 				3: return p2m3_blast(w, arg, hooks)
 				4: return p2m4_blast(w, rng, arg, hooks)
 				5: return 0
+				6: return p2m6_blast(w, arg, hooks)
 	return 0

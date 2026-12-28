@@ -914,7 +914,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 7, "adv2": 5, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 7, "adv2": 6, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -2862,7 +2862,8 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		var l := [GameData.adv_area_text(c, "agreed") if labels == 0
 				else GameData.adv_area_text(c, "p2m2.defuse") if labels == 3
 				else GameData.adv_area_text(c, "p2m3.set") if labels == 4
-				else GameData.adv_area_text(c, "p2m4.do") if labels in [5, 6] else GameData.exe_text(c, 0x510454),
+				else GameData.adv_area_text(c, "p2m4.do") if labels in [5, 6]
+				else GameData.adv_area_text(c, "p2m6.down") if labels == 7 else GameData.exe_text(c, 0x510454),
 				GameData.adv_area_text(c, "p2m5.wait") if labels == 6 else GameData.exe_text(c, 0x51045C)]
 		return int(battle.ask_order(_text(msg, args), l, 4))
 

@@ -4394,6 +4394,19 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
 - *Kept slips.* A timed charge about to go off alarms six wrong groups (36–41) and looks for the trailers in group 0
   only, 64 times; the squad called off loses every other machine of group 0; killing the enemy costs points.
 
+**Part 2, mission 6** (Lock-In; TACTICS2 ovseg 28; `verify_pc98_p12.py p2m6`, notes/p2m6-reading.md)
+
+- *The buildings.* Fifteen sites (13 buildings, two bridges). Searching one costs 20 AP; the first five have a lift: the
+  unit may go down (it leaves the map, no AP taken) and headquarters is told once. A charge blows a building or bridge up; one of the first
+  five takes the reserves of its sector not come yet with it.
+- *The five sectors* (units 40 i + 40.., groups 5 i + 23..) are roused by one of their first eight units hurt, any of the player's
+  units seen, or any charge going off. Roused: four turns of mines under the layers, smoke over the sector's lists
+  every third turn, and by turns a reserve group sent.
+- *Headquarters* tells of the lifts at hour 0x8A if nobody has, and calls at 0x90, 0x96 and 0x9C; the last ends the mission.
+- *Ends.* 0x83 with somebody gone down (group 42's members are destroyed), else 0x82.
+- *Kept slips.* The first building, already a heap of rubble, also says "nothing in particular"; four sectors' smoke count is kept
+  in four bits against a limit of 20: it never ends (sector 2's does).
+
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's
 turn scripts call it while the approach is not flown (block +0x4E bit 0): the radar opens

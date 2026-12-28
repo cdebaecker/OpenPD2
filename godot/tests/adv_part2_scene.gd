@@ -6,7 +6,8 @@ extends SceneTree
 ## the flood's step, a dam blown up, the enemy worn down; 2-3's stores searched, charged and blown
 ## up, a truck's arrival, the machines taken, the ends; 2-4's rooms and valves closed, its sites blown up,
 ## a machine taken on board, the state troops, the ends; 2-5's launch,
-## a trailer inspected, the X4+ let out, both bridges blown up, the ends. Prints what was said; fails on a fault.
+## a trailer inspected, the X4+ let out, both bridges blown up, the ends; 2-6's buildings
+## searched and blown up, a sector's mines and smoke, the way down. Prints what was said; fails on a fault.
 ## godot [--headless] --path engine/godot -s tests/adv_part2_scene.gd [-- folder for pictures]
 
 var ok := true
@@ -107,6 +108,11 @@ func _init() -> void:
 	await process_frame
 	tw = await begin(gd, 5)
 	await trailers(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
+	said(tw)
+	b.queue_free()
+	await process_frame
+	tw = await begin(gd, 6)
+	await town(tw, load("res://ui/battle.gd").AdvMissionHooks.new(tw, b), b.adv_tactics_rng)
 	said(tw)
 	print("adv_part2_scene ", "ok" if ok else "FAILED")
 	quit(0 if ok else 1)
@@ -502,3 +508,91 @@ func trailers(tw: Pd2World, hk, rng: Pd2Random) -> void:
 	tw.setb(0, 0x34, 0xFF)
 	AdvScripts.run(tw, rng, 5, "over", hk)
 	want(tw.ds[0xF2] == 0x82 and tw.fault == "", "nobody away: 0x%X" % tw.ds[0xF2])
+
+
+## 2-6: a building searched, the way down, a sector roused, its mines and smoke, buildings blown up, the ends
+func town(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	want(b.adv_tactics_hooks.m == 6, "2-6 begun, script %d" % b.adv_tactics_hooks.m)
+	tw.ds[0x4E] &= 0xFE
+	AdvScripts.run(tw, rng, 6, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1 and tw.fault == "", "begun, fault '%s'" % tw.fault)
+	var l: String = b.adv_mission_entry(6, AdvScripts.run(tw, rng, 6, "menu", hk, 0))
+	want(l == "Search   20AP", "the menu's '%s'" % l)
+	for k in 254:
+		if tw.sb(k, 0x36) < 3:
+			AdvPart1.put(tw, k, 0xFF, 0xFF)
+	for k in 2:
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		tw.setb(k, 0x36, 0)
+		tw.setb(k, 0x34, 0xFF)
+		tw.setb(k, 0xE, 50)
+	for s in [9, 3]:
+		var p := AdvPart2.xy(tw, AdvPart2.P2M6_SITES, s)
+		AdvPart1.put(tw, 0, p.x, p.y)
+		Mission.rebuild_occupancy(tw)
+		b.scripted = [1]
+		lines.clear()
+		AdvScripts.run(tw, rng, 6, "command", hk, 0)
+		want(tw.fault == "", "building %d searched: %s" % [s + 1, lines])
+	want(tw.ub(0, 0xE) == 10 and tw.ds8(0x50AD74) & 0xC0 == 0x40, "headquarters told, nobody down")
+	b.scripted = []
+	hk.refresh()
+	await picture("lift", AdvPart2.xy(tw, AdvPart2.P2M6_SITES, 3))
+	AdvPart1.put(tw, 0, 30, 30)
+	Mission.rebuild_occupancy(tw)
+	for i in 5:
+		AdvPart1._orb(tw, 0x76 + 2 * i, 0x40)
+	AdvPart2.set_five(tw, 0x8C, 2)
+	for g in range(23, 48, 5):                   # (their mine and smoke layers in play)
+		for m in 16:
+			if AdvPart1.G(tw, g, 6 + m) != 0xFF:
+				tw.setb(AdvPart1.G(tw, g, 6 + m), 0, tw.ub(AdvPart1.G(tw, g, 6 + m), 0) & 0xF2 | 0xC)
+	for k in [40, 41, 42]:
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		if tw.ub(k, 9) == 0xFF:
+			AdvPart1.put(tw, k, 5 + k - 40, 5)
+	AdvScripts.run(tw, rng, 6, "turn", hk, 0)
+	var smoke := 0
+	var mines := 0
+	for f in tw.F:
+		smoke += f & 1
+		mines += int(f & 0x80 != 0)
+	want(smoke > 50 and mines > 0 and tw.fault == "", "%d hexes smoke, %d mined, fault '%s'" % [smoke, mines, tw.fault])
+	await picture("smoke", Vector2i(tw.map_chg[0x54][0] + 2, tw.map_chg[0x54][1] + 2))
+	for s in [1, 14]:
+		var site := AdvPart2.xy(tw, AdvPart2.P2M6_SITES, s - 1)
+		AdvPart1.put(tw, 0, site.x, site.y)
+		Mission.rebuild_occupancy(tw)
+		b.scripted = [0]
+		want(AdvScripts.run(tw, rng, 6, "place", hk, 0) == s, "a charge in building %d" % s)
+		b.scripted = []
+		AdvPart1.put(tw, 0, 30, 30)
+		Mission.rebuild_occupancy(tw)
+		hk.refresh()
+		await picture("block%d" % s, site)
+		var before := tw.T.duplicate()
+		tw.bombs[3] = s
+		AdvScripts.run(tw, rng, 6, "blast", hk, 0)
+		hk.refresh()
+		await picture("block%d_gone" % s, site)
+		want(tw.T != before and AdvPart2.low(tw, 0x4F + 2 * s) == 2 and tw.fault == "", "building %d gone, fault '%s'" % [s, tw.fault])
+	AdvScripts.run(tw, rng, 6, "redo", hk)
+	tw.start_time = 0
+	tw.mission_turn = 0x9B
+	AdvPart1.setG(tw, 0, 6, 0)                   # (unit 0 answers for group 0)
+	AdvScripts.run(tw, rng, 6, "turn", hk, 0)
+	want(tw.ds[0xF2] == 0x82 and tw.fault == "", "the last call, hour 0x9C: 0x%X" % tw.ds[0xF2])
+	tw.ds[0xF2] = 0
+	var p4 := AdvPart2.xy(tw, AdvPart2.P2M6_SITES, 3)
+	AdvPart1.put(tw, 0, p4.x, p4.y)
+	Mission.rebuild_occupancy(tw)
+	tw.setb(0, 0xE, 50)
+	b.scripted = [0]
+	want(AdvScripts.run(tw, rng, 6, "command", hk, 0) == 1 and tw.ub(0, 9) == 0xFF and tw.ub(0, 8) == 3, "gone down by the lift 4")
+	b.scripted = []
+	AdvScripts.run(tw, rng, 6, "turn", hk, 1)
+	want(tw.ds[0xF2] == 0x83 and tw.fault == "", "everybody down: 0x%X" % tw.ds[0xF2])
+	AdvScripts.run(tw, rng, 6, "over", hk)
+	want(tw.ds[0xF2] == 0x82, "called off: 0x%X" % tw.ds[0xF2])
