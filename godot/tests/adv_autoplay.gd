@@ -10,7 +10,7 @@ extends SceneTree
 ## hexes 9-13 from the enemy, as tests/probe_sortie.gd does; the approach marked flown).
 ##   godot [--headless] --path engine/godot -s tests/adv_autoplay.gd -- part mission [turns [seed]]
 ## Environment: AUTOPLAY_FIX=1 ("Fix bugs" on), AUTOPLAY_RULES=dash / adv, AUTOPLAY_TOUGH=1
-## (tests/autoplay.gd), AUTOPLAY_OPEN=1 (1-1 with its opening on mission 2's map: group 0 sent
+## (tests/autoplay.gd), AUTOPLAY_OPEN=1 (1-1, 1-3, 2-1 from the script's own start, 1-1's on mission 2's map: group 0 sent
 ## out as type 7, the others landed there), AUTOPLAY_OUT (the saves' folder). Each turn is checked: units on the
 ## map where the occupancy says, condition 0-100, AP not below 0 for the squad. Then the
 ## autosave is resumed with the options turned back: they must be the battle's.
@@ -73,13 +73,17 @@ func _init() -> void:
 		print("adv autoplay: no import, or no mission %d-%d" % [part, mission])
 		quit(1)
 		return
-	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and part == 1 and mission == 1
+	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and (part == 1 and mission in [1, 3] or part == 2 and mission == 1)
 	if opens:
 		AdvPart1.setG(bw, 0, 0x21, 0x70)
 		AdvPart1.setG(bw, 0, 5, 2)
 		for i in 16:
 			AdvPart1.setG(bw, 0, 6 + i, 8 + i if i < 2 else 0xFF)
-	land(bw, gd.mission("adv%d" % part, 1 if opens else mission - 1), 0 if opens else -1)
+		for k in [8, 9]:                      # (sent out, as the sortie marks them)
+			bw.setb(k, 0, (bw.ub(k, 0) | 4) & 0xFE)
+			bw.setb(k, 0xD, 100)
+			bw.setb(k, 0x36, 0)
+	land(bw, gd.mission("adv%d" % part, 1 if opens and part == 1 and mission == 1 else mission - 1), 0 if opens else -1)
 	if opens:
 		bw.ds[0x4E] &= 0xFE                 # (the script's own start)
 	b = await scene(part, bw)

@@ -312,7 +312,7 @@ const PC98_PART3_SHIFT := 0x80
 ## The byte at TACTICS1 DS address a (TACTICS3: 0x80 lower) as a PC-98 world holds it
 ## (rules._pc98_table_byte): units and groups, the 223 bytes after the groups (pc98_gap, or
 ## the bombs and sensors they are), the block, the machines, launchers, 11-byte rounds; past
-## the rounds TACTICS' own data (w.pc98_static, TACTICS3 addresses). The launchers and rounds
+## the rounds TACTICS' own data (w.pc98_static, at the part's addresses). The launchers and rounds
 ## from w.pc98_raw when the world has them (the PC-98 records as they are).
 static func _pc98_table_byte(w: Pd2World, a: int) -> int:
 	if a >= PC98_MACHINES:
@@ -325,7 +325,7 @@ static func _pc98_table_byte(w: Pd2World, a: int) -> int:
 		o -= 96 * 17
 		if o < 96 * 11:
 			return w.pc98_raw[1][o] if not w.pc98_raw.is_empty() else w.ammo(o / 11, o % 11)
-		var b := AdvScripts.static_bytes(w, a - PC98_PART3_SHIFT, 1)
+		var b := AdvScripts.static_bytes(w, a - (PC98_PART3_SHIFT if w.adv_part == 3 else 0), 1)
 		return b[0] if b.size() == 1 else 0
 	if a >= PC98_BLOCK:
 		return w.ds[a - PC98_BLOCK]

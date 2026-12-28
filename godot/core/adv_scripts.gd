@@ -35,10 +35,18 @@ class Hooks:
 		return 0
 
 	# part 1's own (AdvPart1; rules.AdvHooks)
-	func agree(msg: int, args := []) -> int:       # ovseg 18 0xDFC(text, 2, 4): 0 = the first, agreed
+	## ovseg 18 0xDFC(text, 2, 4): 0 = the first, agreed; labels 0 DS:0x5EB8 (understood / stop),
+	## 1 DS:0x5EBC (do it / stop), 2 1-3's DS:0x945E (call on them to surrender / fight on)
+	func agree(msg: int, args := [], labels := 0) -> int:
 		return 0
 
-	func ask(msg: int, args := []) -> int:         # res 5AC:492: 1 = yes
+	func click() -> Variant:                       # res 7E4:4D8 (.., 2): a marked hex, null cancelled
+		return null
+
+	func view() -> void:                           # res CAE:678: the view redrawn
+		pass
+
+	func ask(msg: int, args := [], labels := 0) -> int:   # res 5AC:492: 1 = the first of agree's labels 0, 1
 		return 0
 
 	func radar_hit(x: int, y: int) -> void:        # ovseg 21 0x1CAD: a hit on the area map
@@ -84,7 +92,7 @@ class Hooks:
 	func speech() -> Variant:
 		return null
 
-	func message(msg: int) -> void:                # ovseg 18 0xDFC(msg, 0)
+	func message(msg: int, args := []) -> void:    # ovseg 18 0xDFC(msg, 0)
 		pass
 
 	func radar_close() -> void:                    # ovseg 18 0x37A1
@@ -1508,6 +1516,8 @@ static func p3m3_blast(w: Pd2World, i: int, hooks: Hooks) -> int:
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: Hooks, arg := 0, stack := 0) -> Variant:
 	if w.adv_part == 1:
 		return AdvPart1.run(w, rng, m, role, hooks, arg)
+	if w.adv_part == 2:
+		return AdvPart2.run(w, rng, m, role, hooks, arg)
 	match role:
 		"speech":
 			return p3m1_speech(w, rng, hooks)

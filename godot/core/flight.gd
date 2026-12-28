@@ -707,10 +707,11 @@ static func group_disarmed(w: Pd2World, g: int) -> void:
 			if am == -1:
 				continue
 			if w.pc98:      # (res 4E8:33C: the PC-98 tables)
-				if am < 0 or am >= 96 or lid < 0 or lid >= 96:
-					w.fault = "group_disarmed: an id past the PC-98 tables"
-					return
-				if (w.ammo(am, 1) + w.launcher(lid, 3)) & 0xFF:
+				# (an empty slot reads "unit 255", the first group: any id, the memory there)
+				var a: int = w.ammo(am, 1) if am >= 0 and am < 96 else Item._pc98_table_byte(w, Item.PC98_AMMO + 11 * am + 1)
+				var b: int = w.launcher(lid, 3) if lid >= 0 and lid < 96 else \
+						Item._pc98_table_byte(w, Item.PC98_MACHINES + 32 * 31 + 17 * lid + 3)
+				if (a + b) & 0xFF:
 					return
 			elif (w.mem8(AMMOS + 12 * am + 1) + w.mem8(LAUNS + 17 * lid + 3)) & 0xFF:
 				return

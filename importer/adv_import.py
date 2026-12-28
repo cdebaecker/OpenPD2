@@ -205,6 +205,12 @@ AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7
               'sign.0': {1: 0x190, 3: 0x110}, 'sign.1': {1: 0x19B, 3: 0x11B}, 'sign.2': {1: 0x1A5, 3: 0x125},
               # part 1's mission 1 (ovseg 23 0x3B8), its AP digits written at bytes 9-10
               'p1m1.0': {1: 0x9398}, 'p1m1.1': {1: 0x93A6}, 'p1m1.2': {1: 0x93B4},
+              # its mission 3 (ovseg 25 0x152: the digit at byte 10; DS:0x945E's two choices)
+              'p1m3.0': {1: 0x9470}, 'p1m3.1': {1: 0x9462}, 'p1m3.2': {1: 0x947E},
+              'p1m3.yield': {1: 0x948B}, 'p1m3.fight': {1: 0x949A},
+              'agreed': {1: 0x7BB3},                                # DS:0x5EB8, the message window's
+              # part 2's mission 1 (ovseg 23 0x269)
+              'p2m1.0': {2: 0x967A},
               # part 3's mission menu entries (ovseg 23 0xA, ovseg 25 0xA: DS:0x6040's texts)
               'p3m1.0': {3: 0x9350}, 'p3m1.1': {3: 0x935F}, 'p3m3': {3: 0x956C}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,

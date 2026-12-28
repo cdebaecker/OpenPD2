@@ -3709,6 +3709,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P21 | part 3's radio text arguments (TACTICS3 ovseg 21 0x20D through 3E0:3) | a call sign past DS:0x10A's three entries (a crew's +5 / 2 above 2): the next words are other data read as string pointers; or a crew record the script reads as missing | reachable only through P7's crew 0xFF (mission 2's retreat call with groups 0, 2, 4 dead and other player units on the map): a sortie's crews keep +5 = their group, the speakers come from groups 0, 2, 4 (§3 part 3) | the argument printed empty |
 | P22 | the strike fire (TACTICS ovseg 22 0x2D9 via 0x2266) | a type‑5 strike at a unit destroyed since its order aims at (−1, −1): the occupancy (10B2:49) and the F mine bits read before their blocks | R (a support order's target destroyed before the strike, side 3's turn) | the hex taken as empty (no hit, no mine) |
 | P23 | part 1's 1‑2, the artillery lent (TACTICS1 ovseg 24 0xB59) | the list of four groups is cleared one word past its end, four times: the empty entries hold what the stack held, each takes two turns off and marks a byte 35 times as far (emulated with known words there) | R (fewer than four groups lent) | the eight turns (what lies there, return segments and registers, is not −1), no stray mark |
+| P24 | part 1's 1‑3, the column's places at the start (TACTICS1 ovseg 25 0x2717) | the road has 15 columns, 15 − (+0x1C / 10); a group waiting at (9, 5) with +0x1C 0–9 (or 160 and up, which the data never gives) reads a stack byte past the "taken" list, then hexes past the file | R (a squad still landing while the column waits at (9, 5)) | as a column already taken: its units at (69, 13) |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4209,6 +4210,50 @@ emulated 9,000 cases, `verify_pc98_p12.py p1m2`; read in `notes/p1m2-reading.md`
   nothing happens while one of a pair stands, and after that the player's group 0 loses a member
   one turn in two (fixed: M16). The lent groups' list is never cleared: its empty entries take
   two turns each too (P23; fixed: M17).
+
+**Part 1, mission 3** (ランドスリップ, Landslip; TACTICS1 ovseg 25; `rules.p1m3_*`, `core/adv_part1.gd`;
+emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`):
+- **The column.** Groups 23–31 (12 units each) go by the 18 points of DS:0x943A from (4, 0) to
+  (0, 11), turned back ones the other way; nobody leaves (9, 5) while a player group is landing. At
+  the drop point a unit at x ≤ 2 is through (counted to 30, moved to group g + 10); one on the
+  east edge has turned back.
+- **The walls.** 15 charge sites in three walls (1–5, 6–10, 11–15; 21–35 as the place hook's
+  answer: no fuse). With a wall's five laid: blow it up? Its ruin goes over the map, the units on
+  the listed hexes are destroyed with what they carry. A wall blown up with a unit of the column
+  before it cuts the column: the alert, the groups turn back, those between two walls halt. Site 16
+  is a charge of its own.
+- **The general** (unit 100). The command beside an enemy machine searches it, 4 AP with the
+  skill's bit 0, else 8. A machine at a halt can be pushed to a free hex, 4 AP.
+- **The truce.** Everyone of the enemy at a halt (order 2), the general among them and not found:
+  call on them to surrender? It holds until the general is found, the relief is here (groups 42, 43:
+  18 turns, 44, 45: 23) or one of them is destroyed.
+- **Boarding.** A DoLL within 2 hexes of a helicopter (machine 7) or a carrier (12), 0 AP: the
+  helicopter takes four with their machines; past that, and on a carrier, only the pilot goes, the
+  machine blown up. The command then answers −1, which redraws the map (part 1's others answer 0,
+  or 1 for the end).
+- **The ends.** 25 through: 0x82. Nobody of the player's in play, or none of the enemy left: the
+  grade (0x2421), the enemies past the canyon: 25 or more 0x82, else 0x80 with the general, 0x83
+  without.
+- **Kept:** the grade counts groups 33–40 twice; the turned‑back flag is +0x42 + 2 g, so for groups 32
+  and up it reads other flags; a group turned back keeps its old +0x1A (0x17C2 writes +0x19 twice).
+
+**Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 7,500 cases,
+`verify_pc98_p12.py p2m1`; read in `notes/p2m1-reading.md`):
+- **The convoy.** Twenty trailers (units 40–59) and four escorts go to the ship (unit 67). The start puts
+  them, by its turn 1–6, on the places of DS:0x940A; from turn 4 the ship is already on its way (gone at 6).
+- **Searching.** The command beside a trailer, 20 AP, once each (of several the one clicked).
+- **The bridges.** Four, three charge sites each (DS:0x964A), one charge a bridge. With a player's unit on
+  the map the blast takes the bridge down and gives the alarm.
+- **The alarm.** Also when one of the player's units is seen, or another unit is hit: the trailers turn
+  back to the pier (six hexes, where they are loaded, counted), groups 27–39 are called, and for four turns
+  the mines of units 60–63 and 218–227 are laid.
+- **The ship** leaves in three steps once the trailers are all gone, or after hour 0x87.
+- **Leaving.** A unit of the player's at x < 2 may go (asked each turn).
+- **The ends.** Nobody of the player's left on the map: 0x80 with ten trailers destroyed and one unit gone
+  by the west edge, the achievement 3 × destroyed + 2 × searched %; else 0x82. At 0x80 a destroyed unit's
+  crew is lost 60 times in 100, one left on the map 50 in 100.
+- **Kept:** the charge's mark goes to the bridge's last flag + 2, the next bridge's first (bit 6, which
+  nothing reads).
 
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's

@@ -1357,24 +1357,978 @@ static func p1m2_redo(w: Pd2World, _hooks: AdvScripts.Hooks) -> int:
 	return 0
 
 
+# --- mission 3, Landslip (TACTICS1 ovseg 25; rules.p1m3_*) ---
+
+const P1M3_SITES := [Vector2i(4, 0), Vector2i(21, 41), Vector2i(23, 41), Vector2i(22, 42), Vector2i(20, 43),
+		Vector2i(22, 43), Vector2i(39, 25), Vector2i(40, 25), Vector2i(39, 26), Vector2i(40, 26), Vector2i(41, 26),
+		Vector2i(57, 11), Vector2i(57, 12), Vector2i(56, 13), Vector2i(57, 13), Vector2i(58, 13),
+		Vector2i(29, 56)]                          # DS:0x9418
+const P1M3_ROUTE := [Vector2i(4, 0), Vector2i(5, 1), Vector2i(6, 1), Vector2i(7, 2), Vector2i(8, 2), Vector2i(9, 3),
+		Vector2i(10, 4), Vector2i(9, 5), Vector2i(8, 5), Vector2i(7, 6), Vector2i(8, 7), Vector2i(7, 8),
+		Vector2i(6, 9), Vector2i(5, 9), Vector2i(4, 10), Vector2i(3, 10), Vector2i(2, 11), Vector2i(0, 11),
+		Vector2i(139, 148)]                        # DS:0x943A; past it a text's pointer
+
+
+## +0x42 + 2 g bit 6: column group g turned back or held (past 31 the bytes are other flags)
+static func _p1m3_back(w: Pd2World, g: int) -> bool:
+	return w.ds8(A + 0x42 + 2 * g) & 0x40 != 0
+
+
+static func _p1m3_blown(w: Pd2World, s: int) -> bool:
+	return w.ds8(A + 0x4E + 2 * s) & 1 != 0
+
+
+static func _p1m3_through(w: Pd2World) -> int:
+	return w.ds8(A + 0x8A) >> 1 & 0x1F
+
+
+static func _p1m3_general(w: Pd2World) -> bool:
+	return w.ds8(A + 0x8A) & 1 != 0
+
+
+static func _p1m3_at_drop(w: Pd2World, g: int) -> bool:
+	return Pd2World.s8(G(w, g, 0x16)) == w.fire_point.x and Pd2World.s8(G(w, g, 0x17)) == w.fire_point.y
+
+
+static func _p1m3_spot(w: Pd2World, g: int, x: int, y: int) -> void:
+	for f in [0x16, 0x18, 0x1A]:
+		setG(w, g, f, x)
+		setG(w, g, f + 1, y)
+
+
+## 0x3147: a condition, and neither of +1's bits 2-3 and 4-5 at 2
+static func _p1m3_moves(w: Pd2World, k: int) -> bool:
+	return w.ub(k, 0xD) != 0 and w.ub(k, 1) >> 2 & 3 != 2 and w.ub(k, 1) >> 4 & 3 != 2
+
+
+## the squad's speakers: squad_speakers, [] with nobody or no crew
+static func _p1m3_squad(w: Pd2World, rng: Pd2Random) -> Array:
+	var s := squad_speakers(w, rng)
+	if not s.is_empty() and s[0] >= 64:
+		if not w.play_safe:
+			w.fault = "a speaker outside the crews"
+		return []
+	return [] if s.is_empty() or s[0] < 0 else s
+
+
+## [face, call sign] of a speaker; nobody: P7 ([] a fault)
+static func _p1m3_voice(w: Pd2World, s: Array) -> Array:
+	if w.fault != "":
+		return []
+	if s.is_empty():
+		if not w.safe_hit("P7", "Part 1 talk: nobody in play to answer"):
+			w.fault = "nobody of groups 0, 2, 4 to answer (locals not set)"
+			return []
+		return [0, ["call", null]]
+	return [s[1], ["call", w.cb(s[0], 5)]]
+
+
+## the call sign (+1) of the speaker's group
+static func _p1m3_group_call(w: Pd2World, s: Array) -> Array:
+	var g := w.cb(s[0], 5)
+	if g >= 64:
+		w.fault = "a group past the table"
+		return ["call", null]
+	return ["call", G(w, g, 1)]
+
+
+## the relief: groups 42 and 43 in 18 turns, 44 and 45 in 23; once
+static func _p1m3_hours(w: Pd2World) -> void:
+	if w.ds8(A + 0x82) & 0x40:
+		return
+	for g in range(42, 46):
+		setg16(w, g, 0x1D, w.mission_turn + (0x12 if g < 44 else 0x17))
+	_orb(w, 0x82, 0x40)
+
+
+## 0x2421: the losses, the enemies past the canyon (groups 33-40 count twice: kept)
+static func p1m3_grade(w: Pd2World, rng: Pd2Random, left: bool) -> int:
+	_p1m1_losses(w, rng, left, 254)
+	var n := 0
+	for g in range(23, 41):
+		if not G(w, g, 5) or g <= 31 and _p1m3_back(w, g):
+			continue
+		if not _p1m3_at_drop(w, g):
+			n += G(w, g, 5)
+			continue
+		for k in members(w, g):
+			if not _p1m3_moves(w, k):
+				continue
+			var x := w.sb(k, 9)
+			if AdvScripts.unit_class(w, k) == 0 or x < 0x16:
+				n += 1
+			elif not _p1m3_blown(w, 1) and (_p1m3_blown(w, 6) and x < 0x2A
+					or not _p1m3_blown(w, 6) and _p1m3_blown(w, 11) and x < 0x3B):
+				n += 1
+	for g in range(33, 42):
+		n += G(w, g, 5)
+	if n >= 0x19:
+		return 0x82
+	return 0x80 if _p1m3_general(w) else 0x83
+
+
+static func p1m3_speech(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> int:
+	AdvScripts._flight_turn(w, rng, hooks)
+	var held := false
+	for g in [0, 2, 4]:
+		held = held or st45(w, g) + st67(w, g) == 4
+	for g in range(23, 41):
+		if not G(w, g, 5) or st45(w, g) != 2:
+			continue
+		var i := P1M3_ROUTE.find(Vector2i(G(w, g, 0x16), G(w, g, 0x17)))
+		if i == -1 or i == 18 or i == 7 and held:
+			continue
+		var step := -1 if _p1m3_back(w, g) else 1
+		var to: Vector2i = P1M3_ROUTE[i + step] if i + step >= 0 else P1M3_SITES[16]
+		_go(w, g, to.x, to.y)
+		if at(w, g, 0x16, 5, 1) or at(w, g, 0x16, 2, 11):
+			set_st(w, g, 3)
+		elif at(w, g, 0x16, 10, 4) and step == 1:
+			setG(w, g, 0x1C, 0x64)
+		elif at(w, g, 0x16, 9, 5):
+			setG(w, g, 0x1C, 0x96)
+	return 0
+
+
+## res 7E4:1CB4: the hex, then the rings to radius n, x and y from 1 to 70
+static func _p1m3_around(p: Vector2i, n: int) -> Array:
+	var out := [p]
+	for d in range(1, n + 1):
+		var c := p
+		for _i in d:
+			c += Move.NEIGHBOURS[c.y & 1][0]
+		for s in [2, 3, 4, 5, 0, 1]:
+			for _i in d:
+				c += Move.NEIGHBOURS[c.y & 1][s]
+				if c.x > 0 and c.x < 71 and c.y > 0 and c.y < 71:
+					out.append(c)
+	return out
+
+
+## res 7E4:4D8 (.., 2): a marked hex's [unit or -1, x, y], [-2] cancelled
+static func _p1m3_click(w: Pd2World, hooks: AdvScripts.Hooks) -> Array:
+	var c: Variant = hooks.click()
+	if c == null:
+		return [-2, 0, 0]
+	return [AdvScripts.occ(w, c.x, c.y), c.x, c.y]
+
+
+static func _p1m3_aboard(w: Pd2World, k: int) -> int:
+	var n := 0
+	for v in 254:
+		if w.ub(v, 0x33) == k and w.ub(v, 0x34) == k:
+			n += 1
+	return n
+
+
+static func _mark_unit(w: Pd2World, k: int) -> void:
+	MissionScripts.set_target_mark(w, w.sb(k, 9), w.sb(k, 0xA))
+
+
+## 0x2BC0: the helicopters (machine 7) and carriers (12) within 2 hexes: [-1] none, [0, unit]
+## one, or the one picked (pick false: [0, -1] at once), [-2] cancelled
+static func _p1m3_carrier(w: Pd2World, u: int, pick: bool, hooks: AdvScripts.Hooks = null) -> Array:
+	var p := pos(w, u)
+	var l := []
+	for h in _p1m3_around(p, 2):
+		var k := AdvScripts.occ(w, h.x, h.y)
+		if k != -1 and w.sb(k, 0xC) in [7, 12]:
+			l.append(k)
+	if l.is_empty():
+		return [-1, -1]
+	if l.size() == 1:
+		return [0, l[0]]
+	if not pick:
+		return [0, -1]
+	for k in l:
+		_mark_unit(w, k)
+	hooks.scroll(p.x, p.y)
+	while w.fault == "":
+		hooks.view()
+		var o: int = _p1m3_click(w, hooks)[0]
+		if o == -1:
+			continue
+		MissionScripts.clear_target_marks(w)
+		if o == -2:
+			hooks.view()
+			return [-2, -1]
+		_mark_unit(w, o)
+		hooks.view()
+		if w.sb(o, 0xC) == 7 and _p1m3_aboard(w, o) >= 4:
+			hooks.message(0x107)
+		if hooks.ask(0x108, [], 1) == 1:
+			MissionScripts.clear_target_marks(w)
+			hooks.view()
+			return [0, o]
+		for k in l:
+			_mark_unit(w, k)
+	return [-2, -1]
+
+
+## 0x2E45: the enemy's machines beside unit u, a level up or down at most: true at the first, or
+## marks them all
+static func _p1m3_wrecks(w: Pd2World, u: int, mark: bool) -> bool:
+	var p := pos(w, u)
+	for d in 6:
+		var q: Vector2i = p + Move.NEIGHBOURS[p.y & 1][d]
+		var k := AdvScripts.occ(w, q.x, q.y)
+		if k == -1 or absi(w.H[q.x + MAP * q.y] - w.H[p.x + MAP * p.y]) >= 2 or w.sb(k, 0x36) < 3:
+			continue
+		if not mark:
+			return true
+		MissionScripts.set_target_mark(w, q.x, q.y)
+	return false
+
+
+## 0x2EF7: the free hexes beside unit k that its machine enters for 1-4 AP
+static func _p1m3_room(w: Pd2World, k: int, mark: bool) -> bool:
+	var kind := Item._pc98_table_byte(w, Item.PC98_MACHINES + 0x1F * w.sb(k, 0xC)) & 0xF
+	var p := pos(w, k)
+	for d in 6:
+		var q: Vector2i = p + Move.NEIGHBOURS[p.y & 1][d]
+		if not w.on_map(q.x, q.y) or AdvScripts.occ(w, q.x, q.y) != -1:
+			continue
+		if absi(w.H[q.x + MAP * q.y] - w.H[p.x + MAP * p.y]) > 1:
+			continue
+		var cost := Pd2World.s8(w.terrain[Move.S_MOVE_ROWS + 16 * kind + Pd2World.s8(w.terrain[w.T[q.x + MAP * q.y]])])
+		if cost == 0 or cost > 4:
+			continue
+		if not mark:
+			return true
+		MissionScripts.set_target_mark(w, q.x, q.y)
+	return false
+
+
+## [1, which text, its AP digit]: 0 board, 1 search the machine, 2 the charge places
+static func p1m3_menu(w: Pd2World, u: int) -> Variant:
+	if _p1m3_carrier(w, u, false)[0] >= 0 and AdvScripts.unit_class(w, u) == 0:
+		return [1, 0, null]
+	if _p1m3_wrecks(w, u, false) and not _p1m3_general(w):
+		return [1, 1, "4" if crew_bit(w, u, 0) else "8"]
+	return [1, 2, null]
+
+
+## on board t: a helicopter with room takes the machine (0x109), else only its pilot goes, the
+## machine blown up (0x106): -1 done, 0 refused
+static func _p1m3_board(w: Pd2World, u: int, t: int, hooks: AdvScripts.Hooks) -> int:
+	var p := pos(w, u)
+	if w.sb(t, 0xC) == 7 and _p1m3_aboard(w, t) < 4:
+		if hooks.ask(0x109) == 0:
+			return 0
+		Action.take_off_map_pc98(w, u)
+		hooks.redraw_hex(p.x, p.y)
+	else:
+		var n := Pd2World.s8(w.ucrew(u, 0))
+		if hooks.ask(0x106, [["name", n], ["name2", n]]) == 0:
+			return 0
+		hooks.refresh()
+		AdvScripts.explosion(w, hooks, p.x, p.y)
+		Action.take_off_map_pc98(w, u)
+		w.setb(u, 0xD, 0)
+	w.setb(u, 0x34, t)
+	w.setb(u, 0x33, t)
+	return -1
+
+
+## an enemy's machine at a halt (+3 low nibble 15) pushed to a free hex: 4 AP
+static func _p1m3_push(w: Pd2World, u: int, k: int, hooks: AdvScripts.Hooks) -> void:
+	if w.ub(k, 3) & 0xF != 0xF or w.sb(u, 0xE) < 4 or not _p1m3_room(w, k, false):
+		return
+	if hooks.ask(0xA4) != 1:
+		return
+	MissionScripts.clear_target_marks(w)
+	_p1m3_room(w, k, true)
+	hooks.view()
+	while w.fault == "":
+		var c := _p1m3_click(w, hooks)
+		if c[0] == -2:
+			if hooks.ask(0xA6) == 1:
+				break
+			continue
+		Action.clear_hex(w, w.sb(k, 9), w.sb(k, 0xA))
+		w.O[c[1] + MAP * c[2]] = k + 1 & 0xFF
+		put(w, k, c[1], c[2])
+		Ai.spend_ap(w, u, 4)
+		break
+	MissionScripts.clear_target_marks(w)
+	hooks.view()
+
+
+## 0x1D7: -1 when the unit went on board, else 0
+static func p1m3_command(w: Pd2World, _rng: Pd2Random, u: int, hooks: AdvScripts.Hooks) -> int:
+	var got := _p1m3_carrier(w, u, true, hooks)
+	if got[0] >= 0 and AdvScripts.unit_class(w, u) == 0:
+		return _p1m3_board(w, u, got[1], hooks)
+	if got[0] == -2:
+		return 0
+	if not _p1m3_general(w) and _p1m3_wrecks(w, u, false):
+		var cost := 4 if crew_bit(w, u, 0) else 8
+		if w.sb(u, 0xE) < cost:
+			hooks.line2(0x1E)
+			return 0
+		_p1m3_wrecks(w, u, true)
+		var k := -1
+		while k == -1 and w.fault == "":
+			hooks.view()
+			k = _p1m3_click(w, hooks)[0]
+		if k >= 0:
+			if hooks.ask(0xA3) == 1:
+				Ai.spend_ap(w, u, cost)
+				hooks.line2(0xAE if k == 0x64 else 0xAF)
+				if k == 0x64:
+					_orb(w, 0x8A, 1)
+					_p1m3_hours(w)
+			_p1m3_push(w, u, k, hooks)
+		MissionScripts.clear_target_marks(w)
+		hooks.view()
+		return 0
+	MissionScripts.clear_target_marks(w)
+	var left := range(1, 16).filter(func(s: int) -> bool: return not w.ds8(A + 0x4E + 2 * s) & 0x40)
+	for s in left:
+		MissionScripts.set_target_mark(w, P1M3_SITES[s].x, P1M3_SITES[s].y)
+	if left.is_empty():
+		hooks.line2(0xAC)
+	else:
+		hooks.scroll(P1M3_SITES[left[0]].x, P1M3_SITES[left[0]].y)
+		hooks.line2(0xA1, [["num", left.size()]])
+	return 0
+
+
+## 0x23A5: MAP_CHG.PCK's entry s / 5 + 1 over the map: the ruin of site s's wall
+static func _p1m3_patch(w: Pd2World, s: int, hooks: AdvScripts.Hooks) -> void:
+	for r in AdvScripts._patch_records(w, s / 5 + 1, hooks):
+		MissionScripts.set_height_tile(w, r[0], r[1], r[2], r[3])
+
+
+## 0x309D: the units on the hexes of entry s / 5 + 6 destroyed, with what they carry
+static func _p1m3_bury(w: Pd2World, s: int, hooks: AdvScripts.Hooks) -> void:
+	var f := s / 5 + 6
+	AdvScripts._patch_records(w, f, hooks)
+	if w.fault != "":
+		return
+	var d: PackedByteArray = w.map_chg[f]
+	for j in d.size() >> 1:
+		var k := AdvScripts.occ(w, d[2 * j], d[2 * j + 1])
+		if k == -1:
+			continue
+		if w.ub(k, 0x34) != 0xFF:
+			Action.destroy_pc98(w, w.ub(k, 0x34))
+			w.setb(k, 0x34, 0xFF)
+		Action.destroy_pc98(w, k)
+
+
+## a unit hit, or one that has fired (a pocket not full): the alert, for good
+static func _p1m3_alarm(w: Pd2World) -> void:
+	if w.ds8(A + 0x86) & 1:
+		return
+	for k in 0x93:
+		if w.ds8(A + 0xF1):
+			break
+		if w.ub(k, 0) & 0xC == 0xC and (w.ub(k, 0xD) != 0x64 or _p1m3_fired(w, k)):
+			w.set_ds8(A + 0xF1, 2)
+	if w.ds8(A + 0xF1):
+		_orb(w, 0x86, 1)
+
+
+static func _p1m3_fired(w: Pd2World, k: int) -> bool:
+	for s in 4:
+		if w.ub(k, 0xF + 2 * s) == 0xFF:
+			continue
+		var p := 2 * (w.ub(k, 0x10 + 2 * s) & 0xF)
+		var c := Flight.ub(w, k, 0x1C + p) & 0x3F
+		var r := Pd2World.s8(Flight.ub(w, k, 0x1B + p))
+		if Pd2World.s8(Item._pc98_table_byte(w, Item.PC98_AMMO + 11 * r)) != (c - 0x40 if c & 0x20 else c):
+			return true
+	return false
+
+
+## nothing of the column left, fewer than 25 through: the call, the end
+static func _p1m3_cleared(w: Pd2World, rng: Pd2Random, s: Array, hooks: AdvScripts.Hooks) -> void:
+	var v := _p1m3_voice(w, s)
+	if v.is_empty():
+		return
+	hooks.talk(v[0], 0xA)
+	hooks.text(0xB6, 0xA, [v[1]])
+	hooks.talk(0x18, 0x2B, 0)
+	hooks.text(0xB7, 0x2B)
+	hooks.text(0xBC, 0xA, [["num", _p1m3_through(w)]])
+	if _p1m3_general(w):
+		hooks.talk(0x19, 0x2B, 0)
+	hooks.text(0xBB if _p1m3_general(w) else 0xBA, 0x2B)
+	hooks.text(0xAD, 0xA, [v[1]])
+	hooks.wait()
+	w.set_ds8(A + 0xF2, p1m3_grade(w, rng, false))
+
+
+## 25 units through: the call, the end
+static func _p1m3_overrun(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	w.set_ds8(A + 0xF2, 0x82)
+	var v := _p1m3_voice(w, _p1m3_squad(w, rng))
+	if v.is_empty():
+		return
+	hooks.talk(0x19, 0xA)
+	hooks.text(0xB8, 0xA)
+	hooks.talk(v[0], 0x2B, 0)
+	hooks.text(0xB9, 0x2B, [["num", _p1m3_through(w)]])
+	hooks.text(0xBA, 0xA)
+	hooks.text(0xAD, 0x2B, [v[1]])
+	hooks.wait()
+	w.set_ds8(A + 0xF2, p1m3_grade(w, rng, false))
+
+
+## the column at the drop point: off by the west edge (counted, into group g + 10), or turned
+## back by the east one (rules._p1m3_pass)
+static func _p1m3_pass(w: Pd2World) -> void:
+	for g in range(23, 32):
+		if not G(w, g, 5) or not _p1m3_at_drop(w, g):
+			continue
+		var t := g + 10
+		var gone := 0
+		var off := 0
+		var stay := 0
+		for i in 16:
+			var k := G(w, g, 6 + i)
+			if k == 0xFF or not w.ub(k, 0) & 8:
+				continue
+			if not AdvScripts.in_play(w, k):
+				gone += 1
+				continue
+			var o := w.ub(k, 3)
+			var x := w.sb(k, 9)
+			if o & 0xF == 2:
+				stay += 1
+				continue
+			if (x > 2 or o & 0xF == 8) and (o != 0x66 or x != 0x46 - (w.sb(k, 0xA) & 1)):
+				continue
+			Action.take_off_map_pc98(w, k)
+			if x > 2:
+				off += 1
+				continue
+			var n := _p1m3_through(w)
+			if n < 0x1E:
+				w.set_ds8(A + 0x8A, (w.ds8(A + 0x8A) & 0xC1) | n + 1 << 1)
+			var at_ := 35 * t + 6 + G(w, t, 5)
+			setG(w, at_ / 35, at_ % 35, k)
+			setG(w, t, 5, G(w, t, 5) + 1)
+			setG(w, g, 6 + i, 0xFF)
+			setG(w, g, 5, G(w, g, 5) - 1)
+			set_st(w, t, 2, 2)
+			_p1m3_spot(w, t, G(w, g, 0x16), G(w, g, 0x17))
+			setG(w, t, 0x22, 0)
+			setG(w, t, 0x1C, 0)
+		if off:
+			_orb(w, 0x42 + 2 * g, 0x40)
+		if G(w, g, 5) == stay + off + gone and _p1m3_at_drop(w, t):
+			set_st(w, t, 2, 0)
+			_p1m3_spot(w, t, 8, 5)
+		elif G(w, g, 5) == gone + off:
+			set_st(w, g, 2, 0)
+			_p1m3_spot(w, g, 0xA, 4)
+
+
+## everyone of the enemy at a halt: call on them to surrender? (rules._p1m3_truce)
+static func _p1m3_truce(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	if w.ds8(A + 0x82) & 0x41 or _p1m3_general(w):
+		return
+	var foes := range(0x28, 0x94).filter(func(k: int) -> bool: return AdvScripts.in_play(w, k))
+	if foes.is_empty() or foes.any(func(k: int) -> bool: return w.ub(k, 3) & 0xF != 2):
+		return
+	var mine := range(0x28).any(func(k: int) -> bool: return AdvScripts.in_play(w, k) and w.ub(k, 0x36) == 0)
+	if 0x64 in foes and mine and hooks.agree(0xA2, [], 2) == 0:
+		_orb(w, 0x82, 1)
+		w.crew[38 * Pd2World.CREW + 4] = 0xFE                      # (DS:0x51E: the general's crew record)
+		_p1m3_truce_talk(w, rng, hooks)
+		if w.fault != "":
+			return
+		for k in range(0x28, 0x94):
+			if AdvScripts.in_play(w, k):
+				w.setb(k, 3, 0xFF)
+	_p1m3_hours(w)
+
+
+static func _texts(hooks: AdvScripts.Hooks, first: int, last: int, ours: Array) -> void:
+	for m in range(first, last + 1):
+		hooks.text(m, 0xA if m in ours else 0x2B)
+
+
+static func _p1m3_truce_talk(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	var s := _p1m3_squad(w, rng)
+	var v := _p1m3_voice(w, s)
+	if v.is_empty():
+		return
+	var c: int = s[0] if s else 0
+	var second: int = s[3] if s else -1
+	hooks.talk(v[0], 0xA)
+	hooks.text(0xE8, 0xA)
+	hooks.text(0xE9, 0xA)
+	hooks.talk(0x1C, 0x2B, 0)
+	_texts(hooks, 0xEA, 0xFD, [0xEC, 0xEF, 0xF3, 0xF4, 0xF5, 0xFA, 0xFD])
+	var call := []
+	if second != -1:
+		hooks.talk(s[2], 0x2B, 0)
+		# ovseg 2 0x2700, the given name for crews 1, 2, 4, 13 and 17, else the family name; 0x2733 the other
+		var rank := c == 0 or c < 0x10 and second >= 0x10
+		var given := (c in [1, 2, 4, 0xD, 0x11]) == rank
+		var name_ := ["name2", c] if not given else ["name", c] if c < 38 else ["name2", c - 38]
+		if rank:
+			hooks.text(0xFE, 0x2B, [name_, ["rank", w.cb(c, 0xE) & 0x1F]])
+		else:
+			hooks.text(0xFF, 0x2B, [name_])
+		hooks.text(0x100, 0xA)
+	else:
+		call = _p1m3_group_call(w, s) if s else ["call", null]
+		hooks.wait(2)
+		hooks.talk(0x18, 0x1B, 0)
+		hooks.talk(0x10, 0x1B, 1)
+		hooks.text(0x101, 0x1B, [call])
+		hooks.text(0x102, 0xA, [call])
+		hooks.text(0x103, 0x1B)
+		hooks.text(0x104, 0xA)
+		hooks.wait(1)
+		hooks.text(0x105, 0xA)
+	hooks.talk(0x1C, 0x2B, 0)
+	_texts(hooks, 0x110, 0x114, [0x111, 0x114])
+	hooks.wait(2)
+	if second != -1:
+		hooks.text(0x115, 0xA)
+		hooks.talk(s[2], 0x2B, 0)
+		hooks.text(0x116, 0x2B)
+	else:
+		hooks.talk(0x18, 0x1B, 0)
+		hooks.talk(0x10, 0x1B, 1)
+		hooks.text(0x117, 0x1B, [call])
+		hooks.text(0x118, 0x1B)
+		hooks.text(0x116, 0xA)
+	hooks.wait()
+
+
+## a wall with its five charges laid: blow it up?
+static func _p1m3_walls(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	for s in [1, 6, 11]:
+		if _p1m3_blown(w, s) or range(5).any(func(i: int) -> bool: return not w.ds8(A + 0x4E + 2 * (s + i)) & 0x40):
+			continue
+		hooks.scroll(P1M3_SITES[s + 3].x, P1M3_SITES[s + 3].y)
+		if hooks.agree(0xAA, [], 1) != 0:
+			continue
+		hooks.refresh()                            # (the explosions' record: 0x2FF0)
+		for i in 5:
+			var p: Vector2i = P1M3_SITES[s + i]
+			AdvScripts.explosion(w, hooks, p.x, p.y)
+		_p1m3_patch(w, s, hooks)
+		_p1m3_bury(w, s, hooks)
+		_orb(w, 0x4E + 2 * s, 1)
+
+
+## turn 0x6F of the day, the general not found: which machine he is in; the units through
+static func _p1m3_news(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	var s := _p1m3_squad(w, rng)
+	if w.fault != "":
+		return
+	if not _p1m3_general(w) and w.start_time + w.mission_turn & 0xFFFF == 0x6F and s:
+		var v := _p1m3_voice(w, s)
+		hooks.talk(0x18, 0xA)
+		hooks.text(0x117, 0xA, [v[1]])
+		hooks.talk(v[0], 0x2B, 0)
+		hooks.text(0x10A, 0x2B, [v[1]])
+		hooks.text(0xBD, 0xA)
+		hooks.text(0xAD, 0x2B, [v[1]])
+		if range(0x58, 0x70).any(func(k: int) -> bool: return w.ub(k, 0) & 1 != 0):
+			hooks.text(0xBE, 0x2B)
+			hooks.text(0xBF, 0xA)
+			hooks.text(0xAD, 0x2B, [v[1]])
+		hooks.wait()
+	hooks.line2(0x10F, [["num", _p1m3_through(w)]])
+
+
+## a wall blown up with a unit of the column before it (rules._p1m3_cut)
+static func _p1m3_cut(w: Pd2World) -> void:
+	var hit := false
+	for g in range(23, 32):
+		if G(w, g, 5) and _p1m3_at_drop(w, g):
+			for k in members(w, g):
+				var x := w.sb(k, 9)
+				if AdvScripts.in_play(w, k) and (_p1m3_blown(w, 1) and x < 0x20 or _p1m3_blown(w, 6) and x < 0x32
+						or _p1m3_blown(w, 11)):
+					hit = true
+	if not hit:
+		return
+	w.set_ds8(A + 0x51, (w.ds8(A + 0x51) & 0xF0) | 1)
+	_orb(w, 0x86, 1)
+	w.set_ds8(A + 0xF1, 2)
+	for g in range(23, 32):
+		if not G(w, g, 5) or _p1m3_back(w, g):
+			continue
+		if Pd2World.s8(G(w, g, 0x16)) < w.fire_point.x and Pd2World.s8(G(w, g, 0x17)) >= w.fire_point.y:
+			continue
+		var here := _p1m3_at_drop(w, g)
+		if members(w, g).any(func(k: int) -> bool:
+				return (not here or not w.ub(k, 0) & 8 or AdvScripts.in_play(w, k)) and AdvScripts.unit_class(w, k) == 0):
+			continue
+		_orb(w, 0x42 + 2 * g, 0x40)
+		if not here:                               # (+0x1A stays: kept)
+			setG(w, g, 0x18, G(w, g, 0x16))
+			setG(w, g, 0x19, G(w, g, 0x17))
+			setG(w, g, 0x1B, G(w, g, 0x17))
+			set_st(w, g, 2)
+			setG(w, g, 0x22, 0)
+			setG(w, g, 0x1C, 0)
+
+
+static func _p1m3_halt(w: Pd2World, k: int) -> void:
+	w.setb(k, 3, 0x22)
+	w.setb(k, 7, w.ub(k, 9))
+	w.setb(k, 8, w.ub(k, 0xA))
+
+
+static func _p1m3_east(w: Pd2World, rng: Pd2Random, k: int) -> void:
+	w.setb(k, 8, rng.r16(3) + 0xC)
+	w.setb(k, 7, 0x46 - (w.ub(k, 8) & 1))
+
+
+## 0x2808, 0x297C, 0x2A9E: what a group's units do with the walls blown up, wall by wall
+static func _p1m3_turn_back(w: Pd2World, rng: Pd2Random, g: int) -> void:
+	var b1 := _p1m3_blown(w, 1)
+	var b6 := _p1m3_blown(w, 6)
+	var b11 := _p1m3_blown(w, 11)
+	var live := members(w, g)
+	if b1:
+		for k in live:
+			if not AdvScripts.in_play(w, k) or w.ub(k, 3) & 0xF == 0xF:
+				continue
+			if not _p1m3_moves(w, k):
+				_p1m3_halt(w, k)
+				continue
+			w.setb(k, 3, 0x66)
+			if w.sb(k, 9) <= 0x18:
+				w.setb(k, 7, 1)
+				w.setb(k, 8, 0x34)
+			if AdvScripts.unit_class(w, k) and w.sb(k, 9) >= 0x18:
+				_p1m3_east(w, rng, k)
+	for t in [[b6, 0x2A, b1, 0x18, 0x2A, b11, 0x2A, 0x39], [b11, 0x3A, b1, 0x18, 0x3A, b6, 0x2A, 0x3A]]:
+		if not t[0]:
+			continue
+		for k in live:
+			if not AdvScripts.in_play(w, k) or w.ub(k, 3) >> 4 == 2 or w.ub(k, 3) & 0xF == 0xF:
+				continue
+			if _p1m3_moves(w, k):
+				w.setb(k, 3, 0x66)
+				if not AdvScripts.unit_class(w, k):
+					continue
+				var x := w.sb(k, 9)
+				if x >= t[1]:
+					_p1m3_east(w, rng, k)
+				if not (t[2] and x >= t[3] and x <= t[4] or t[5] and x >= t[6] and x <= t[7]):
+					continue
+			_p1m3_halt(w, k)
+
+
+## 0x3195: the truce over: the machines at a halt arm themselves, or stand by when their rounds
+## reach far enough (res 4F0:3C0 above 4)
+static func _p1m3_truce_over(w: Pd2World) -> void:
+	_orb(w, 0x86, 0x40)
+	for k in range(0x28, 0x94):
+		if w.ub(k, 3) & 0xF != 0xF or not AdvScripts.in_play(w, k):
+			continue
+		var reach := 0
+		for s in 6:
+			var o := w.ub(k, 0x10 + 2 * s)
+			if w.ub(k, 0xF + 2 * s) != 0xFF and o >> 4 & 3 != 2:
+				reach += Item._pc98_table_byte(w, Item.PC98_AMMO + 4 + 11 * Pd2World.s8(Flight.ub(w, k, 0x1B + 2 * (o & 0xF))))
+		w.setb(k, 3, 0x22 if reach & 0xFF > 4 else 0x11)
+
+
+static func _p1m3_truce_on(w: Pd2World) -> bool:
+	return w.ds8(A + 0x82) & 1 != 0 and not w.ds8(A + 0x86) & 0x40
+
+
+## the truce's end: the general found, the relief here, or a machine at a halt destroyed
+static func _p1m3_truce_ends(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	if _p1m3_truce_on(w) and _p1m3_general(w):
+		var v := _p1m3_voice(w, _p1m3_squad(w, rng))
+		if v.is_empty():
+			return
+		hooks.talk(v[0], 0xA)
+		hooks.text(0x125, 0xA)
+		hooks.text(0x126, 0xA)
+		hooks.talk(0x1C, 0x2B, 0)
+		_texts(hooks, 0x127, 0x12C, [0x128, 0x12A])
+		hooks.wait()
+		_p1m3_truce_over(w)
+	if _p1m3_truce_on(w) and not _p1m3_general(w) and (st45(w, 42) == 2 or st45(w, 43) == 2):
+		var v := _p1m3_voice(w, _p1m3_squad(w, rng))
+		if v.is_empty():
+			return
+		hooks.talk(0x1C, 0xA)
+		hooks.text(0x119, 0xA)
+		hooks.talk(v[0], 0x2B, 0)
+		_texts(hooks, 0x11A, 0x124, [0x11B, 0x11D, 0x11E, 0x11F, 0x121, 0x123, 0x124])
+		hooks.wait()
+		_p1m3_truce_over(w)
+	if _p1m3_truce_on(w) and range(0x28, 0x94).any(func(k: int) -> bool:
+			return w.ub(k, 0) & 0xD == 0xD and w.ub(k, 3) & 0xF == 0xF and not w.ub(k, 0xD)):
+		squad_speakers(w, rng)
+		hooks.talk(0x1C, 0xA)
+		hooks.text(0x119, 0xA)
+		hooks.text(0x12D, 0xA)
+		hooks.wait()
+		_p1m3_truce_over(w)
+
+
+## the player's helicopter groups waiting on the ground, at their hour (+0x20 = 2) or past it (1):
+## leave?
+static func _p1m3_take_off(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	for g in 23:
+		var hour := G(w, g, 0x20)
+		if not G(w, g, 5) or type_of(w, g) != 0x60 or st45(w, g) != 2 or st67(w, g) != 2 or not hour in [1, 2]:
+			continue
+		var l := members(w, g)
+		if not l.is_empty():
+			hooks.scroll(w.sb(l[0], 9), w.sb(l[0], 0xA))
+		if hooks.agree(0xB2 if hour == 2 else 0xB3, [["call", G(w, g, 1)]], 1) == 0:
+			setG(w, g, 0x20, 0)
+			set_st(w, g, 2, 1)
+		elif hour == 1:
+			setG(w, g, 0x20, 2)
+
+
+## nobody to wait for: the end (rules._p1m3_left)
+static func _p1m3_left(w: Pd2World, rng: Pd2Random) -> bool:
+	var h := []
+	for g in range(12, 23):
+		if G(w, g, 5) and type_of(w, g) == 0x60:
+			h.append(st45(w, g))
+	if 2 in h or range(254).any(func(k: int) -> bool:
+			return w.ub(k, 0x36) == 0 and w.ub(k, 0) & 5 == 4 and w.ub(k, 0xD) and w.ub(k, 9) != 0xFF):
+		return false
+	if not 3 in h and [0, 2, 4].any(func(g: int) -> bool: return not st45(w, g) and G(w, g, 5)):
+		return false
+	w.set_ds8(A + 0xF2, p1m3_grade(w, rng, false))
+	return true
+
+
+## ten turns before the relief: headquarters' warning
+static func _p1m3_relief_call(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	if not w.ds8(A + 0x82) & 1 or w.mission_turn + 0xA & 0xFFFF != g16(w, 42, 0x1D) & 0xFFFF:
+		return
+	var s := _p1m3_squad(w, rng)
+	if s.is_empty():
+		return
+	var n := 0
+	for g in range(33, 42):
+		n += G(w, g, 5)
+	var call := _p1m3_group_call(w, s)
+	if w.fault != "":
+		return
+	hooks.talk(0x18, 0xA)
+	hooks.text(0x117, 0xA, [call])
+	hooks.talk(s[1], 0x2B, 0)
+	hooks.text(0x10A, 0x2B, [call])
+	hooks.text(0x10B, 0xA)
+	hooks.text(0x10C if _p1m3_general(w) else 0x10E, 0x2B, [["num", n]])
+	if _p1m3_general(w):
+		hooks.talk(0x19, 0xA)
+	hooks.text(0x10D, 0xA)
+	hooks.text(0xAD, 0x2B, [call])
+	hooks.wait()
+
+
+## 0x2658: the column's groups at (9, 5) take their places on the road (MAP_CHG.PCK's entry 5, 12
+## hexes a column) by +0x1C; a column taken, or the 0th: all on (69, 13)
+static func _p1m3_places(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
+	hooks.map_file(5)
+	var d: PackedByteArray = w.map_chg[5]
+	var used := {}
+	for g in range(23, 32):
+		if not G(w, g, 5) or st45(w, g) == 3 or not at(w, g, 0x16, 9, 5):
+			continue
+		var n := 15 - G(w, g, 0x1C) / 10
+		if n < 0 or n == 15:                       # past the list of 15: a stack byte, then hexes past the file
+			if not w.safe_hit("P24", "Part 1 mission 3: a column past the road"):
+				w.fault = "0x2717: a column past the list"
+				return
+			n = 0
+		var free := n != 0 and not used.has(n)
+		used[n] = true
+		var o := n * 24
+		for k in members(w, g):
+			if free:
+				if o + 2 > d.size():
+					w.fault = "0x2796: past the file"
+					return
+				put(w, k, d[o], d[o + 1])
+				duty(w, k, true)
+				o += 2
+			else:
+				put(w, k, 0x45, 0xD)
+		set_st(w, g, 2, 0)
+		setG(w, g, 0x22, 0)
+		_p1m3_spot(w, g, G(w, g, 0x16), G(w, g, 0x17))
+
+
+## the script's first call (rules._p1m3_start)
+static func _p1m3_start(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	if G(w, 6, 5):
+		for i in range(15, -1, -1):
+			var k := G(w, 6, 6 + i)
+			if k != 0xFF:
+				w.set_ucrew(k, 4, 0xF)
+				w.setb(k, 0, w.ub(k, 0) & 0xFB)
+				Action.group_drop_player_pc98(w, 6, k)
+	w.set_ds8(A + 0x4E, (w.ds8(A + 0x4E) & 0xC1) | (w.mission_turn & 0x1F) << 1)
+	var first := 5
+	var landed := false
+	for g in [0, 2, 4]:
+		if not G(w, g, 5):
+			continue
+		if first == 5:
+			first = g
+		if type_of(w, g) == 0x70:
+			landed = true
+			for k in members(w, g):
+				put(w, k, 0xD, 3)
+			set_st(w, g, 2, 0)
+			_p1m3_spot(w, g, w.fire_point.x, w.fire_point.y)
+	w.set_ds8(A + 0x4F, (w.ds8(A + 0x4F) & 0xF) | first << 4)
+	for _i in G(w, 0, 5):
+		rng.r16(100)
+	var n := rng.r16(3) * 10
+	for g in range(24, 32):
+		setG(w, g, 0x1C, G(w, g, 0x1C) + n)
+	AdvScripts.group_scan_pc98(w)
+	if not landed:
+		AdvScripts._speech_window(w, rng, hooks, 3)
+	_p1m3_places(w, hooks)
+	if w.fault == "":
+		_orb(w, 0x4E, 1)
+
+
+static func p1m3_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts.Hooks) -> int:
+	if w.ds8(A + 0x4E) & 1:
+		var mine := range(254).any(func(k: int) -> bool: return w.sb(k, 0x36) < 2 and AdvScripts.in_play(w, k))
+		var foes := false
+		for g in range(23, 44):
+			if G(w, g, 5):
+				for k in members(w, g):
+					foes = foes or g < 31 and not _p1m3_back(w, g) and not w.ub(k, 0) & 8 or AdvScripts.in_play(w, k)
+		var s := _p1m3_squad(w, rng)
+		if w.fault != "":
+			return 0
+		if not mine:
+			w.set_ds8(A + 0xF2, p1m3_grade(w, rng, true))
+			return 0
+		if not foes and _p1m3_through(w) < 0x19:
+			_p1m3_cleared(w, rng, s, hooks)
+			return 0
+		_p1m3_alarm(w)
+		if _p1m3_through(w) >= 0x19:
+			_p1m3_overrun(w, rng, hooks)
+			return 0
+	if stage == 0:
+		w.mission_turn = w.mission_turn + 1 & 0xFFFF
+		p1m3_speech(w, rng, hooks)
+		_p1m3_pass(w)
+		_p1m3_truce(w, rng, hooks)
+		if w.fault == "":
+			_p1m3_walls(w, hooks)
+			_p1m3_news(w, rng, hooks)
+	elif stage == 1:
+		if _p1m3_blown(w, 1) or _p1m3_blown(w, 6) or _p1m3_blown(w, 11):
+			if not w.ds8(A + 0x51) & 0xF:
+				_p1m3_cut(w)
+			if w.ds8(A + 0x51) & 0xF == 1:
+				for g in range(23, 32):
+					if G(w, g, 5) and _p1m3_at_drop(w, g):
+						_p1m3_turn_back(w, rng, g)
+		_p1m3_truce_ends(w, rng, hooks)
+		if w.fault != "":
+			return 0
+		_p1m3_take_off(w, hooks)
+		if _p1m3_left(w, rng):
+			return 0
+		_p1m3_relief_call(w, rng, hooks)
+	if w.fault == "" and not w.ds8(A + 0x4E) & 1:
+		_p1m3_start(w, rng, hooks)
+	return 0
+
+
+static func p1m3_over(w: Pd2World, rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
+	w.set_ds8(A + 0xF2, p1m3_grade(w, rng, true))
+	return 0
+
+
+## 0x225C: a wall's place, its wall standing: lay the charge? 21-35 (-2: no, or laid already); site
+## 16: 16; elsewhere -1
+static func p1m3_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks, _rng: Pd2Random = null) -> int:
+	var s := P1M3_SITES.rfind(pos(w, u))
+	if s == 16:
+		return -1 if _p1m3_blown(w, 16) else 16
+	if s < 1 or _p1m3_blown(w, 1 if s < 6 else 6 if s < 11 else 11):
+		return -1
+	if w.ds8(A + 0x4E + 2 * s) & 0x40:
+		hooks.line2(0xA8)
+		return -2
+	if hooks.ask(0xA7) != 1:
+		return -2
+	_orb(w, 0x4E + 2 * s, 0x40)
+	return s + 0x14
+
+
+static func p1m3_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
+	for s in [1, 6, 11, 16]:
+		if _p1m3_blown(w, s):
+			_p1m3_patch(w, s, hooks)
+	return 0
+
+
+static func p1m3_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
+	if Pd2World.s8(w.bombs[4 * i + 3]) == 16:
+		_p1m3_patch(w, 16, hooks)
+		_orb(w, 0x6E, 1)
+	return 0
+
+
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: AdvScripts.Hooks, arg := 0) -> Variant:
 	match role:
 		"speech":
-			return p1m1_speech(w, rng, hooks) if m == 1 else p1m2_speech(w, rng, hooks)
+			match m:
+				1: return p1m1_speech(w, rng, hooks)
+				2: return p1m2_speech(w, rng, hooks)
+				3: return p1m3_speech(w, rng, hooks)
 		"menu":
-			return p1m1_menu(w, arg) if m == 1 else p1m2_menu(w, arg)
+			match m:
+				1: return p1m1_menu(w, arg)
+				2: return p1m2_menu(w, arg)
+				3: return p1m3_menu(w, arg)
 		"command":
-			return p1m1_command(w, rng, arg, hooks) if m == 1 else p1m2_command(w, rng, arg, hooks)
+			match m:
+				1: return p1m1_command(w, rng, arg, hooks)
+				2: return p1m2_command(w, rng, arg, hooks)
+				3: return p1m3_command(w, rng, arg, hooks)
 		"turn":
-			return p1m1_turn(w, rng, arg, hooks) if m == 1 else p1m2_turn(w, rng, arg, hooks)
+			match m:
+				1: return p1m1_turn(w, rng, arg, hooks)
+				2: return p1m2_turn(w, rng, arg, hooks)
+				3: return p1m3_turn(w, rng, arg, hooks)
 		"over":
-			return p1m1_over(w, rng, hooks) if m == 1 else p1m2_over(w, rng, hooks)
+			match m:
+				1: return p1m1_over(w, rng, hooks)
+				2: return p1m2_over(w, rng, hooks)
+				3: return p1m3_over(w, rng, hooks)
 		"place":
-			return p1m1_place(w, arg, hooks, rng) if m == 1 else p1m2_place(w, arg, hooks, rng)
+			match m:
+				1: return p1m1_place(w, arg, hooks, rng)
+				2: return p1m2_place(w, arg, hooks, rng)
+				3: return p1m3_place(w, arg, hooks, rng)
 		"redo":
-			return p1m1_redo(w, hooks) if m == 1 else p1m2_redo(w, hooks)
+			match m:
+				1: return p1m1_redo(w, hooks)
+				2: return p1m2_redo(w, hooks)
+				3: return p1m3_redo(w, hooks)
 		"blast":
-			return p1m1_blast(w, arg, hooks)
+			match m:
+				1: return p1m1_blast(w, arg, hooks)
+				2: return p1m1_blast(w, arg, hooks)
+				3: return p1m3_blast(w, arg, hooks)
 	return 0

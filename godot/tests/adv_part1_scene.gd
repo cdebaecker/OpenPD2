@@ -132,6 +132,7 @@ func _init() -> void:
 	b.queue_free()
 	await process_frame
 	await second(gd)
+	await third(gd)
 	print("adv_part1_scene ", "ok" if ok and tw.fault == "" else "FAILED")
 	quit(0 if ok else 1)
 
@@ -182,3 +183,76 @@ func second(gd) -> void:
 			want(false, "a text's argument left out: " + t)
 	want(tw.fault == "", "no fault '%s'" % tw.fault)
 	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
+
+
+## 1-3: the column's real places at the start, the menu's texts, the charges and a wall blown
+## up, a machine searched, the general found, the truce, the end
+func third(gd) -> void:
+	var tw := await begin(gd, 3)
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var rng: Pd2Random = b.adv_tactics_rng
+	want(b.adv_tactics_hooks.m == 3 and tw.map_chg.size() > 8, "1-3 begun")
+	tw.ds[0x4E] &= 0xFE                   # (the script's own start, on the mission's data)
+	AdvScripts.run(tw, rng, 3, "turn", hk, 2)
+	want(tw.ds[0x4E] & 1 == 1 and tw.fault == "", "the column placed, fault '%s'" % tw.fault)
+	for k in [0, 8]:
+		tw.setb(k, 0x36, 0)
+		tw.setb(k, 0, 0xC)
+		tw.setb(k, 0xD, 100)
+		tw.setb(k, 0xE, 40)
+	for s in range(1, 6):
+		var p: Vector2i = AdvPart1.P1M3_SITES[s]
+		AdvPart1.put(tw, 0, p.x, p.y)
+		b.scripted = [true]
+		want(AdvScripts.run(tw, rng, 3, "place", hk, 0) == 20 + s, "a charge's place at site %d" % s)
+	b.scripted = []
+	want(b.adv_mission_entry(3, AdvScripts.run(tw, rng, 3, "menu", hk, 0)) == "Charge sites", "the menu: charge sites")
+	AdvScripts.run(tw, rng, 3, "command", hk, 0)
+	MissionScripts.clear_target_marks(tw)
+	AdvPart1.put(tw, 0, 0x30, 0x20)
+	Mission.rebuild_occupancy(tw)
+	var before := tw.T.duplicate()
+	AdvScripts.run(tw, rng, 3, "turn", hk, 0)
+	want(tw.ds8(0x50AD50) & 1 == 1 and tw.T != before and tw.fault == "", "the wall blown up, fault '%s'" % tw.fault)
+	await picture("wall", AdvPart1.P1M3_SITES[3])
+	for v in [100, 101]:
+		AdvPart1.put(tw, v, 0x31, 0x20)
+		tw.setb(v, 0, 0xC)
+		tw.setb(v, 0xD, 100)
+		if v == 101:
+			AdvPart1.put(tw, 100, 0xFF, 0xFF)
+		Mission.rebuild_occupancy(tw)
+		var i := 0x30 + 72 * 0x20
+		for n in [i, i + 1]:
+			tw.H[n] = 5
+		var l: String = b.adv_mission_entry(3, AdvScripts.run(tw, rng, 3, "menu", hk, 0))
+		if v == 100:
+			want(l.length() == 13 and l.begins_with("Inspect"), "the menu's '%s'" % l)
+			await truce(tw, hk, rng)
+			b.scripted = [Vector2i(0x31, 0x20), true, false]
+			AdvScripts.run(tw, rng, 3, "command", hk, 0)
+			want(AdvPart1._p1m3_general(tw), "the general found, left %s" % [b.scripted])
+			b.scripted = []
+		else:
+			want(l == "Charge sites", "nothing more to search")
+	want(b.adv_mission_entry(3, [1, 0, null]).length() == 13, "the menu's boarding")
+	for s in [1, 0]:
+		AdvScripts.run(tw, rng, 3, "turn", hk, s)
+	AdvScripts.run(tw, rng, 3, "redo", hk)
+	AdvScripts.run(tw, rng, 3, "over", hk)
+	want(tw.ds8(0x50ADF2) in [0x80, 0x82, 0x83], "the end's code 0x%X" % tw.ds8(0x50ADF2))
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)
+	want(tw.fault == "", "no fault '%s'" % tw.fault)
+	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
+
+
+## everyone of the enemy at a halt: the call to surrender agreed to
+func truce(tw: Pd2World, hk, rng: Pd2Random) -> void:
+	for k in range(0x28, 0x94):
+		tw.setb(k, 3, 0x22)
+	tw.play_safe = true
+	AdvPart1._p1m3_truce(tw, rng, hk)
+	want(tw.ds8(0x50AD82) & 0x41 == 0x41 and tw.fault == "", "the truce, fault '%s'" % tw.fault)
+	await process_frame

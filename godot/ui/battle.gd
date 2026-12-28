@@ -867,7 +867,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if campaign == "adv3" or campaign == "adv1" and m <= 2 else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 3, "adv2": 1, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -876,6 +876,16 @@ func _adv_battle_start() -> int:
 	hk.si = df[1]
 	var flight := adv_tactics_ds[0x8FEE]          # a byte (1476:F2: cmp byte [0x8FEE], 1)
 	var sel := adv_tactics_ds[0x8E7D] | adv_tactics_ds[0x8E7E] << 8
+	# 7E4:4D8's screen state (Turn.input_state_pc98), as the image has it before the start (whose
+	# refresh clears the panel, the radar open): the panel (DS:0x8E78 box, 0x8E79 face, 0x8E7B
+	# state, 0x8E7F), the view (0x9ABA / 0x9ABC), the minimap flag (0x9ABE), the debug word; the
+	# autosave as on a hard disk (DS:0x5E16: the port's user://adv is one)
+	var ds := adv_tactics_ds
+	var s16 := func(a: int) -> int: return Pd2World.s16(ds[a] | ds[a + 1] << 8)
+	adv_tactics_st = {"flight": flight, "selected": sel - 0x10000 if sel & 0x8000 else sel, "autosave": 1,
+			"panel": [ds[0x8E78], s16.call(0x8E79), s16.call(0x8E7B), ds[0x8E7F]],
+			"view": [s16.call(0x9ABA), s16.call(0x9ABC)], "minimap": ds[0x9ABE], "debug": debug}
+	hk.st = adv_tactics_st
 	var ec: int
 	if tw.ds[0x94]:                               # a battle's save: the resume (KEMURI read)
 		ec = Turn.resume_start_pc98(tw, hk)
@@ -886,16 +896,8 @@ func _adv_battle_start() -> int:
 	adv_tactics_hooks = hk
 	adv_tactics_rng = trng
 	adv_tactics_debug = debug
-	# battle_pc98: the flight window's 1 is cleared after the start; the autosave as on a hard
-	# disk (DS:0x5E16: the port's user://adv is one)
-	adv_tactics_st = {"flight": 0 if flight == 1 else flight,
-			"selected": sel - 0x10000 if sel & 0x8000 else sel, "autosave": 1}
-	# 7E4:4D8's screen state (Turn.input_state_pc98): the panel (DS:0x8E78 box, 0x8E79 face,
-	# 0x8E7B state, 0x8E7F), the view (0x9ABA / 0x9ABC), the minimap flag (0x9ABE), the debug word
-	var ds := adv_tactics_ds
-	var s16 := func(a: int) -> int: return Pd2World.s16(ds[a] | ds[a + 1] << 8)
-	adv_tactics_st.merge({"panel": [ds[0x8E78], s16.call(0x8E79), s16.call(0x8E7B), ds[0x8E7F]],
-			"view": [s16.call(0x9ABA), s16.call(0x9ABC)], "minimap": ds[0x9ABE], "debug": debug})
+	# battle_pc98: the flight window's 1 is cleared after the start
+	adv_tactics_st["flight"] = 0 if flight == 1 else flight
 	return ec
 
 
@@ -2320,12 +2322,18 @@ func adv_mission_entry(m: int, r: Variant) -> String:
 	## mission 3 writes w.adv_label's two digits at bytes 9-10 of "リンク     分" (DS:0x956C).
 	## Translated as exe "adv.area.p3m1.0" / ".1" / "adv.area.p3m3" (their %2d / %s).
 	## Part 1's mission 1: AdvPart1's [1, which, two digits], the digits at bytes 9-10 of its
-	## three texts (DS:0x9398 / 0x93A6 / 0x93B4: "adv.area.p1m1.0" - ".2").
+	## three texts (DS:0x9398 / 0x93A6 / 0x93B4: "adv.area.p1m1.0" - ".2"). Mission 3: the
+	## same (DS:0x9470 / 0x9462 / 0x947E), the digit at byte 10 of its second. Part 2: the
+	## text as it is ("adv.area.p2m1.0", DS:0x967A).
+	if campaign == "adv2":
+		return GameData.adv_area_text(campaign, "p2m%d.%d" % [m, int(r[1])]) if r is Array else ""
 	if campaign == "adv1":
 		if not r is Array:
 			return ""
-		var l := GameData.adv_area_text(campaign, "p1m1.%d" % int(r[1]))
-		return l.replace("%s", str(r[2])) if l.find("%s") != -1 else _patch_bytes(l, 9, str(r[2]))
+		var l := GameData.adv_area_text(campaign, "p1m%d.%d" % [3 if m == 3 else 1, int(r[1])])
+		if r[2] == null:
+			return l
+		return l.replace("%s", str(r[2]).lpad(2)) if l.find("%s") != -1 else _patch_bytes(l, 9, str(r[2]).lpad(2))
 	if m == 1 and r is Array:
 		return _codes(GameData.adv_area_text(campaign, "p3m1.%d" % int(r[1]), [int(r[2])]))
 	if m == 3 and not (r is Array) and int(r):
@@ -2685,6 +2693,7 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 	## view's state.
 	var battle = null
 	var w: Pd2World
+	var st := {}                       # (the screen state of a hook with no scene: the start's)
 
 	func _init(w_: Pd2World, battle_ = null) -> void:
 		w = w_
@@ -2696,7 +2705,7 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		flight = fh
 
 	func _st() -> Dictionary:
-		return Turn.input_state_pc98(battle.adv_tactics_st) if battle != null else {"view": [1, 1], "selected": -1}
+		return Turn.input_state_pc98(battle.adv_tactics_st if battle != null else st)
 
 	func _in():
 		return battle.adv_input_hooks() if battle != null else Turn.InputHooks.new()
@@ -2778,16 +2787,38 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		return int(battle.ask_order(battle.msg(msg, [n]), labels, 4))
 
 	# part 1's (AdvPart1)
-	func ask(msg: int, args := []) -> int:        # res 5AC:492, no the default
+	func ask(msg: int, args := [], labels := 0) -> int:   # res 5AC:492
 		if battle == null:
 			return 0
-		return 1 if battle.ask_box(_text(msg, args), false) else 0
+		return 1 if battle.ask_box(_text(msg, args), false, labels) else 0
 
-	func agree(msg: int, args := []) -> int:      # ovseg 18 0xDFC, DS:0x5EB8's two choices
+	## ovseg 18 0xDFC with two choices: DS:0x5EB8 了解 / 中止, DS:0x5EBC 実行 / 中止, 1-3's
+	## DS:0x945E 降伏勧告をする / 戦闘を続ける (its list 14 columns wide)
+	func agree(msg: int, args := [], labels := 0) -> int:
 		if battle == null:
 			return 0
-		var labels := [GameData.exe_text(battle.campaign, 0x510454), GameData.exe_text(battle.campaign, 0x51045C)]
-		return int(battle.ask_order(_text(msg, args), labels, 4))
+		var c: String = battle.campaign
+		if labels == 2:
+			return int(battle.ask_order(_text(msg, args),
+					[GameData.adv_area_text(c, "p1m3.yield"), GameData.adv_area_text(c, "p1m3.fight")], 14))
+		var l := [GameData.adv_area_text(c, "agreed") if labels == 0 else GameData.exe_text(c, 0x510454),
+				GameData.exe_text(c, 0x51045C)]
+		return int(battle.ask_order(_text(msg, args), l, 4))
+
+	func click() -> Variant:                      # res 7E4:4D8 mode 2
+		if battle == null:
+			return null
+		var hexes := []
+		for y in Pd2World.MAP:
+			for x in Pd2World.MAP:
+				if w.F[x + Pd2World.MAP * y] & 2:
+					hexes.append(Vector2i(x, y))
+		var v: Variant = battle.ask_map_click(hexes)
+		return v if v is Vector2i else null
+
+	func view() -> void:
+		if battle != null:
+			battle.adv_show()
 
 	func radar_hit(x: int, y: int) -> void:       # ovseg 21 0x1CAD, Plus Dash's 0x48BA40
 		if battle != null:
@@ -2843,9 +2874,9 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		if battle != null:
 			flight.air_report()
 
-	func message(msg: int) -> void:               # 0xDFC(msg, 0): a box and its click
+	func message(msg: int, args := []) -> void:   # 0xDFC(msg, 0): a box and its click
 		if battle != null:
-			var t: String = battle.msg(msg)
+			var t := _text(msg, args)
 			battle.say(t.replace("@", "\n").strip_edges())
 			battle.script_window(battle.order_message.bind(t))
 
@@ -2909,11 +2940,13 @@ class AdvStartHooks extends Turn.LoopHooks:
 		return Turn.player_turn_pc98(w, ph)
 
 	var _mh: AdvMissionHooks = null
+	var st := {}                        # the screen state (adv_tactics_st), before the scene has the hooks
 
 	## the scripts' windows (AdvMissionHooks), made again when the scene comes
 	func mission_hooks() -> AdvMissionHooks:
 		if _mh == null or _mh.battle != battle:
 			_mh = AdvMissionHooks.new(w, battle)
+			_mh.st = st
 		return _mh
 
 	func turn(stage: int) -> int:
