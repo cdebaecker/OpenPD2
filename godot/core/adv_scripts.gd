@@ -98,12 +98,13 @@ class Hooks:
 
 ## TACTICS ovseg 21 0x400(who), the portrait a radio call passes on when the speaker is not
 ## a constant (the constants 0x15, 8, 0x12, 0x16 and 1-3 are pushed as they are): -1 gives
-## 0, else unit who's crew's (Flight._radio_face_pc98, random(100) for some). rules.adv_talk_face
+## 0, else unit who's crew's (Flight._radio_face_pc98, random(100) for some); 255 (no caller) reads past the
+## unit table: group 0's sixth member as the crew number. rules.adv_talk_face
 static func talk_face(w: Pd2World, rng: Pd2Random, who: int) -> int:
 	who = Pd2World.s16(who & 0xFFFF) if who >= 0 else who
 	if who == -1:
 		return 0
-	if who < 0 or who >= w.units.size() / Pd2World.UNIT:
+	if who < 0 or who >= 256:
 		w.fault = "the radio portrait of unit %d (past the units)" % who
 		return 0
 	return Flight._radio_face_pc98(w, rng, who)

@@ -2808,6 +2808,18 @@ class AdvStartHooks extends Turn.LoopHooks:
 		if battle != null:
 			battle.pc98_beep(n)
 
+	## ovseg 3 0xD3, each turn's start and before the computer's strikes (the date's windows,
+	## 1420:41E, are on the panel this redraws)
+	func redraw() -> void:
+		if battle != null:
+			battle.adv_show()
+
+	## res 11E3:1AF: a mouse button held (with no player unit left the turn is skipped, unless
+	## one is: the way back to the menu of a battle nothing ends)
+	func buttons() -> bool:
+		return battle != null and (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) \
+				or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+
 	## ovseg 1 0x913 with the scene's screen (none: 0xC0, the loop's end)
 	func player_turn(_st: Dictionary) -> int:
 		if battle == null:

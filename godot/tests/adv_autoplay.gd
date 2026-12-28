@@ -24,6 +24,7 @@ var acted := {}                  # unit -> orders given this turn
 var turns := 0
 var seen := {}                   # unit -> hexes stood on
 var stats := {}
+var held := false
 var fresh := true                # (the next order opens a turn; parts 1-2 have no script to count them)
 
 
@@ -198,7 +199,21 @@ func windows() -> Array:
 	return b._win_root().find_children("*", "", true, false).filter(func(g): return g.has_method("answer") and g.get("role") != null and not g.is_queued_for_deletion() and g.is_visible_in_tree())
 
 
+func hold(on: bool) -> void:
+	## the left button held (the original's way to a turn with no unit left)
+	if on == held:
+		return
+	held = on
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = on
+	e.position = Vector2(-50, -50)
+	Input.parse_input_event(e)
+
+
 func step(max_turns: int) -> bool:
+	if tw != null:
+		hold(not b.adv_waiting and mine(b.shown_w()).is_empty())    # (the screen's copy: the thread changes tw)
 	var ws := windows()
 	for i in range(ws.size() - 1, -1, -1):
 		var g = ws[i]
@@ -295,8 +310,8 @@ func pick(g) -> int:
 	return -2
 
 
-func mine() -> Array:
-	return range(tw.n_units).filter(func(u): return tw.sb(u, 0x36) == 0 and AdvScripts.in_play(tw, u))
+func mine(c: Pd2World = tw) -> Array:
+	return range(c.n_units).filter(func(u): return c.sb(u, 0x36) == 0 and AdvScripts.in_play(c, u))
 
 
 func foes() -> Array:
@@ -312,7 +327,9 @@ func order(max_turns: int) -> void:
 		check()
 		note("turn %d (%d): squad %s, %d computer units" % [turns, tw.mission_turn,
 				mine().map(func(u): return "%d(%d,%d) %d%% %dAP" % [u, tw.sb(u, 9), tw.sb(u, 10), tw.ub(u, 0xD), tw.sb(u, 0xE)]), foes().size()])
-	if turns > max_turns:
+	if mine().is_empty():
+		note("the squad is lost: the turn given back by the held button, the battle left")
+	if turns > max_turns or mine().is_empty():
 		b.adv_abort = true                      # (the scene's own way out: 0xC0)
 		b._adv_send(0x15)
 		return
