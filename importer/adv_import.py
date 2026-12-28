@@ -26,6 +26,7 @@ Written, next to the Plus Dash import:
   adv<n>/missions/mNN.json       the 548 B record (and its parsed fields), raw INIT, NPC,
                                  the 27-crew roster (SAVEDATA.TMP), S / M / H layers, texts
   adv<n>/maps/mNN.png            the tactical map (HEX_G.GCP's palette)
+  adv<n>/maps/tNN.png            its 256 tiles, 16 a row (the hexes the scripts change)
   adv<n>/messages.json           mes / wmes (MESn / WMESn.PCK entries), rmes (RMESn.SLD),
                                  mes0 (MES0.SLD), each a list of Shift-JIS strings decoded
 Nothing from the game is in this repository: everything comes from SOURCE.
@@ -201,7 +202,9 @@ AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7
               # the battle screen's hidden spot 24 (7E4:4D8: 5AC:5F5 on the version line)
               'version': {1: 0x890E, 2: 0x8870, 3: 0x8878},
               # part 3's call signs for the scripts' radio (DS:0x10A's three pointers)
-              'sign.0': {3: 0x110}, 'sign.1': {3: 0x11B}, 'sign.2': {3: 0x125},
+              'sign.0': {1: 0x190, 3: 0x110}, 'sign.1': {1: 0x19B, 3: 0x11B}, 'sign.2': {1: 0x1A5, 3: 0x125},
+              # part 1's mission 1 (ovseg 23 0x3B8), its AP digits written at bytes 9-10
+              'p1m1.0': {1: 0x9398}, 'p1m1.1': {1: 0x93A6}, 'p1m1.2': {1: 0x93B4},
               # part 3's mission menu entries (ovseg 23 0xA, ovseg 25 0xA: DS:0x6040's texts)
               'p3m1.0': {3: 0x9350}, 'p3m1.1': {3: 0x935F}, 'p3m3': {3: 0x956C}}
 BRIEF_LISTS = (0x510474, 0x51047C, 0x510488, 0x510494, 0x5104A0, 0x5104B4, 0x5104C8,
@@ -264,6 +267,20 @@ def sjis_table():
     leads = list(range(0x81, 0xA0)) + list(range(0xE0, 0xFD))
     return {'kana': ''.join(one(bytes([c])) for c in range(0xA1, 0xE0)),
             'pairs': {'%02X' % a: ''.join(one(bytes([a, b])) for b in range(0x40, 0xFD)) for a in leads}}
+
+
+MISSION_NAMES = {1: ('TACTICS1.EXE', 0x5EE0), 2: ('TACTICS2.EXE', 0x5ECE)}     # (BRIEFING.EXE 0x5EE9, BRIEF2 0x5EBB: the same)
+
+
+def part_plan(files, plan, part):
+    """brief_plan's strings with the part's own mission names (1-7)."""
+    if part not in MISSION_NAMES:
+        return plan
+    exe, at = MISSION_NAMES[part]
+    ds = data_segment(files[exe])
+    ptrs = struct.unpack_from('<8H', ds, at)
+    return dict(plan, missions=[_str(ds, q) for q in ptrs],
+                missions_raw=[b64(ds[q:ds.index(b'\0', q)]) for q in ptrs])
 
 
 def brief_plan(files):
@@ -496,6 +513,7 @@ def export_missions(part, by_name, out, pal):
         mhs, cp = missions.LAYER_TABLE_MHS[g] - 1, missions.LAYER_TABLE_CP[g] - 1
         w, h, img = missions.render_tactical(layers['M'][mhs], layers['C'][cp], layers['P'][cp])
         gcp.write_png(os.path.join(base, 'maps', f'm{m:02d}.png'), w, h, img, pal)
+        gcp.write_png(os.path.join(base, 'maps', f't{m:02d}.png'), *missions.render_tiles(layers['C'][cp], layers['P'][cp]), pal)
         rec = recs[m]
         doc = {
             'campaign': 'adv%d' % part, 'part': part, 'mission': m,
@@ -607,7 +625,8 @@ def main():
     texts, bnames, bdata, branks = brief_texts(files), brief_names(files), brief_data(files), brief_ranks(files)
     bplan = brief_plan(files)
     for part in PARTS:
-        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks, bplan,
+        export_tables(part, files['TACTICS%d.EXE' % part], by_name, a.out, texts, bnames, bdata, branks,
+                      part_plan(files, bplan, part),
                       files.get(REPORT_EXE[part]))
         export_missions(part, by_name, a.out, pal)
         export_plan_pictures(part, by_name, a.out)

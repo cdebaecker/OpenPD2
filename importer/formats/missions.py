@@ -341,6 +341,23 @@ def render_tactical(M, C, P):
     return w, h, img
 
 
+def render_tiles(C, P):
+    """The 256 tiles of a C / P pair, 16 a row: (w, h, indexed pixels)."""
+    nblocks = len(P) // 216
+    w, h = 16 * TILE_W, 16 * TILE_H
+    img = bytearray(w * h)
+    for t in range(min(256, len(C) // 8)):
+        q = struct.unpack_from('<4H', C, t * 8)
+        for k, (dx, dy) in enumerate(((0, 0), (BLOCK_W, 0), (0, BLOCK_H), (BLOCK_W, BLOCK_H))):
+            if q[k] >= nblocks:
+                continue
+            px = p_block(P, q[k])
+            for y in range(BLOCK_H):
+                o = ((t >> 4) * TILE_H + dy + y) * w + (t & 15) * TILE_W + dx
+                img[o:o + BLOCK_W] = px[y * BLOCK_W:(y + 1) * BLOCK_W]
+    return w, h, img
+
+
 RANKS = ['大佐', '中佐', '少佐', '大尉', '中尉', '少尉', '准尉', '特務軍曹', '曹長']
 
 

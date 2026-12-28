@@ -300,6 +300,7 @@ func _ready() -> void:
 	hooks.follow = options & 8 != 0           # started before the next frame would play without them
 	names = {"crew": tables.crew_names, "machine": tables.machine_names}
 	var tex := GameData.map_texture(campaign, mission_index)
+	_map_tiles()
 	if tex:
 		var s := Sprite2D.new()
 		s.texture = tex
@@ -363,9 +364,36 @@ func dialog_wait(t: String) -> void:
 	_close_window(tw)
 
 
+func mission_title() -> String:
+	## the panel's and the radar's mission name (Advanced: the part's own table)
+	if campaign.begins_with("adv"):
+		return GameData.adv_mission_name(campaign, mission_index + 1)
+	return SaveFiles.mission_name(script_no)
+
+
+var map_T := PackedByteArray()       # the tiles the map's picture shows
+var tile_sheet: Texture2D = null     # the mission's 256 tiles, 16 a row (the import's maps/tNN.png)
+
+
+func _map_tiles() -> void:
+	map_T = GameData.mission(campaign, mission_index).M
+	tile_sheet = GameData.tile_sheet(campaign, mission_index)
+
+
+func _draw_tile(dw: Pd2World, x: int, y: int, o: Vector2) -> void:
+	## a hex whose tile a script changed (a ruin, the tide, another map), over the picture
+	var i := x + MAP * y
+	if tile_sheet == null or i >= map_T.size() or i >= dw.T.size() or dw.T[i] == map_T[i]:
+		return
+	var t := dw.T[i]
+	overlay.draw_texture_rect_region(tile_sheet, Rect2(o, Vector2(TILE_W, TILE_H)),
+			Rect2((t & 15) * TILE_W, (t >> 4) * TILE_H, TILE_W, TILE_H))
+
+
 func _scene_setup(hud := true) -> void:
 	## the map, the overlay, the camera and the command bar (a battle carried from a load)
 	var tex := GameData.map_texture(campaign, mission_index)
+	_map_tiles()
 	if tex:
 		var s := Sprite2D.new()
 		s.texture = tex
@@ -838,7 +866,12 @@ func _adv_battle_start() -> int:
 	var hk := AdvStartHooks.new()
 	hk.w = tw
 	hk.rng = trng
-	hk.m = m if campaign == "adv3" else 0
+	tw.adv_part = int(campaign.trim_prefix("adv"))
+	hk.m = m if campaign == "adv3" or campaign == "adv1" and m == 1 else 0     # (the missions ported)
+	if hk.m and tw.adv_part == 1:
+		for n in 2:                               # (1-1's script loads mission 2's map and its own)
+			var md := GameData.mission(campaign, n)
+			tw.map_chunks[n + 1] = [md.M, md.H]
 	hk.debug = debug
 	hk.si = df[1]
 	var flight := adv_tactics_ds[0x8FEE]          # a byte (1476:F2: cmp byte [0x8FEE], 1)
@@ -2286,6 +2319,13 @@ func adv_mission_entry(m: int, r: Variant) -> String:
 	## "爆薬解除 %2dAP" (DS:0x9350 / 0x935F, AdvScripts' [1, variant, AP]) into DS:0x9342;
 	## mission 3 writes w.adv_label's two digits at bytes 9-10 of "リンク     分" (DS:0x956C).
 	## Translated as exe "adv.area.p3m1.0" / ".1" / "adv.area.p3m3" (their %2d / %s).
+	## Part 1's mission 1: AdvPart1's [1, which, two digits], the digits at bytes 9-10 of its
+	## three texts (DS:0x9398 / 0x93A6 / 0x93B4: "adv.area.p1m1.0" - ".2").
+	if campaign == "adv1":
+		if not r is Array:
+			return ""
+		var l := GameData.adv_area_text(campaign, "p1m1.%d" % int(r[1]))
+		return l.replace("%s", str(r[2])) if l.find("%s") != -1 else _patch_bytes(l, 9, str(r[2]))
 	if m == 1 and r is Array:
 		return _codes(GameData.adv_area_text(campaign, "p3m1.%d" % int(r[1]), [int(r[2])]))
 	if m == 3 and not (r is Array) and int(r):
@@ -2677,6 +2717,10 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 					w.safe_hit("P21", "call sign %d past DS:0x10A's three" % int(n))
 					return ""
 				return GameData.adv_area_text(battle.campaign, "sign.%d" % int(n))
+			"round":
+				return str(GameData.tables(battle.campaign).ammo_names.get(str(int(n)), ""))
+			"launcher":
+				return str(GameData.tables(battle.campaign).launcher_names.get(str(int(n)), ""))
 			"name":
 				return battle._adv_row_arg(["given", int(n)])
 			"name2":
@@ -2728,6 +2772,31 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 			return 0
 		var labels := [GameData.exe_text(battle.campaign, 0x510454), GameData.exe_text(battle.campaign, 0x51045C)]
 		return int(battle.ask_order(battle.msg(msg, [n]), labels, 4))
+
+	# part 1's (AdvPart1)
+	func ask(msg: int, args := []) -> int:        # res 5AC:492, no the default
+		if battle == null:
+			return 0
+		return 1 if battle.ask_box(_text(msg, args), false) else 0
+
+	func radar_hit(x: int, y: int) -> void:       # ovseg 21 0x1CAD, Plus Dash's 0x48BA40
+		if battle != null:
+			battle.script_window(battle.radar_ping.bind(Vector2i(x, y)))
+
+	func machine_names(to: int, by: int) -> void:
+		if battle != null:
+			GameData.machine_named(battle.campaign, to, by)
+		else:
+			GameData.machine_named("adv%d" % w.adv_part, to, by)
+
+	func main_map() -> void:                      # the palette out, the new map, the palette in
+		w.radar = false
+		if battle == null:
+			return
+		battle.script_window(battle.fade_to.bind(0))
+		battle.call_deferred("radar_hide")
+		battle.adv_show()
+		battle.script_window(battle.fade_to.bind(100))
 
 	func explosion(x: int, y: int) -> void:
 		if battle != null:
@@ -13155,6 +13224,7 @@ func _draw_cells(dw: Pd2World, vr: Rect2, done_cells: Dictionary) -> void:
 			# striped by in_view like the others; then its smoke, unit and DASH marks, no target
 			# mark)
 			done_cells[x + MAP * y] = true
+			_draw_tile(dw, x, y, o)
 			if not Ai.in_view(dw, x, y, 0) and not (unstripe3 and Ai.in_view(dw, x, y, 3)):
 				overlay.draw_texture(MapPieces.stripes(), o)
 			order.append(Vector2i(x, y))

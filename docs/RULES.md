@@ -3699,7 +3699,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P11 | the reinforcements (ovseg 20 0x704) | as H3: a member that stays in its slot runs it forever | U | next slot |
 | P13 | the crew screen's rank line (BRIEF3 14CD:D4) | "%s%s" of the branch and rank (+0xE: BRIEF3's pointers DS:0x5D86 at & 0x1F, ranks 16 and up reading the branch table and the mission names after it) into a 16‑byte local: 16 bytes or more overwrite the frame | N (the shipped crews reach 14) | the text is shown whole |
 | P12 | the support request's unit list (ovseg 22 0x734) | as C2: more than 92 rows (members of groups 0–22 of types 3–5); the 93rd overwrites its own state array and runs past its 92‑pointer heap block | not counted per mission | the first 92 are listed |
-| P7 | Part 3 talks (missions 1–3) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
+| P7 | Part 3 talks (missions 1–3); part 1's 1‑1 (a group, or the squad, with nobody left to answer) | no caller (groups 0, 2, 4 dead, other player units on the map) or no second speaker: "crew 255", other memory, gives the name, rank, sign and portrait | R | the talk without them |
 | P14 | the battle end (TACTICS 1420:339) | the sensor clear runs 42 entries; the last five bytes are the block's +0..+4 (the free pilots) | N (every end but 0xC0) | the clear stops at the list's end |
 | P15 | the move entries' map (TACTICS ovseg 0 0x41A via 0x751) | a negative AP: the box no longer holds the unit; its start cell is written outside the block | R (a negative AP) | no map: the move entry does nothing |
 | P17 | the secret shop's items row (TACTICS3 ovseg 2 0x1A2F via ovseg 7 0x249D) | a slot with a launcher fed from pocket 13–15 marks its 12‑word table past its end: 13 the unit's record pointer (the machine read from DS:0xD on), 14 the saved BP, 15 the return address (12 is the count, zeroed after: harmless) | N (needs the debug word's 0x20, never set; pocket numbers 0–11) | the mark skipped |
@@ -4168,6 +4168,24 @@ units stand on the map. The notes' other branch, 5AC:6A4, prints on the text scr
 (escape codes, `\x1b[31;7m` …) when B84:19D answers 0: the PAL98 palette driver
 ("pal98 grb", B84:1ED) not resident, or its brightness 0 (a fade out: only the loads, which
 run no note). The port always has the palette, so 5F5's window stands.
+
+**Part 1, mission 1** (ランチ・ボックス, Lunch Box; TACTICS1 ovseg 23; `rules.p1m1_*`, `core/adv_part1.gd`;
+emulated 9,000 cases, `verify_pc98_p12.py p1m1`; read in `notes/p1m1-reading.md`):
+- **Two maps.** With a player group 0 / 2 / 4 of type 7 at the start (block +0x4E bit 6) the
+  battle opens on mission 2's map (chunk 2), drop point (7, 8). It goes over to its own map
+  (chunk 1, drop point (4, 4)) once the base has been contacted from (20, 30) or no player
+  unit is left there; the computer's groups keep their losses.
+- **The opening's hexes.** 30 AP at a hangar already blown up (tile 0xE6) trades the PLD for
+  the prototype (unit 254's record); 10 / 20 AP at a depot (0xC9 rounds, 0xCA launchers) gives one of
+  ten items at random. The four hangars take charges (places 4–7).
+- **The report** (8 AP with the skill's bit 2, else 15): opening (20, 30), main map (34, 30),
+  where it ends the mission (0x80 with nobody of the computer's left, else 0x83).
+- **The end's code** (0x1A28): ten times the computer's units on the heights over the player's
+  in play (the opening: all its units left): below 5 0x80, below 15 0x83, else 0x82, 0x83 when
+  the enemy already falls back; the main map gives 0x83 for 0x80 when the units elsewhere still
+  equal the player's.
+- **Kept:** the transport's hit animation reuses the unit counter, so its fuel gains 20
+  whatever stands there; a crew number passed where a unit number is taken.
 
 **The speech window, ovseg 18 0x4856** (Plus Dash 0x4403D0; `rules.speech_window_pc98`,
 `AdvScripts.speech_window_pc98`; emulated 300 / 300, `verify_speechwin`). Missions 1 and 2's

@@ -203,7 +203,7 @@ func _labels() -> void:
 	## 0x43E510's unframed windows (flags 1: 12 px, no pattern): the mission's name
 	## (DS:0x50CB4E by DS:0x50CE72) at (0x38, 10), 18 columns; the times (0x453900) at
 	## (0xF0, 10) and (0x140, 10), 5 columns
-	var want := [SaveFiles.mission_name(battle.script_no) if battle else "", _time(snap.turn, snap.d), _time(snap.turn, 0)]
+	var want := [battle.mission_title() if battle else "", _time(snap.turn, snap.d), _time(snap.turn, 0)]
 	if want == _label_texts:
 		return
 	_label_texts = want

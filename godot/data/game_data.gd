@@ -527,6 +527,24 @@ func map_texture(campaign: String, index: int) -> Texture2D:
 	return ImageTexture.create_from_image(img) if img else null
 
 
+## The mission's 256 tiles, 16 a row (null with an import made before they were exported).
+func tile_sheet(campaign: String, index: int) -> Texture2D:
+	var path := "%s/%s/maps/t%02d.png" % [ROOT, campaign, index]
+	if not FileAccess.file_exists(path):
+		return null
+	var img := Image.load_from_file(path)
+	return ImageTexture.create_from_image(img) if img else null
+
+
+## Machine `to` shown under machine `by`'s names (TACTICS1's mission 1: its two pointers).
+func machine_named(campaign: String, to: int, by: int) -> void:
+	for t in [_raw_tables(campaign), tables(campaign)]:
+		for k in ["machine_names", "machine_codes"]:
+			var a: Array = t.get(k, [])
+			if maxi(to, by) < a.size():
+				a[to] = a[by]
+
+
 ## A battle message (WMES.PCK, as message_text 0x471A00 reads it), translated, with its
 ## arguments filled in by format_text (0x435B10). `entry` is the WMES entry (DS:0x50663D - 1,
 ## the mission's chunk); ids 0x1A3 and up hold the same text in every entry of both campaigns.

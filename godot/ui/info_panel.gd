@@ -95,7 +95,7 @@ func refresh() -> void:
 	_subs = []
 	if battle == null:
 		return
-	_sub(0x30, 3, 18, 1, 12, "\u0001" + char(0x7F) + SaveFiles.mission_name(battle.script_no))
+	_sub(0x30, 3, 18, 1, 12, "\u0001" + char(0x7F) + battle.mission_title())
 	var w: Pd2World = battle.shown_w()
 	_sub(0x30, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, w.ds_506651))
 	_sub(0x98, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, 0))

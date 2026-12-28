@@ -34,6 +34,22 @@ class Hooks:
 	func confirm(msg: int, n: int) -> int:
 		return 0
 
+	# part 1's own (AdvPart1; rules.AdvHooks)
+	func ask(msg: int, args := []) -> int:         # res 5AC:492: 1 = yes
+		return 0
+
+	func radar_hit(x: int, y: int) -> void:        # ovseg 21 0x1CAD: a hit on the area map
+		pass
+
+	func map_chunk(n: int) -> void:                # the map files' chunk n over the tiles and heights
+		pass
+
+	func machine_names(to: int, by: int) -> void:  # machine `to` takes machine `by`'s names
+		pass
+
+	func main_map() -> void:                       # the battle screen on the new map
+		pass
+
 	func explosion(x: int, y: int) -> void:        # ovseg 14 0x278
 		pass
 
@@ -421,7 +437,7 @@ static func speech_window_pc98(w: Pd2World, rng: Pd2Random, m: int, hooks: Hooks
 	while true:
 		hooks.air_report()
 		if hooks.speech() == null:
-			p3m1_speech(w, rng, hooks)                 # (the three missions' speech hooks: the flight turn)
+			run(w, rng, m, "speech", hooks)            # (part 3's three: the flight turn)
 		var landed := 0
 		var flying := 0
 		for g in [0, 2, 4]:
@@ -1484,9 +1500,11 @@ static func p3m3_blast(w: Pd2World, i: int, hooks: Hooks) -> int:
 
 # --- the dispatch (rules.MISSION_SCRIPTS_ADV) ---
 
-## run one of the eight hooks of part 3's mission m: speech / over / redo (no argument),
+## run one of the eight hooks of the part's (w.adv_part) mission m: speech / over / redo (no argument),
 ## menu / command / place (unit), turn (stage; mission 1 also the stack word), blast (bomb)
 static func run(w: Pd2World, rng: Pd2Random, m: int, role: String, hooks: Hooks, arg := 0, stack := 0) -> Variant:
+	if w.adv_part == 1:
+		return AdvPart1.run(w, rng, m, role, hooks, arg)
 	match role:
 		"speech":
 			return p3m1_speech(w, rng, hooks)

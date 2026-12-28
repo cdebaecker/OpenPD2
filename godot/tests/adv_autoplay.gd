@@ -3,14 +3,15 @@ extends SceneTree
 ## (battle._adv_battle_scene) through its own windows: the turn loop on its worker thread, the
 ## map clicks, the session's menu, the weapon picker, the target clicks, the boxes and the
 ## reaction menu answered as a player would, turn after turn, to the end code or MAX_TURNS.
-## Parts 1 and 2 have no mission script in the port (battle.AdvStartHooks.m is 0): their
-## battles end on the losses or the turns only.
+## A mission without its script in the port (battle.AdvStartHooks.m is 0) ends on the losses
+## or the turns only.
 ##
 ## Harness, not input: no briefing nor sortie (the player's first DoLLS stand landed on free
 ## hexes 9-13 from the enemy, as tests/probe_sortie.gd does; the approach marked flown).
 ##   godot [--headless] --path engine/godot -s tests/adv_autoplay.gd -- part mission [turns [seed]]
 ## Environment: AUTOPLAY_FIX=1 ("Fix bugs" on), AUTOPLAY_RULES=dash / adv, AUTOPLAY_TOUGH=1
-## (tests/autoplay.gd), AUTOPLAY_OUT (the saves' folder). Each turn is checked: units on the
+## (tests/autoplay.gd), AUTOPLAY_OPEN=1 (1-1 with its opening on mission 2's map: group 0 sent
+## out as type 7, the others landed there), AUTOPLAY_OUT (the saves' folder). Each turn is checked: units on the
 ## map where the occupancy says, condition 0-100, AP not below 0 for the squad. Then the
 ## autosave is resumed with the options turned back: they must be the battle's.
 ## Prints "adv autoplay: ok" or the failures; exit code 1 with any.
@@ -72,7 +73,15 @@ func _init() -> void:
 		print("adv autoplay: no import, or no mission %d-%d" % [part, mission])
 		quit(1)
 		return
-	land(bw, gd.mission("adv%d" % part, mission - 1))
+	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and part == 1 and mission == 1
+	if opens:
+		AdvPart1.setG(bw, 0, 0x21, 0x70)
+		AdvPart1.setG(bw, 0, 5, 2)
+		for i in 16:
+			AdvPart1.setG(bw, 0, 6 + i, 8 + i if i < 2 else 0xFF)
+	land(bw, gd.mission("adv%d" % part, 1 if opens else mission - 1), 0 if opens else -1)
+	if opens:
+		bw.ds[0x4E] &= 0xFE                 # (the script's own start)
 	b = await scene(part, bw)
 	b._adv_to_tactics(0)
 	await play(max_turns)
@@ -114,7 +123,8 @@ func resume(part: int, sf, st) -> void:
 		bad.append("the autosave's options %s, the battle's %s" % [marks, was])
 
 
-func land(w: Pd2World, doc: Dictionary) -> void:
+func land(w: Pd2World, doc: Dictionary, but := -1) -> void:
+	## (but: a group whose units stay out)
 	w.ds[0x4E] |= 1
 	var m := w.duplicate_world()
 	Turn.map_load_pc98(m, doc.S, doc.M, doc.H)
@@ -150,7 +160,7 @@ func land(w: Pd2World, doc: Dictionary) -> void:
 	for k in 40:
 		if i == mini(8, best.size()):
 			break
-		if w.ub(k, 0xB) == 0xFF or w.ub(k, 0xC) == 0xFF:
+		if w.ub(k, 0xB) == 0xFF or w.ub(k, 0xC) == 0xFF or but != -1 and Ai.unit_group(w, k) == but:
 			continue
 		w.units[Pd2World.UNIT * k] = (w.ub(k, 0) | 0xC) & 0xFE
 		w.units[Pd2World.UNIT * k + 0xD] = 100

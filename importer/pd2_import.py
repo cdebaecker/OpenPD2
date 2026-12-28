@@ -20,6 +20,7 @@ reads, under import/:
   <campaign>/missions/mNN.json   mission record, raw INIT (units 27-254, 64 groups), crew
                                  roster + NPC crew (raw), S/M/H layers (base64), text
   <campaign>/maps/mNN.png        the tactical map, 48 x 36 px tiles, odd rows shifted
+  <campaign>/maps/tNN.png        its 256 tiles, 16 a row (the hexes the scripts change)
   palette.json                   the tactical map palette
   ui.json, font_ank.dat          the windows' frame tiles, background and scroll bar (from
                                  Pd2.exe), the 8 px font
@@ -403,6 +404,7 @@ def export_missions(game, out, pal):
             if len(layers['M'][m]) == 72 * 72 and layers['P'][cp]:
                 w, h, img = missions.render_tactical(layers['M'][m], layers['C'][cp], layers['P'][cp])
                 gcp.write_png(os.path.join(out, camp, 'maps', f'm{m:02d}.png'), w, h, img, pal)
+                gcp.write_png(os.path.join(out, camp, 'maps', f't{m:02d}.png'), *missions.render_tiles(layers['C'][cp], layers['P'][cp]), pal)
             doc = {
                 'campaign': camp, 'mission': m,
                 'record': b64(rec), 'parsed': missions.parse_mission(rec),
