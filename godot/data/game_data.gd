@@ -425,16 +425,24 @@ func adv_new_campaign(part: int, mission_no := 0) -> PackedByteArray:
 ## The plan screen's world for a new campaign of part `part`: adv_new_campaign's data segment,
 ## BRIEFn's entry (Brief3.entry: the mission's SCN_MIS record from the import), then
 ## Brief3.world_from_ds on the part's PC-98 records. null without the import, with a chunk
-## missing or a mission outside 1-3.
+## missing or a mission outside the part's.
 func adv_brief3_world(part: int, mission_no := 0) -> Pd2World:
 	var ds := adv_new_campaign(part, mission_no)
 	if ds.is_empty():
 		return null
 	var doc := mission("adv%d" % part, ds[0x121] - 1)
-	if Brief3.entry(ds, doc.get("record", PackedByteArray())) != 1:
+	var patches := []
+	if Brief3.entry(ds, doc.get("record", PackedByteArray()), part, patches) != 1:
 		return null
+	return _brief_world(part, ds, patches)
+
+
+func _brief_world(part: int, ds: PackedByteArray, patches: Array) -> Pd2World:
 	var t := _raw_tables("adv%d" % part)
-	return Brief3.world_from_ds(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+	var w := Brief3.world_from_ds(ds, t.machines, t.launchers_pc98, t.ammo_pc98)
+	w.adv_part = part
+	Brief3.patch_records(w, patches)
+	return w
 
 
 ## BRIEFn started again by CONTROL (after REPORTn or a battle's 0xC0): BRIEF3 main 1950:0
@@ -458,10 +466,10 @@ func adv_brief3_world_from_disk(part: int, disk: Dictionary) -> Array:
 	if not Brief3.mission_load(ds, chunk):
 		return [null, "mission_load"]
 	var doc := mission("adv%d" % part, ds[0x121] - 1)
-	if Brief3.entry(ds, doc.get("record", PackedByteArray())) != 1:
+	var patches := []
+	if Brief3.entry(ds, doc.get("record", PackedByteArray()), part, patches) != 1:
 		return [null, "entry"]
-	var t := _raw_tables("adv%d" % part)
-	return [Brief3.world_from_ds(ds, t.machines, t.launchers_pc98, t.ammo_pc98), ""]
+	return [_brief_world(part, ds, patches), ""]
 
 
 ## A campaign's new-game state (SAVEDATA.ORG's memory image, from <campaign>/save.json):
@@ -655,14 +663,17 @@ func base_text(campaign: String, id: int, args := [], entry := 0) -> String:
 	return format_text(base_raw(campaign, id, entry), args)
 
 
-## A base-screen message as written (translated), its format codes unexpanded.
-func base_raw(campaign: String, id: int, entry := 0) -> String:
+## A mission's MES text as the program has it (its form feeds and '@' in place), "" when none.
+func message_ja(campaign: String, id: int, entry := 0) -> String:
 	if not _messages.has(campaign):
 		_messages[campaign] = _json("%s/%s/messages.json" % [ROOT, campaign])
 	var tables: Array = _messages[campaign].get("mes", [])
-	var ja := ""
-	if entry < tables.size() and id < tables[entry].size():
-		ja = tables[entry][id]
+	return tables[entry][id] if entry < tables.size() and id < tables[entry].size() else ""
+
+
+## A base-screen message as written (translated), its format codes unexpanded.
+func base_raw(campaign: String, id: int, entry := 0) -> String:
+	var ja := message_ja(campaign, id, entry)
 	if ja == "":
 		return ""
 	var t := _translated("mes", "%s.%d.%X" % [campaign, entry, id])

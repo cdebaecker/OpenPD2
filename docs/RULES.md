@@ -3710,6 +3710,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P22 | the strike fire (TACTICS ovseg 22 0x2D9 via 0x2266) | a type‑5 strike at a unit destroyed since its order aims at (−1, −1): the occupancy (10B2:49) and the F mine bits read before their blocks | R (a support order's target destroyed before the strike, side 3's turn) | the hex taken as empty (no hit, no mine) |
 | P23 | part 1's 1‑2, the artillery lent (TACTICS1 ovseg 24 0xB59) | the list of four groups is cleared one word past its end, four times: the empty entries hold what the stack held, each takes two turns off and marks a byte 35 times as far (emulated with known words there) | R (fewer than four groups lent) | the eight turns (what lies there, return segments and registers, is not −1), no stray mark |
 | P24 | part 1's 1‑3, the column's places at the start (TACTICS1 ovseg 25 0x2717) | the road has 15 columns, 15 − (+0x1C / 10); a group waiting at (9, 5) with +0x1C 0–9 (or 160 and up, which the data never gives) reads a stack byte past the "taken" list, then hexes past the file | R (a squad still landing while the column waits at (9, 5)) | as a column already taken: its units at (69, 13) |
+| P25 | the plan editor's leaving in 1‑1 and 1‑3 (BRIEFING 3D5:537, 45B:3A9) | a pilot the group's drop does not find (a unit below 28 with another's crew) is met again for ever | U (in play the units below 27 carry their own crew) | the pilot stays, the scan goes on |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4237,6 +4238,25 @@ emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`
 - **Kept:** the grade counts groups 33–40 twice; the turned‑back flag is +0x42 + 2 g, so for groups 32
   and up it reads other flags; a group turned back keeps its old +0x1A (0x17C2 writes +0x19 twice).
 
+**Part 1, mission 4** (インセクト・ネット, Insect Net; TACTICS1 ovseg 26; `verify_pc98_p12.py p1m4`, notes/p1m4-reading.md)
+
+- *Start.* The crews lent to the encirclement (status 0, +4 = 0xF; n of them) are the squad "Sugar": machines
+  copied from units 253 (the first) and 254, twelve in group 6, the rest in 8, in shuttles 30 and 31 (from
+  six) and 32 (from twelve). Each unit of groups 23–40 starts with n × n + random(10) condition less, 25 at most.
+- *Computer's turn.* The turn counter and the flight turn; the helicopters (machines 0x1D, 0x1E) get their arms
+  again, first and third launchers empty (one round after the player's turn, the third's one time in two). The first
+  enemy of a group on the north bank (x ≥ 55, y 34–46) sets a charge on the first bridge, then the second: it goes
+  off in the fourth computer's turn, that one counted, hex by hex; reported once if the player has no charge there.
+- *After the player's turn.* The enemy's orders go 0 → 1 (x ≤ 18, y 28–32) → 2 (x 16–25, y 36–42) → 3, or 4 for groups 23–25
+  (x 39–44, y 34–40). Past that bend, or ten turns after the start, Sugar calls and its shuttles leave
+  for the drop point. An enemy at x ≥ 69 − (y & 1) or y ≥ 69 is through (group 41, then 42; counted to 20).
+- *Ends.* More than ten through: 0x82. Nobody left in groups 22–39: 0x80. No unit of status 0 or 1 in play: 0x83 when those
+  left and those through are ten at most, else 0x82; Sugar, on its last leg, turns back.
+- *The command* (0 AP): how many are through. *Charge places*: the two bridges' seven hexes each (sites 7, 8).
+- *Kept slips.* The enemies left are counted over groups 22–39, not 23–40: a player's escort group 22 holds the end
+  back, group 40 does not. In the computer's turn the first launcher's arms go by the fourth launcher, after the
+  player's by the fourth pocket's round.
+
 **Part 2, mission 1** (TACTICS2 ovseg 23; `rules.p2m1_*`, `core/adv_part2.gd`; emulated 3,900 cases,
 `verify_pc98_p12.py p2m1`; read in `notes/p2m1-reading.md`):
 - **The convoy.** Twenty trailers (units 40–59) and four escorts go to the ship (unit 67). The start puts
@@ -4498,6 +4518,31 @@ button never asks.
 
 - *Kept slip.* Page D's heading is 敵兵力 ("enemy forces"), the same as page C's, in all
   three missions; the 味方兵力 ("friendly forces") string in the data is never used.
+
+**Parts 1 and 2** (`BRIEFING.EXE`, `BRIEF2.EXE`; notes/brief12-hooks.md) have the same tables, with
+hooks that do more (`rules.brief_start_hook_pc98`, `sortie_hook_pc98`, `plan_orders_hook_pc98`,
+`PLAN_PAGES_PC98`; emulated by `verify_pc98_brief12.py`, 900 cases a suite and part, all 52 pages):
+
+- **The start hook** sets the arms stock each time BRIEFn starts or comes back to its plan screen. "Held" is
+  the stock plus what the crews 0–63 who are there carry, 255 at most. Part 1: launcher 0x15 and round
+  0x5E are out of reach but in 1‑4 and 1‑5 (launcher 0x15 brought up to 20 held, one launcher 0x11 for
+  who has none) and in 1‑7 with the block's +0x4C 0; round 0x4A: five in 1‑1, none after. Machines 4 and
+  6 and launchers 0x11 and 0x4B are kept to one: with more held, the stock becomes 1 when nobody carries
+  any, else 0 (1‑3: always 0, launcher 0x4B 1). 1‑7 also takes two launchers 0 from the stock. Part 2: launcher
+  0x15 to 6 held, rounds 0x5E and 0 to 24, round 0xA to 6, more cut and less filled; before that 2‑1 gives
+  a stock of arms to a player with exactly one machine 6, 2‑2 takes every round 0xC away, 2‑3 fills it to 15.
+- **The start check**: 1‑1 a squad in vehicles among the groups 0, 2 and 4 (not all empty or on foot,
+  type 7x); 1‑3 a rescue group (type 6x); 1‑7 the three groups with six members or more, and five TX48
+  (round 0xC) in the first six pockets of group 0's; 2‑4 and 2‑5 a machine 7 or 0xC in the groups 12–14;
+  2‑6 16 ground crews at most in the groups 0, 2 and 4. The others accept.
+- **The orders** (leaving the plan editor), 1‑1 and 1‑3: the pilots of the groups 0, 2 and 4 on foot go back
+  to the pool, and the group's +3 bit 0 is cleared (set for the others). Nothing is asked anywhere.
+- **The pages** also outline a cell of the plan grid (white and black by turns) and draw routes on the grid; page D
+  has its own heading. 1‑4's first page counts the crews of status 0 with +4 not 0 and names the first.
+- 2‑7 has no briefing: BRIEF2 exits 0x80 at once, so CONTROL goes on to TACTICS2.
+- *Kept slips.* Launcher 0x11's count is compared with machine 6's stock, not its own. When a pilot is taken out by
+  the orders, +0 bit 2 is cleared on the member that moves into the slot (none: group 0's name), and the scan goes on
+  from slot 1. 1‑1's first map asks for a box of fill 4, which the drawing routine refuses: nothing blinks.
 
 **The sortie start** (615:15F7 after "start the operation?"; `rules.sortie_start_pc98`,
 emulated 2860 cases, `verify_pc98_brief3.py start`, the player's group drop 1729:2BA real) is

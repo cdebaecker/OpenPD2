@@ -82,18 +82,58 @@ static func _members(w: Pd2World, g: int) -> Array:
 
 # --- the start button ------------------------------------------------------------
 
-## BRIEF3's per-mission start check (table DS:0xCC; rules.sortie_hook_pc98): missions 1-2
-## accept, mission 3 wants two members or more in group 0, else message 0x129 and 0.
+## BRIEFn's per-mission start check (rules.sortie_hook_pc98; the part w.adv_part): 1, or a
+## message and 0. Part 3: 3-3 two members or more in group 0. Part 1: 1-1 the groups 0, 2 and
+## 4 not all empty or on foot (type 7x), 1-3 a rescue group (6x), 1-7 the three groups with six
+## members or more and five rounds 0xC in group 0's first six pockets. Part 2: 2-4 and 2-5 a
+## machine 7 or 0xC in the groups 12-14, 2-6 16 ground crews at most.
 static func sortie_hook(w: Pd2World, log: Array, mission: int) -> int:
-	if mission == 3:
-		if Flight.gb(w, 0, 5) < 2:
-			_dialog(log, 0x129, [])
-			return 0
-		return 1
-	if mission == 1 or mission == 2:
-		return 1
-	w.fault = "sortie_hook_pc98: mission %d" % mission
-	return 0
+	var part := w.adv_part
+	if mission < 1 or mission > int({1: 7, 2: 6, 3: 3}.get(part, 0)):
+		w.fault = "sortie_hook_pc98: mission %d-%d" % [part, mission]
+		return 0
+	var n := func(g: int) -> int: return Flight.gb(w, g, 5)
+	var kind := func(g: int) -> int: return Flight.gb(w, g, 0x21) & 0xF0
+	var bad := []
+	match part * 10 + mission:
+		33:
+			if n.call(0) < 2:
+				bad.append(0x129)
+		11:
+			if [0, 2, 4].all(func(g): return kind.call(g) == 0x70 or n.call(g) == 0):
+				bad.append(0x14C)
+		13:
+			if not range(23).any(func(g): return kind.call(g) == 0x60 and n.call(g) != 0):
+				bad.append(0x138)
+		17:
+			if [0, 2, 4].any(func(g): return n.call(g) == 0):
+				bad.append(0x14C)
+			if [0, 2, 4].any(func(g): return n.call(g) > 0 and n.call(g) < 6):
+				bad.append(0x14D)
+			var tx := 0
+			for u in _members(w, 0):
+				for p in 6:
+					tx += int(w.mem8(UNITS + 55 * u + 0x1B + 2 * p) == 0xC)
+			if tx <= 4:
+				bad.append(0x14E)
+		24, 25:
+			var seen := false
+			for g in [0xC, 0xD, 0xE]:
+				if n.call(g):
+					for u in _members(w, g):
+						seen = seen or w.mem8(UNITS + 55 * u + 0xC) in [7, 0xC]
+			if not seen:
+				bad.append(0x139 if mission == 4 else 0x136)
+		26:
+			var ground := 0
+			for g in [0, 2, 4]:
+				for u in _members(w, g):
+					ground += int(w.mem8(CREWS + 16 * Flight.s8(w.mem8(UNITS + 55 * u + 0xB)) + 3) == 0)
+			if ground >= 0x11:
+				bad.append(0x12F)
+	for msg in bad:
+		_dialog(log, msg, [])
+	return int(bad.is_empty())
 
 
 ## The start check's dialog as the screen's log records it: the text, the formatter's
@@ -1055,21 +1095,152 @@ static func plan_list(w: Pd2World, mes: Dictionary, names: Array, signs: Array, 
 	return out
 
 
-## Part 3's plan pages (rules.PLAN_PAGES_PC98, emulated in verify_pc98_brief3 pages): by
-## mission, pages A-D, the drawing in order.
+## BRIEFn's plan pages (rules.PLAN_PAGES_PC98, emulated in verify_pc98_brief3 and
+## verify_pc98_brief12 pages): by part x 10 + mission, pages A-D, the drawing in order.
 const _P3M1_LINES := [[0x38, 0x46, 0x02, 0x5C], [0x14, 0x56, 0x24, 0x02], [0x3A, 0x38, 0x30, 0x02],
 	[0x4C, 0x38, 0x76, 0x02], [0x4C, 0x42, 0x8C, 0x08], [0x4C, 0x48, 0x8C, 0x1E],
 	[0x4C, 0x50, 0x8C, 0x86], [0x42, 0x52, 0x34, 0x8C], [0x38, 0x50, 0x02, 0x74]]
 const _P3M2_POINTS := [[0x28, 0x11], [0x3A, 0x12], [0x3A, 0x1C]]
 const PAGES := {
-	1: [
+	11: [
+		[["title", "状況"], ["text", 0x121], ["text", 0x122]],
+		[["title", "目的"], ["text", 0x12A], ["frame", 4, 4], ["text", 0x135], ["map"], ["area", 0xD, 0x15, 0x2F, 0x32,
+		7, 4], ["text", 0x12C], ["map_close"], ["text", 0x12D], ["frame", 7, 8], ["text", 0x12E], ["grid"], ["lines",
+		[[0x70, 0x88, 0xB8, 0xE9]], 4, 4, 0xF, 0], ["text", 0x12F], ["map_close"], ["text", 0x130], ["text", 0x131],
+		["map", 1], ["points", [[0x44, 0x44]]], ["text", 0x132], ["text", 0x133], ["points", [[0x13, 0x1E]]], ["text",
+		0x134], ["map_close"]],
+		[["title", "敵兵力"], ["text", 0x127], ["text", 0x128], ["text", 0x129]],
+		[["title", "味方兵力"], ["text", 0x123], ["text", 0x124], ["text", 0x125], ["text", 0x126]],
+	],
+	12: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x122], ["text", 0x123], ["text", 0x124]],
+		[["title", "敵兵力"], ["text", 0x125], ["text", 0x126]],
+		[["title", "味方兵力"], ["text", 0x127]],
+	],
+	13: [
+		[["title", "状況"], ["text", 0x121], ["text", 0x122], ["text", 0x123]],
+		[["title", "目的"], ["text", 0x124], ["text", 0x125], ["map"], ["points", [[2, 0x30], [6, 0x2E], [0xA, 0x2C],
+		[0xE, 0x2A], [0x12, 0x2A], [0x16, 0x2A], [0x1A, 0x28], [0x1E, 0x26], [0x1F, 0x22], [0x21, 0x1E], [0x23, 0x1A],
+		[0x27, 0x19], [0x29, 0x15], [0x2B, 0x11], [0x2F, 0x11], [0x31, 0xD], [0x35, 0xD], [0x39, 0xB], [0x3D, 9],
+		[0x41, 9], [0x45, 9]]], ["text", 0x126], ["text", 0x127], ["text", 0x128], ["points", [[0x16, 0x2B], [0x29,
+		0x19], [0x38, 0xD]]], ["text", 0x129], ["text", 0x12A], ["text", 0x12B], ["text", 0x12C], ["text", 0x12D],
+		["map_close"], ["text", 0x12E]],
+		[["title", "敵兵力"], ["text", 0x12F]],
+		[["title", "味方兵力"], ["text", 0x130], ["text", 0x131], ["text", 0x132]],
+	],
+	14: [
+		[["title", "状況"], ["news"], ["text", 0x127]],
+		[["title", "目的"], ["text", 0x128], ["text", 0x129]],
+		[["title", "敵兵力"], ["text", 0x12A], ["text", 0x12C]],
+		[["title", "味方兵力"], ["text", 0x12B]],
+	],
+	15: [
+		[["title", "状況"], ["text", 0x122], ["text", 0x123], ["grid"], ["lines", [[0x102, 0xFE, 0x8A, 0xFE]], 4, 4, 7,
+		0], ["text", 0x12D], ["text", 0x124], ["map_close"]],
+		[["title", "目的"], ["text", 0x127], ["text", 0x128], ["map"], ["area", 0x44, 0x13, 0x46, 0x14, 3, 2], ["lines",
+		[[0x138, 0x76, 0xFA, 0x76]], 4, 4, 3, 4], ["text", 0x129], ["area", 0x23, 0x13, 0x24, 0x14, 3, 2], ["text",
+		0x12A], ["area", 0x23, 0x13, 0x24, 0x14, 3, 2], ["map_close"], ["text", 0x12B]],
+		[["title", "敵兵力"], ["text", 0x125]],
+		[["title", "味方兵力"], ["text", 0x126]],
+	],
+	16: [
+		[["title", "状況"], ["text", 0x124], ["text", 0x125]],
+		[["title", "目的"], ["text", 0x12A]],
+		[["title", "敵兵力"], ["text", 0x126], ["text", 0x127], ["text", 0x128]],
+		[["title", "味方兵力"], ["text", 0x129]],
+	],
+	17: [
+		[["title", "状況"], ["text", 0x121], ["text", 0x122], ["text", 0x123]],
+		[["title", "目的"], ["text", 0x12E], ["cell", 7, 0xA, 4, 2], ["text", 0x132], ["cell", 9, 0xE, 7, 1], ["text",
+		0x133], ["cell", 9, 0xC, 7, 1], ["text", 0x134], ["text", 0x135], ["text", 0x12F], ["map"], ["area", 0x21,
+		0x16, 0x25, 0x17, 3, 2], ["map_close"], ["text", 0x130], ["text", 0x131]],
+		[["title", "敵兵力"], ["text", 0x124], ["text", 0x129], ["text", 0x12A], ["text", 0x12B], ["text", 0x12C]],
+		[["title", "味方兵力"], ["text", 0x12D]],
+	],
+	21: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x125], ["text", 0x126], ["text", 0x127], ["text", 0x128], ["text", 0x129],
+		["grid"], ["lines", [[8, 0x9C, 0x28, 0x70], [0x28, 0x70, 0x52, 0x7E], [0x52, 0x7E, 0x56, 0x83]], 4, 4, 0xF,
+		0], ["text", 0x12A], ["lines", [[0x54, 0x86, 0xF3, 0xF2], [0x54, 0x86, 0x56, 0xBE], [0x56, 0xBE, 0xD8, 0x133],
+		[0xD8, 0x133, 0xF4, 0x110]], 4, 4, 0xF, 0], ["text", 0x12B], ["frame", 0xA, 8], ["map_close"], ["map"],
+		["text", 0x12C], ["text", 0x12D], ["text", 0x12E], ["points", [[0x11, 0x12]]], ["text", 0x12F], ["points",
+		[[6, 0x1E], [0xD, 0x1E], [6, 0x22], [0xD, 0x22]]], ["text", 0x138], ["lines", [[0xD1, 0x71, 0xD5, 0x7F],
+		[0xCE, 0x88, 0xD5, 0x7F], [0xD5, 0x7F, 0xE7, 0x7F], [0xE7, 0x7F, 0xEE, 0x8B], [0xEE, 0x8B, 0x131, 0x8E],
+		[0x131, 0x8E, 0x13E, 0xA1]], 4, 4, 0xF, 0], ["text", 0x139], ["map_close"], ["grid"], ["text", 0x130],
+		["lines", [[0xD2, 0x20, 0x8F, 0x7E], [0x8F, 0x7E, 0x6D, 0x8B], [0x8F, 0x7E, 0x6C, 0xA1], [0x6C, 0xA1, 0x66,
+		0x98], [0x8F, 0x7E, 0x6C, 0xA1], [0x6C, 0xA1, 0x66, 0x98], [0x66, 0x98, 0x49, 0x9A], [0x49, 0x9A, 0x4E,
+		0x90]], 4, 4, 0xF, 0], ["text", 0x131], ["map_close"], ["map"], ["text", 0x132], ["points", [[0x45, 0x25],
+		[0x31, 0x44], [3, 0x2E]]], ["text", 0x133], ["area", 1, 0x14, 2, 0x46, 0xF, 2], ["text", 0x134], ["points",
+		[[0x30, 0x1E], [0x33, 0x1E], [0x36, 0x1E], [0x39, 0x1E]]], ["map_close"], ["text", 0x135], ["text", 0x136],
+		["text", 0x137]],
+		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123]],
+		[["title", "味方兵力"], ["text", 0x124]],
+	],
+	22: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x124], ["text", 0x125], ["text", 0x126], ["text", 0x127], ["frame", 4, 0xB],
+		["frame", 5, 2], ["frame", 0xC, 5], ["text", 0x128], ["frame", 4, 0xB], ["frame", 5, 2], ["frame", 0xC, 5],
+		["text", 0x129], ["frame", 4, 0xB], ["text", 0x12A], ["frame", 7, 7], ["text", 0x12B], ["map"], ["area", 0x19,
+		0xC, 0x26, 0x10, 0xF, 1], ["text", 0x12C], ["points", [[0xC, 0xE], [0x35, 0xD], [0x3B, 0xE], [0x40, 0xE]]],
+		["text", 0x12D], ["area", 0x19, 0xC, 0x26, 0x10, 0xF, 1], ["text", 0x12E], ["text", 0x12F], ["map_close"],
+		["text", 0x130]],
+		[["title", "敵兵力"], ["text", 0x122]],
+		[["title", "味方兵力"], ["text", 0x123]],
+	],
+	23: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x125], ["text", 0x126], ["text", 0x127], ["text", 0x128], ["map"], ["text",
+		0x129], ["text", 0x12A], ["text", 0x12B], ["text", 0x12C], ["text", 0x12D], ["text", 0x12E], ["points",
+		[[0x17, 0x19], [0x1D, 0x15], [0x26, 0x17], [0x2D, 0x17], [0x35, 0x17], [0x26, 0x21], [0x35, 0x21], [0x20,
+		0x29], [0x15, 0x31], [0x20, 0x2F]]], ["text", 0x12F], ["map_close"]],
+		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123]],
+		[["title", "味方兵力"], ["text", 0x124]],
+	],
+	24: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x125], ["target"], ["text", 0x126], ["text", 0x127], ["text", 0x128],
+		["text", 0x129], ["text", 0x12A], ["grid"], ["lines", [[0xF1, 0x130, 0xF2, 0x10E], [0xF2, 0x10E, 0xC7, 0xDE],
+		[0xF1, 0x130, 0x12E, 0x160], [0x12E, 0x160, 0x169, 0x15A], [0x12E, 0x160, 0x12F, 0x181]], 4, 4, 0xF, 0],
+		["text", 0x12B], ["text", 0x12C], ["text", 0x12D], ["map_close"], ["frame", 1, 1], ["text", 0x12E], ["frame",
+		5, 5], ["text", 0x12F], ["frame", 4, 2], ["text", 0x130], ["grid"], ["lines", [[0x125, 0x20, 0x117, 0x40],
+		[0x117, 0x40, 0x125, 0x93], [0x125, 0x93, 0x122, 0x9C], [0x122, 0x9C, 0xDE, 0xBA], [0xDE, 0xBA, 0x8B, 0x9B],
+		[0x16D, 0x104, 0x10F, 0x10F], [0x10F, 0x10F, 0xA2, 0xBA], [0xA2, 0xBA, 0x8B, 0x9B], [0xF7, 0x181, 0xE3,
+		0x158], [0xE3, 0x158, 0xE8, 0x12F], [0xE8, 0x12F, 0xDC, 0x115], [0xDC, 0x115, 0xB5, 0x102], [0xB5, 0x102,
+		0x9C, 0xBA], [0x9C, 0xBA, 0x8B, 0x9B], [0x8B, 0x9B, 0x73, 0x5A]], 4, 4, 0xF, 0], ["text", 0x131], ["frame", 6,
+		6], ["text", 0x132], ["text", 0x133], ["map_close"], ["map"], ["text", 0x134], ["points", [[0x30, 8], [0x35,
+		0x24], [0x3A, 0x3C]]], ["text", 0x135], ["points", [[2, 0x17], [5, 0x24], [5, 0x30], [5, 0x3A], [0x22, 0x13],
+		[0x16, 0x3F], [0x25, 0x3F]]], ["text", 0x136], ["points", [[0x2C, 0x18], [0x2C, 0x20], [0x32, 0x40]]],
+		["text", 0x137], ["text", 0x138], ["map_close"]],
+		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123]],
+		[["title", "味方兵力"], ["text", 0x124]],
+	],
+	25: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x128], ["text", 0x129], ["text", 0x12A], ["text", 0x12B], ["text", 0x12C],
+		["text", 0x12D], ["map"], ["text", 0x12E], ["points", [[1, 0x41]]], ["text", 0x12F], ["points", [[0x45,
+		0xB]]], ["text", 0x130], ["text", 0x131], ["points", [[0x3B, 0x13], [9, 0x3B]]], ["text", 0x132], ["text",
+		0x133], ["text", 0x134], ["map_close"], ["frame", 8, 7], ["frame", 0xD, 1], ["text", 0x135]],
+		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123], ["text", 0x124]],
+		[["title", "味方兵力"], ["text", 0x125], ["text", 0x126], ["text", 0x127]],
+	],
+	26: [
+		[["title", "状況"], ["text", 0x121]],
+		[["title", "目的"], ["text", 0x124], ["text", 0x125], ["text", 0x126], ["text", 0x127], ["text", 0x128],
+		["text", 0x129], ["frame", 9, 3], ["frame", 6, 4], ["frame", 0xA, 5], ["frame", 8, 7], ["frame", 8, 8],
+		["frame", 5, 0xB], ["text", 0x12A], ["target"], ["text", 0x12B], ["map"], ["text", 0x12C],
+		["map_close"]],
+		[["title", "敵兵力"], ["text", 0x122]],
+		[["title", "味方兵力"], ["text", 0x123], ["text", 0x12D], ["text", 0x12E]],
+	],
+	31: [
 		[["title", "状況"], ["text", 0x121]],
 		[["title", "目的"], ["text", 0x128], ["text", 0x129]],
 		[["title", "敵兵力"], ["text", 0x122], ["text", 0x123], ["map"], ["area", 0x1C, 0x1C, 0x27, 0x2A, 0xC, 2],
 			["text", 0x124], ["lines", _P3M1_LINES], ["text", 0x125], ["map_close"], ["text", 0x126]],
 		[["title", "敵兵力"], ["text", 0x127]],
 	],
-	2: [
+	32: [
 		[["title", "状況"], ["text", 0x120], ["text", 0x121]],
 		[["title", "目的"], ["text", 0x12A], ["text", 0x12B], ["map"], ["area", 0x1A, 2, 0x25, 0xD, 7, 2],
 			["area", 0x24, 0x16, 0x33, 0x25, 7, 2], ["text", 0x12C], ["text", 0x12D], ["text", 0x12E],
@@ -1079,7 +1250,7 @@ const PAGES := {
 			["cell", 6, 9, 7, 1], ["text", 0x127], ["cell", 6, 0xA, 7, 1], ["text", 0x128]],
 		[["title", "敵兵力"], ["text", 0x129]],
 	],
-	3: [
+	33: [
 		[["title", "状況"], ["text", 0x121], ["text", 0x122]],
 		[["title", "目的"], ["text", 0x125], ["map"], ["points", [[0x43, 0x3C], [0xA, 0x41]]],
 			["text", 0x126], ["text", 0x127],
@@ -1097,14 +1268,21 @@ const PAGES := {
 ## ["wait"] a '@' in a text, ["points", pairs], ["area", x1, y1, x2, y2, colour, fill],
 ## ["cell", col, row, colour, mode]; null the end)}]. "map_close" puts back what the map's
 ## window saved (the map and its dots are gone). ats: {MES id: its '@' count}.
+## Parts 1 and 2: a "dots" view also has its size, colour and op, ["frame", col, row] is a
+## wait; `news`: the text of 1-4's "news" (plan_news), `target`: the cell of "target".
 ## friends: page D headed 味方兵力 ("friendly forces", D3 of "Fix bugs"): the program has the
 ## word, never used, and heads both C and D with 敵兵力 ("enemy forces").
-static func page_steps(mission: int, page: int, ats := {}, friends := false) -> Array:
+static func page_steps(part: int, mission: int, page: int, ats := {}, friends := false,
+		news := 0x124, target := [0, 0]) -> Array:
 	var steps := []
 	var title := ""
 	var texts := []
 	var views := []
-	for it in PAGES.get(mission, [[], [], [], []])[page]:
+	for it in PAGES.get(part * 10 + mission, [[], [], [], []])[page]:
+		if it[0] == "news":
+			it = ["text", news]
+		elif it[0] == "target":
+			it = ["frame"] + target
 		match str(it[0]):
 			"title":
 				title = "味方兵力" if friends and page == 3 else it[1]
@@ -1113,11 +1291,18 @@ static func page_steps(mission: int, page: int, ats := {}, friends := false) -> 
 					steps.append({"title": title, "texts": texts + [[it[1], j]], "views": views, "blink": ["wait"]})
 				texts = texts + [[it[1], -1]]
 			"map":
-				views = views + [["map"]]
+				views = views + [it]
+			"grid":
+				pass
 			"map_close":
 				views = []
 			"lines":
 				var dots := []
+				if it.size() > 2:                  # (parts 1 and 2: screen positions)
+					for l in it[1]:
+						dots += dotted_line(l[0], l[1], l[2], l[3], it[2], it[3])
+					views = views + [["dots", dots, it[3], it[4], it[5]]]
+					continue
 				for l in it[1]:
 					dots += dotted_line(l[0] + 0xB0, l[1] + 0x50, l[2] + 0xB0, l[3] + 0x50, 2, 2)
 				views = views + [["dots", dots]]
@@ -1125,6 +1310,19 @@ static func page_steps(mission: int, page: int, ats := {}, friends := false) -> 
 				steps.append({"title": title, "texts": texts, "views": views, "blink": it})
 	steps.append({"title": title, "texts": texts, "views": views, "blink": null})
 	return steps
+
+
+## 1-4's page A (rules.plan_news_pc98): its first text by how many crews have +2 0 and +4 not
+## 0: [MES id, the first of them or -1, their count].
+static func plan_news(w: Pd2World) -> Array:
+	var who := -1
+	var n := 0
+	for c in 64:
+		if w.mem8(CREWS + 16 * c + 2) == 0 and w.mem8(CREWS + 16 * c + 4) != 0:
+			n += 1
+			if who < 0:
+				who = c
+	return [0x124 if n == 0 else 0x125 if n == 1 else 0x126, who, n]
 
 
 # --- the plan editor (474:163) ---------------------------------------------------------
@@ -1298,9 +1496,42 @@ static func _pick(hooks: EditorHooks, log: Array, kind: String, n: int) -> int:
 	return hooks.pick(kind, n)
 
 
+## BRIEFn's orders hook, run when the plan editor is left (rules.plan_orders_hook_pc98): -1.
+## 1-1 and 1-3 go over the groups 0, 2 and 4: on foot (type 7x) +3 bit 0 is cleared and the
+## pilots go back to the pool, else it is set. Kept: +0 bit 2 is cleared on the member that
+## takes the pilot's slot (none: group 0's name, +0) and the scan goes on from slot 1.
+static func orders_hook(w: Pd2World, mission: int) -> int:
+	if w.adv_part == 1 and mission in [1, 3]:
+		for g in [0, 2, 4]:
+			var a: int = Flight.GROUPS + 35 * g
+			if w.mem8(a + 0x21) & 0xF0 != 0x70:
+				w.mem_write(a + 3, w.mem8(a + 3) | 1)
+				continue
+			w.mem_write(a + 3, w.mem8(a + 3) & 0xFE)
+			if w.mem8(a + 5) == 0:
+				continue
+			var i := 0
+			while i < 16:
+				var u := w.mem8(a + 6 + i)
+				if u != 0xFF and w.mem8(CREWS + 16 * u + 3) == 1:
+					var lost := Action.group_drop_player_pc98(w, g, u)
+					var v := w.mem8(a + 6 + i)
+					var b: int = Flight.GROUPS if v == 0xFF else UNITS + 55 * v
+					w.mem_write(b, w.mem8(b) & 0xFB)
+					if lost and i:
+						if not w.safe_hit("P25", "orders hook: a pilot the group does not have (endless)"):
+							w.fault = "plan_orders_hook_pc98: endless"
+							return -1
+					else:
+						i = 0
+				i += 1
+	return -1
+
+
 ## BRIEF3's plan editor 474:163 (rules.plan_orders_pc98): group 0 shown, then each region
 ## (0 leave, 1 select, 2 name, 3 type, 4 time, 5 target / direction / site) until a leave.
-## `orders` is the mission's orders hook (-1 in part 3). Returns the log.
+## `orders` is the mission's orders hook's answer (-1 in every mission; orders_hook runs it).
+## Returns the log.
 static func plan_orders(w: Pd2World, hooks: EditorHooks, regions: Array, v: Dictionary, orders := -1) -> Array:
 	var log := []
 	var g := 0
@@ -2470,20 +2701,128 @@ static func mission_load(ds: PackedByteArray, chunk: Callable) -> bool:
 	return true
 
 
-## BRIEFn's entry (BRIEF3 36D:1; rules.brief3_entry_pc98): the mission's SCN_MIS record (0x224
-## B) to DS:0x6072, the init hook (entry 0, mission 0: "bad story level", the program ends;
-## missions 1-3: empty), then the record's tail into the block: +0x1C6 to DS:0x4874, 3 dwords
-## +0x1CA / +0x1D6 to 0x4878 / 0x4884, 8 dwords +0x1E2 / +0x202 to 0x4890 / 0x48B0, the word
-## +0x222 to DS:0x135. Returns 1, 0 for the bad story level, -1 for a mission past 3 (the
-## next table's pointers: not modelled).
-static func entry(ds: PackedByteArray, record: PackedByteArray) -> int:
+## BRIEF2's gifts at 2-1 (DS:0x82AC / 0x82B8 / 0x833C): [id, how many] machines, launchers, rounds
+const GIFTS := [
+	[[2, 2], [5, 1], [6, 5]],
+	[[4, 4], [5, 2], [6, 2], [7, 1], [8, 2], [9, 5], [10, 3], [11, 1], [12, 1], [13, 3], [15, 4], [32, 2],
+		[16, 1], [17, 5], [21, 3], [23, 4], [24, 3], [25, 3], [26, 3], [27, 2], [28, 4], [29, 2], [30, 1],
+		[31, 1], [75, 5], [41, 1], [42, 2], [43, 1], [44, 2], [46, 2], [47, 1], [48, 4], [50, 5]],
+	[[1, 9], [2, 3], [3, 3], [4, 0], [5, 1], [6, 10], [7, 4], [9, 4], [10, 3], [11, 4], [41, 18]]]
+const STOCK_DS := [0x138, 0x158, 0x1B8]        # machines, launchers, rounds
+
+
+## How many of a machine (kind 0), launcher (1) or round (2) the player has, 255 at most
+## (rules.brief_held_pc98): the stock and the units 0-63 whose crew is there (+2 0-2, +4 not
+## above the campaign's mission).
+static func held(ds: PackedByteArray, kind: int, id: int) -> int:
+	var n: int = ds[STOCK_DS[kind] + id]
+	var t := Flight.s16(_g16(ds, 0x4871))
+	for c in 64:
+		var a := 0x218 + 16 * c
+		var u := 0x777 + 55 * c
+		if ds[a + 4] > t or ds[a + 2] > 2:
+			continue
+		match kind:
+			0:
+				n += int(ds[u + 0xC] == id)
+			1:
+				for p in 6:
+					n += int(ds[u + 0xF + 2 * p] == id)
+			2:
+				for p in 12:
+					n += int(ds[u + 0x1B + 2 * p] == id)
+	return mini(n, 255)
+
+
+## BRIEFn's per-mission start hook (rules.brief_start_hook_pc98): the arms stock for the mission,
+## each time the entry runs. Returns the record bytes it sets (from which mission a launcher or
+## round is to be had): [kind, id, value] for patch_records. Part 3's are empty.
+static func start_hook(ds: PackedByteArray, part: int, mission: int) -> Array:
+	var ms: int = STOCK_DS[0]
+	var ls: int = STOCK_DS[1]
+	var rs: int = STOCK_DS[2]
+	if part == 1:
+		var gun := mission in [4, 5] or (mission == 7 and ds[0x482B] == 0)
+		var out := [[1, 0x15, 0 if gun else 0x1F], [2, 0x5E, 0 if gun else 0x1F], [2, 0x4A, 0 if mission == 1 else 0x1F]]
+		if not gun:
+			ds[ls + 0x15] = 0
+			ds[rs + 0x5E] = 0
+		ds[rs + 0x4A] = 5 if mission == 1 else 0
+		if mission == 3:
+			for x in [[0, 6, 0], [0, 4, 0], [1, 0x11, 0], [1, 0x4B, 1]]:
+				if held(ds, x[0], x[1]) > 1:
+					ds[STOCK_DS[x[0]] + x[1]] = x[2]
+			return out
+		if mission in [4, 5]:
+			var n := held(ds, 1, 0x15)
+			if n < 0x14:
+				ds[ls + 0x15] = (ds[ls + 0x15] + 0x14 - n) & 0xFF
+			if held(ds, 1, 0x11) == 0:
+				ds[ls + 0x11] = 1
+		# more than one held: one in stock when nobody carries any, else none. Kept: launcher
+		# 0x11's count is compared with machine 6's stock, not its own
+		for x in [[1, 0x11, ms + 6], [0, 6, ms + 6], [0, 4, ms + 4], [1, 0x4B, ls + 0x4B]]:
+			var n := held(ds, x[0], x[1])
+			if n > 1:
+				ds[STOCK_DS[x[0]] + x[1]] = int(n == ds[x[2]])
+		if mission == 7 and ds[ls] >= 2:
+			ds[ls] -= 2
+		return out
+	if part != 2:
+		return []
+	if mission == 1 and held(ds, 0, 6) == 1:
+		for k in 3:
+			for x in GIFTS[k]:
+				ds[STOCK_DS[k] + x[0]] = (ds[STOCK_DS[k] + x[0]] + x[1]) & 0xFF
+	elif mission == 2:
+		for k in 64:
+			var u := 0x777 + 55 * k
+			if ds[u + 0x36] == 0:
+				for p in 12:
+					if ds[u + 0x1B + 2 * p] == 0xC:
+						ds[u + 0x1B + 2 * p] = 0xFF
+		ds[rs + 0xC] = 0
+	elif mission == 3:
+		var n := held(ds, 2, 0xC)
+		if n < 0xF:
+			ds[rs + 0xC] = (ds[rs + 0xC] + 0xF - n) & 0xFF
+	for x in [[1, 0x15, 6], [2, 0x5E, 0x18], [2, 0, 0x18], [2, 0xA, 6]]:
+		var a: int = STOCK_DS[x[0]] + x[1]
+		var n := held(ds, x[0], x[1])
+		ds[a] = (ds[a] + x[2] - n) & 0xFF if n <= x[2] else maxi(ds[a] - (n - x[2]), 0)
+	return [[1, 0x15, 0], [2, 0x5E, 0], [2, 0, 0], [2, 0xA, 0]]
+
+
+## A start hook's record bytes into BRIEFn's own record set (launcher +0x10, round +0xA;
+## TACTICSn has its own set)
+static func patch_records(w: Pd2World, patches: Array) -> void:
+	for x in patches:
+		if x[0] == 1:
+			w.records[Pd2World.LAUN_BASE + 17 * x[1] + 0x10] = x[2]
+			w.pc98_raw[0][17 * x[1] + 0x10] = x[2]
+		else:
+			w.records[Pd2World.AMMO_BASE + Pd2World.AMMO * x[1] + 0xA] = x[2]
+			w.pc98_raw[1][11 * x[1] + 0xA] = x[2]
+
+
+## BRIEFn's entry (36D:1; rules.brief3_entry_pc98): the mission's SCN_MISn record (0x224
+## B) to DS:0x6072, the start hook (start_hook, its record bytes added to `patches`; mission
+## 0: "bad story level", the program ends), then the record's tail into the block: +0x1C6 to
+## DS:0x4874, 3 dwords +0x1CA / +0x1D6 to 0x4878 / 0x4884, 8 dwords +0x1E2 / +0x202 to 0x4890
+## / 0x48B0, the word +0x222 to DS:0x135. Returns 1, 0 for the bad story level, 2 for 2-7
+## (BRIEF2 exits 0x80 at once: TACTICS2 without a briefing), -1 for a mission past the
+## part's (the next table's pointers: not modelled).
+static func entry(ds: PackedByteArray, record: PackedByteArray, part := 3, patches := []) -> int:
 	var m := ds[0x121]
-	if m > 3:
+	if part == 2 and m == 7:
+		return 2
+	if m > int({1: 7, 2: 6, 3: 3}[part]):
 		return -1
 	for i in 0x224:
 		ds[0x6072 + i] = record[i] if i < record.size() else 0
 	if m == 0:
 		return 0
+	patches.append_array(start_hook(ds, part, m))
 	var r := 0x6072
 	var cp := func(dst: int, src: int, n: int) -> void:
 		for i in n:
@@ -2501,11 +2840,13 @@ static func entry(ds: PackedByteArray, record: PackedByteArray) -> int:
 
 ## BRIEFn's main loop going round (BRIEF3 1940:3FA, after the sortie screen's back): the
 ## entry 36D:1 again on the world's data segment fields (Brief3.entry: the record re-read, the
-## block's +0x95 .. +0xF4 and DS:0x135 from it). Returns entry's result.
+## stock hook again, the block's +0x95 .. +0xF4 and DS:0x135 from the record). Returns entry's result.
 static func reenter(w: Pd2World, record: PackedByteArray) -> int:
 	var ds := ds_image(w)
-	var r := entry(ds, record)
+	var patches := []
+	var r := entry(ds, record, w.adv_part, patches)
 	if r == 1:
+		patch_records(w, patches)
 		for f in DS_FIELDS:
 			w.set(f[0], ds.slice(f[1], f[1] + f[2]))
 		w.static_mem[0x506638] = ds.slice(0x11C, 0x138)

@@ -650,7 +650,7 @@ func _display() -> void:
 	r = both(d2)
 	check("D2", r[0], [9], r[1], [9, 4])
 	# D3: plan page D's heading
-	r = both(func(fix: bool): return [Brief3.page_steps(1, 2, {}, fix)[0].title, Brief3.page_steps(1, 3, {}, fix)[0].title])
+	r = both(func(fix: bool): return [Brief3.page_steps(3, 1, 2, {}, fix)[0].title, Brief3.page_steps(3, 1, 3, {}, fix)[0].title])
 	check("D3", r[0], ["敵兵力", "敵兵力"], r[1], ["敵兵力", "味方兵力"])
 	# D4: the area map: four own groups of type 0 beside four enemy groups of type 2
 	var d4 := func(fix: bool) -> Array:

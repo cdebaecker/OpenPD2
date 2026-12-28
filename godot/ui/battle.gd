@@ -553,29 +553,52 @@ func _adv_page_view() -> void:
 	## mmapq picture DS:0x121 - 1 at (0xB0, 0x50)) with its dots, the blink waiting
 	var m := w.mem8(0x50663D)
 	var ats := {}
-	for it in Brief3.PAGES.get(m, [[], [], [], []])[plan_st.k]:
-		if it[0] == "text":
-			ats[int(it[1])] = GameData.base_raw(campaign, int(it[1]), mission_index).count("@")
-	var steps := Brief3.page_steps(m, plan_st.k, ats, w.fix_bugs)
+	var part := w.adv_part
+	var news := Brief3.plan_news(w)
+	for it in Brief3.PAGES.get(part * 10 + m, [[], [], [], []])[plan_st.k]:
+		if it[0] == "text" or it[0] == "news":
+			var id := int(it[1]) if it[0] == "text" else int(news[0])
+			ats[id] = GameData.base_raw(campaign, id, mission_index).count("@")
+	var steps := Brief3.page_steps(part, m, plan_st.k, ats, w.fix_bugs, news[0],
+			[w.ds16(0x50AD95), w.ds16(0x50AD97)])
 	var st: Dictionary = steps[mini(plan_st.j, steps.size() - 1)]
 	plan_view.page_title = _adv_heading(str(st.title))
-	plan_view.lines = st.texts.map(func(t): return _adv_page_text(int(t[0]), int(t[1])))
+	# (a form feed in the program's text clears the window: what came before it is gone)
+	var from := 0
+	for i in st.texts.size():
+		if _adv_page_clears(int(st.texts[i][0]), int(st.texts[i][1])):
+			from = i
+	plan_view.lines = st.texts.slice(from).map(func(t): return _adv_page_text(int(t[0]), int(t[1]), news))
 	var views := []
 	for v in st.views:
 		if v[0] == "map":
-			views += [["win", 0xA8, 0x48, 0x12, 9, 16], ["pic", "mmap", m - 1, 0xB0, 0x50]]
+			views += [["win", 0xA8, 0x48, 0x12, 9, 16], ["pic", "mmap", v[1] if v.size() > 1 else m - 1, 0xB0, 0x50]]
 		else:
 			views.append(v)
 	plan_view.views = views
 	plan_view.blink = st.blink
 
 
-func _adv_page_text(id: int, cut: int) -> String:
-	## a page's MES text, whole (cut -1) or up to its cut-th '@' (where 1245:3 waits)
+func _adv_page_clears(id: int, cut: int) -> bool:
+	## the program's own text, up to where it is printed, has a form feed: 1245:3 clears the window
+	var raw := GameData.message_ja(campaign, id, mission_index)
+	if cut >= 0:
+		raw = "@".join(raw.split("@").slice(0, cut + 1))
+	return raw.contains(char(12))
+
+
+func _adv_page_text(id: int, cut: int, news := []) -> String:
+	## a page's MES text, whole (cut -1) or up to its cut-th '@' (where 1245:3 waits); news:
+	## 1-4's (Brief3.plan_news): its text's names and count
 	var raw := GameData.base_raw(campaign, id, mission_index)
 	if cut >= 0:
 		raw = "@".join(raw.split("@").slice(0, cut + 1))
-	return GameData.format_text(raw, []).replace("@", "").strip_edges()
+	var args := []
+	if news.size() > 1 and news[1] >= 0 and id == news[0]:
+		var names: Array = GameData.tables(campaign).get("crew_names", [])
+		var i := Flight.s8(w.mem8(Brief3.CREWS + 16 * news[1]))
+		args = (names[i] if i >= 0 and i < names.size() else ["", ""]) + [news[2]]
+	return GameData.format_text(raw, args).replace(char(12), "").replace("@", "").strip_edges()
 
 
 func _adv_show(g: int) -> void:
@@ -621,8 +644,9 @@ func _adv_clock(t: int) -> String:
 
 
 func _adv_plan_leave() -> void:
-	## 474:163's leave (part 3's orders hooks are all -1): the frame taken away, the group drawn
-	## last forgotten, plan_gc.gcp put back; 474:8 shows page A
+	## 474:163's leave: the mission's orders hook (Brief3.orders_hook: it asks nothing), the
+	## frame taken away, the group drawn last forgotten, plan_gc.gcp put back; 474:8 shows page A
+	Brief3.orders_hook(w, w.mem8(0x50663D))
 	plan_st.adv.marker = null
 	plan_st.adv.last = -1
 	plan_st.mode = "page"
@@ -867,7 +891,7 @@ func _adv_battle_start() -> int:
 	hk.w = tw
 	hk.rng = trng
 	tw.adv_part = int(campaign.trim_prefix("adv"))
-	hk.m = m if m <= {"adv1": 3, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
+	hk.m = m if m <= {"adv1": 4, "adv2": 3, "adv3": 3}[campaign] else 0     # (the missions ported)
 	if hk.m == 1 and tw.adv_part == 1:
 		for n in 2:                               # (1-1's script loads mission 2's map and its own)
 			var md := GameData.mission(campaign, n)
@@ -2330,7 +2354,7 @@ func adv_mission_entry(m: int, r: Variant) -> String:
 	if campaign == "adv1":
 		if not r is Array:
 			return ""
-		var l := GameData.adv_area_text(campaign, "p1m%d.%d" % [3 if m == 3 else 1, int(r[1])])
+		var l := GameData.adv_area_text(campaign, "p1m%d.%d" % [m if m > 2 else 1, int(r[1])])
 		if r[2] == null:
 			return l
 		return l.replace("%s", str(r[2]).lpad(2)) if l.find("%s") != -1 else _patch_bytes(l, 9, str(r[2]).lpad(2))
@@ -8840,7 +8864,8 @@ func text_cells(fmt: String, args: Array) -> Array:
 				if i + 1 < part.length() and part[i + 1] == "%":
 					i += 2
 					continue
-				n += 1
+				if part.substr(i + 1, 1) != "a":      # (%aHH, a colour of its own: no argument)
+					n += 1
 			i += 1
 		var sub := args.slice(ai, ai + n)
 		ai += n

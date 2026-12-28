@@ -276,9 +276,14 @@ func _draw() -> void:
 				if t:
 					draw_texture(t, Vector2(v[3], v[4]))
 			"dots":
-				# FDC:15FE's dots: 2 x 2 boxes, colour 7
-				for d in v[1]:
-					draw_rect(Rect2(int(d[0]), int(d[1]), 2, 2), pal(7))
+				# FDC:15FE's dots: 2 x 2 boxes, colour 7; parts 1 and 2's: size, colour, op (4: XOR)
+				var n: int = v[2] if v.size() > 2 else 2
+				var c: int = v[3] if v.size() > 2 else 7
+				if v.size() > 4 and v[4] == 4:
+					_xor(v[1].map(func(d): return [int(d[0]), int(d[1]), int(d[0]) + n - 1, int(d[1]) + n - 1, 2]), c)
+				else:
+					for d in v[1]:
+						draw_rect(Rect2(int(d[0]), int(d[1]), n, n), pal(c))
 	if page_title != "" or not lines.is_empty():
 		# (the title's and the text's windows are plan_g.pac's own frames)
 		_line(page_title, 0x188 + 8, 0x18)
@@ -448,8 +453,11 @@ func _draw_blink_pc98(b: Array) -> void:
 			for q in b[1]:
 				draw_rect(Rect2(0xAE + 2 * int(q[0]), 0x4E + 2 * int(q[1]), 7, 7), c)
 		"area":
-			if _on:
+			if _on and int(b[6]) < 3:       # (1-1's mode 4: 19E8:C draws nothing past 2, kept)
 				_xor([[0xB0 + 2 * int(b[1]), 0x50 + 2 * int(b[2]), 0xB0 + 2 * int(b[3]), 0x50 + 2 * int(b[4]), int(b[6])]], int(b[5]))
+		"frame":
+			# part 1 36D:473: a cell's outline in colour 15 and 0 by turns
+			draw_rect(Rect2(8 + 24 * int(b[1]) + 0.5, 0x20 + 24 * int(b[2]) + 0.5, 23, 23), pal(15 if _on else 0), false, 1.0)
 		"cell":
 			if _on:
 				var x := 8 + 24 * int(b[1])

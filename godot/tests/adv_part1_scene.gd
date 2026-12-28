@@ -133,6 +133,7 @@ func _init() -> void:
 	await process_frame
 	await second(gd)
 	await third(gd)
+	await fourth(gd)
 	print("adv_part1_scene ", "ok" if ok and tw.fault == "" else "FAILED")
 	quit(0 if ok else 1)
 
@@ -188,6 +189,8 @@ func second(gd) -> void:
 ## 1-3: the column's real places at the start, the menu's texts, the charges and a wall blown
 ## up, a machine searched, the general found, the truce, the end
 func third(gd) -> void:
+	b.queue_free()
+	await process_frame
 	var tw := await begin(gd, 3)
 	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
 	var rng: Pd2Random = b.adv_tactics_rng
@@ -256,3 +259,69 @@ func truce(tw: Pd2World, hk, rng: Pd2Random) -> void:
 	AdvPart1._p1m3_truce(tw, rng, hk)
 	want(tw.ds8(0x50AD82) & 0x41 == 0x41 and tw.fault == "", "the truce, fault '%s'" % tw.fault)
 	await process_frame
+
+
+## 1-4: Sugar's crews and call, the enemy's charge on a bridge, the units through, the end
+func fourth(gd) -> void:
+	b.queue_free()
+	await process_frame
+	var tw := await begin(gd, 4)
+	var hk = load("res://ui/battle.gd").AdvMissionHooks.new(tw, b)
+	var rng: Pd2Random = b.adv_tactics_rng
+	want(b.adv_battle_end == -1 and b.adv_tactics_hooks.m == 4, "1-4 begun, end %d, script %d" % [b.adv_battle_end, b.adv_tactics_hooks.m])
+	tw.play_safe = true
+	for g in [6, 7, 8, 9]:
+		AdvPart1.setG(tw, g, 5, 0)
+	for c in 7:                               # (seven crews lent to the encirclement)
+		tw.crew[16 * (16 + c) + 2] = 0
+		tw.crew[16 * (16 + c) + 4] = 0xF
+	tw.ds[0x4E] = 0
+	AdvScripts.run(tw, rng, 4, "turn", hk, 2)
+	want(AdvPart1.G(tw, 6, 5) == 7 and AdvPart1.G(tw, 7, 5) == 2 and tw.ub(17, 0xC) == tw.ub(0xFE, 0xC), "Sugar's seven in two shuttles")
+	want(b.adv_mission_entry(4, AdvScripts.run(tw, rng, 4, "menu", hk, 8)) == "Status    0AP", "the menu's entry")
+	for k in [0, 1]:                          # (someone of groups 0, 2, 4 in play to answer)
+		AdvPart1.put(tw, 8 + k, 0x1E + k, 0x1E)
+		tw.setb(8 + k, 0, 0xC)
+		tw.setb(8 + k, 0xD, 100)
+		tw.setb(8 + k, 0x36, 0)
+		tw.crew[16 * tw.ub(8 + k, 0xB) + 5] = 0
+	Mission.rebuild_occupancy(tw)
+	tw.ds[0x52] |= 0x40
+	var n := lines.size()
+	AdvScripts.run(tw, rng, 4, "turn", hk, 1)
+	want(tw.ds[0x52] & 1 == 1 and lines.size() - n > 4 and tw.fault == "", "Sugar's call, %d lines, fault '%s'" % [lines.size() - n, tw.fault])
+	var foe: int = AdvPart1.members(tw, 23)[0]
+	tw.setb(foe, 0, 0xC)
+	tw.setb(foe, 0xD, 100)
+	var before := tw.T.duplicate()
+	for t in 4:
+		AdvPart1.put(tw, foe, 0x38, 0x24)
+		Mission.rebuild_occupancy(tw)
+		if t == 3:
+			want(tw.ds[0x5C] == 0xC2, "the charge's countdown 0x%X" % tw.ds[0x5C])
+		AdvScripts.run(tw, rng, 4, "turn", hk, 0)
+	want(tw.ds[0x5C] & 1 == 1 and tw.ds[0x64] & 1 == 1 and tw.T != before and tw.fault == "", "the first bridge gone, fault '%s'" % tw.fault)
+	await picture("bridge", AdvPart1.P1M4_BRIDGES[0])
+	AdvPart1.put(tw, 8, 49, 45)
+	want(AdvScripts.run(tw, rng, 4, "place", hk, 8) == 8, "a charge's place on the second bridge")
+	AdvPart1.put(tw, 8, 54, 36)
+	want(AdvScripts.run(tw, rng, 4, "place", hk, 8) == -1, "none on the ruin")
+	AdvPart1.put(tw, 8, 0x1E, 0x1E)
+	tw.setb(8, 0xD, 77)                       # (the status window: 23 % of damage, then the machine's defence)
+	var st: String = load("res://ui/status_view.gd").machine_text(b, 8)
+	want(st.contains(" 23%") and not st.contains(char(0xFFFD)) and st.contains("%3d" % tw.umachine(8, 4)), "the status window's figures: %s" % st.c_escape())
+	AdvPart1.put(tw, foe, 0x45, 10)
+	Mission.rebuild_occupancy(tw)
+	AdvScripts.run(tw, rng, 4, "turn", hk, 1)
+	want(AdvPart1._p1m4_through(tw) >= 1 and AdvPart1.G(tw, 41, 5) >= 1 and tw.ub(foe, 9) == 0xFF, "%d through" % AdvPart1._p1m4_through(tw))
+	AdvScripts.run(tw, rng, 4, "command", hk, 8)
+	await process_frame
+	AdvScripts.run(tw, rng, 4, "redo", hk)
+	tw.ds[0x76] = 11 << 1
+	AdvScripts.run(tw, rng, 4, "turn", hk, 1)
+	want(tw.ds[0xF2] == 0x82, "eleven through: the end 0x%X" % tw.ds[0xF2])
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)
+	want(tw.fault == "", "no fault '%s'" % tw.fault)
+	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
