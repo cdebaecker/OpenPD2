@@ -470,7 +470,7 @@ static func fire(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: int,
 	var skipped := anims and Action.anim_shooter(w, rng, hooks, s, w.pos(s).x if w.active(s) else -1, akind,
 			first.x, first.y)
 	var wh := w.warhead(s, slot)
-	w.events.append(["grow", s, "ATTACK", 1])
+	w.grow(s, "ATTACK", 1)
 	Action.count(w, s, 4, true)
 	var side := 0 if w.sb(s, 0x36) < 3 else 3
 	var kind := w.launcher(w.launcher_id(s, slot), 8) >> 5
@@ -506,7 +506,7 @@ static func fire(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: int,
 				Action.count(w, s, 6, true)
 				var dmg := Fire.fire_damage(w, rng, s, slot, o, 9, easy)
 				if dmg:
-					w.events.append(["grow", s, "ATTACK", 1])
+					w.grow(s, "ATTACK", 1)
 					if w.ub(o, 0xD) - dmg < 1:
 						if anims:
 							Action.anim_kill(w, rng, hooks, tx, ty)
@@ -514,7 +514,7 @@ static func fire(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y: int,
 					if Fire.apply_hit(w, rng, o, dmg, s, slot, easy) == "destroyed" and o != s:
 						Action.destroy(w, o)
 			else:
-				w.events.append(["grow", o, "DEF", 1])
+				w.grow(o, "DEF", 1)
 		if not w.campaign and not laid and (wh < 3 or wh == Action.MINE_WARHEAD) and tx + MAP * ty >= 0 \
 				and Action.mine_at(w, tx, ty):
 			hooks.mine_blast(tx, ty)
@@ -568,7 +568,7 @@ static func fire_pc98(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y:
 		pk = Action.pc98_record_kind(w, s, slot)
 		var first: Vector2i = hexes[0]
 		Action.window_shooter_pc98(w, hooks, s, w.sb(s, 9) if AdvScripts.in_play(w, s) != 0 else -1, first.x, first.y)
-	w.events.append(["grow", s, "ATTACK", 1])
+	w.grow(s, "ATTACK", 1)
 	Action.count(w, s, 4, true)
 	var wh := w.warhead(s, slot)
 	var side := 3 if w.sb(s, 0x36) >= 3 else 0
@@ -597,14 +597,14 @@ static func fire_pc98(w: Pd2World, rng: Pd2Random, s: int, slot: int, x: int, y:
 			if res != Fire.NOT_STOPPED or not h:
 				if win and res != Fire.INTERCEPTED:
 					Action.window_miss_pc98(w, rng, hooks, pk, tx, ty)
-				w.events.append(["grow", o, "DEF", 1])
+				w.grow(o, "DEF", 1)
 			else:
 				if win:
 					Action.window_hit_pc98(w, rng, hooks, pk, tx, ty)
 				Action.count(w, s, 6, true)
 				var dmg := Fire.fire_damage_pc98(w, rng, s, slot, o, 0, easy)
 				if dmg:
-					w.events.append(["grow", s, "ATTACK", 1])
+					w.grow(s, "ATTACK", 1)
 					if w.ub(o, 0xD) - dmg <= 0:
 						if win:
 							Action.window_kill_pc98(w, rng, hooks, rec.x, rec.y)

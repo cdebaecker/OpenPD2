@@ -229,7 +229,7 @@ static func throw(w: Pd2World, rng: Pd2Random, u: int, p: int, wh: int, x: int, 
 		else:
 			var h := 100 if wh == 8 else (0x62 if rng.r16(100) < 0x62 else 0)
 			if h == 0 or w.unit_class(o) > 1:
-				w.events.append(["grow", o, "DEF", 1])
+				w.grow(o, "DEF", 1)
 			else:
 				if anims:
 					Action.anim_hit(w, rng, hooks, 4, tx, ty)

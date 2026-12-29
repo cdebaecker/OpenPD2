@@ -362,7 +362,7 @@ static func intercept(w: Pd2World, rng: Pd2Random, s: int, slot: int, t: int, pl
 			shot_down = true
 			if anims:
 				Action.anim_play(w, rng, hooks, 0x41CA70, tp.x, tp.y)
-			w.events.append(["grow", t, "AA", 1])
+			w.grow(t, "AA", 1)
 	if not shot_down and flight:
 		hooks.anim_flight(2)
 	if not shot_down:

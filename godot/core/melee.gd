@@ -144,15 +144,15 @@ static func strike(w: Pd2World, x: int, y: int, alert := 0, easy := false, ui :=
 	if ui.is_valid():
 		for e in redraw(w, y, before, ma, mb, cond0):
 			ui.call(e)
-	w.events.append(["grow", x, "CC", 1])
-	w.events.append(["grow", y, "DEF", 1])
+	w.grow(x, "CC", 1)
+	w.grow(y, "DEF", 1)
 	return w.ub(y, 0xD)
 
 
 static func _outcome(w: Pd2World, winner: int, loser: int, credit_victim: int) -> void:
 	kill_credit(w, winner, credit_victim)
-	w.events.append(["grow", winner, "CC", 4])
-	w.events.append(["grow", loser, "DEF", 2])
+	w.grow(winner, "CC", 4)
+	w.grow(loser, "DEF", 2)
 
 
 ## 0x424490: a melee between attacker a and defender b. Returns 0 (b destroyed),
@@ -250,5 +250,5 @@ static func melee(w: Pd2World, rng: Pd2Random, a: int, b: int, alert := 0, easy 
 	kill_credit(w, b, a)
 	kill_credit(w, a, b)
 	for ev in [[a, "CC", 4], [b, "CC", 4], [a, "DEF", 2], [b, "DEF", 2]]:
-		w.events.append(["grow", ev[0], ev[1], ev[2]])
+		w.grow(ev[0], ev[1], ev[2])
 	return 3

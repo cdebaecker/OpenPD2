@@ -117,7 +117,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 	var aa := false
 	var reaction := false
 	if FIRE_GROW.has(mode):
-		w.events.append(["grow", s, FIRE_GROW[mode], 1])
+		w.grow(s, FIRE_GROW[mode], 1)
 		aa = FIRE_GROW[mode] == "AA"
 		if mode == 5 or mode == 10:
 			reaction = true
@@ -195,7 +195,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 					count(w, s, c_hits, true)
 					var dmg := Fire.fire_damage(w, rng, s, slot, o, mode, easy)
 					if dmg and FIRE_GROW.has(mode):
-						w.events.append(["grow", s, FIRE_GROW[mode], 1])
+						w.grow(s, FIRE_GROW[mode], 1)
 					if w.ub(o, 0xD) - dmg <= 0:
 						if anims:
 							anim_kill(w, rng, hooks, tx, ty)
@@ -216,7 +216,7 @@ static func fire_resolution(w: Pd2World, rng: Pd2Random, s: int, slot: int, mode
 							hooks.destroy(o)
 					blocked = 0
 				else:
-					w.events.append(["grow", o, "DEF", 1])
+					w.grow(o, "DEF", 1)
 		elif kind != 0 and kind != 3 and w.on_map(tx, ty):
 			rec = Vector2i(tx, ty)
 			if not campaign and wh == MINE_WARHEAD:

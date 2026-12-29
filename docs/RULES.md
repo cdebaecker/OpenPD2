@@ -91,7 +91,7 @@ between‑mission bookkeeping. It uses the game's own generator, **`random(n)`**
   3000 / 3000 (`verify_pc98 random`). So PC‑98 and Plus Dash roll different sequences
   from the same state.
 
-## 2. Experience and levels: Code (identical on PC‑98)
+## 2. Experience and levels: Emulated; identical on PC‑98
 
 Each crew member has a 13‑byte experience record (Pd2.exe DS:0x506B34; PC‑98
 DS:0x6BA), indexed by crew byte +15. Offsets 0–4 hold experience for AP,
@@ -102,10 +102,28 @@ ATTACK, ANTI AIRCRAFT, CLOSE‑COMBAT and DEFENSE.
 2. If `exp ≥ T[level]`, then `exp = 0` and `level = min(10, level + 1)`.
 
 `T = [75, 86, 98, 112, 128, 146, 167, 191, 218, 250]`. The table is the same in
-both versions (Pd2.exe DS:0x50CC4C, PC‑98 DS:0x5F18).
+both versions (Pd2.exe DS:0x50CC4C; TACTICS1 DS:0x5F18, TACTICS2 0x5F06, TACTICS3 0x5E98), and
+has an 11th byte, 0: at level 10 every gain puts the counter back to 0. AP has its own table
+(DS:0x50CC11; 0x5EDD, 0x5ECB, 0x5E5D, by the AP level: 22 at 20 to 117 at 40) and rises to 40.
 
 Generic NPCs (crew +15 = 0xFF) have no experience record and always count as
 level 1.
+
+**A gain counts at once.** The game gives it at the point of the attack where it is won: a level
+reached by the first shot is used by the next roll of the same attack, by the next blow of the same
+melee. The engine does the same (`Pd2World.grow` → `Debrief.grow_exp`; model `grow_unit`; until
+2026‑12‑29 battle gains were only noted, never given). Two cases read past the tables:
+- *A pilot without the skill* (level −1) compares with the byte before the table.
+- *A unit without a crew* (crew number −1) uses the 16 bytes before the crews, the end of the base's stock:
+  its "record" is the stock of round 95 (24 in a new PD2 campaign, 6 in DASH and Advanced), so its gains go to the
+  pilot with that record number, and its "levels" are the stocks of rounds 89–93 (24 each), which a level won
+  changes. Kept: it is what both versions do. Not looked for in play: whether such a unit ever wins experience there.
+
+**How this was checked** (`tools/verify_grow.py`): the five routines on their own in Pd2.exe and TACTICS1–3, tables
+included (`routines 500`, no difference); then the battle checks of `verify_rules.py` / `verify_pc98*.py` (fire, melee, strikes,
+reactions, flights, the upkeep, the AI, the strike event ..) with the game's own gains running instead of stubs, each gain
+compared with the level and the counter it met. In Godot: 26 fixture suites with the gains given, 11 of 11 planted mistakes
+caught, and `tests/experience.gd` in the game's own worlds (both campaigns, the three parts, saved and loaded).
 
 ## 3. Melee: Emulated; identical on PC‑98
 

@@ -11,7 +11,7 @@ const OPTION_EASY := 0x02
 const TRAINING_ACES := {0: [0, 4, 6, 7], 1: [4, 6, 7]}
 
 
-## 0x483250, run when a phase ends. Experience goes to w.events as ["grow", unit, ability, n].
+## 0x483250, run when a phase ends. Experience: w.grow.
 ## PC-98 (w.pc98; TACTICS ovseg 2 0xACC, the campaign-0 version): the max AP as a byte.
 static func turn_upkeep(w: Pd2World, rng: Pd2Random, phase: int, options := 0, selected := 0) -> void:
 	var camp := 1 if w.campaign else 0
@@ -21,7 +21,7 @@ static func turn_upkeep(w: Pd2World, rng: Pd2Random, phase: int, options := 0, s
 		if not w.active(u):
 			continue
 		if m >> 4 >= w.sb(u, 0xE):
-			w.events.append(["grow", u, "AP", 2])
+			w.grow(u, "AP", 2)
 		if camp:
 			w.setb(u, 0xE, m)
 		var p := w.pos(u)
@@ -41,7 +41,7 @@ static func turn_upkeep(w: Pd2World, rng: Pd2Random, phase: int, options := 0, s
 			continue
 		if W.s8(leader) in TRAINING_ACES[camp]:
 			for ab in ["AP", "ATTACK", "AA", "CC", "DEF"]:
-				w.events.append(["grow", u, ab, 5])
+				w.grow(u, ab, 5)
 
 
 ## 0x483090: the side whose phase begins gets its AP refilled to the maximum.
@@ -1073,10 +1073,6 @@ static func _input_map_pc98(w: Pd2World, st: Dictionary, hooks, mode: int, px: i
 	return null
 
 
-const INFO_AP_RANKS3 := 0x5E5D       # TACTICS3's rank tables (Plus Dash 0x50CC11 / 0x50CC4C)
-const INFO_RANKS3 := 0x5E98
-
-
 ## rules._info_rank_pc98: res 758:172 .. 4A0 (crew c's field f, record byte k)
 static func _info_rank_pc98(w: Pd2World, c: int, f: int, k: int) -> int:
 	var rec := Pd2World.s8(w.cb(c, 0xF))
@@ -1085,7 +1081,7 @@ static func _info_rank_pc98(w: Pd2World, c: int, f: int, k: int) -> int:
 	var lv := Pd2World.s8(w.cb(c, f))
 	if f != 9 and lv == 10:
 		return 0
-	var t := AdvScripts.static_bytes(w, (INFO_AP_RANKS3 if f == 9 else INFO_RANKS3) + lv, 1)
+	var t := AdvScripts.static_bytes(w, Debrief.THRESHOLDS_PC98[w.adv_part][0 if f == 9 else 1] + lv, 1)
 	if t.is_empty():
 		return 0
 	return (t[0] - w.mem8(0x506B34 + 13 * rec + k)) & 0xFF

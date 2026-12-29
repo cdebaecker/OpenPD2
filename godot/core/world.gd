@@ -73,6 +73,7 @@ var pc98_static := {}                # PC-98: the program's own data the part-3 
 var start_time := 0                  # PC-98: the operation's start hour (TACTICS3 DS:0x157, rules w.start_time)
 var adv_easy := false                # PC-98: the easy option (TACTICS3 DS:0x9ABF bit 1, rules w.adv_easy)
 var adv_debug := 0                   # PC-98: the debug word DS:0x9ABF (bit 4: no explosion windows; rules w.adv_debug)
+var grow_live := true               # the experience given as it is won (off: only logged in events, as the fixtures without it)
 var adv_part := 3                    # PC-98: whose mission scripts run (AdvScripts.run; rules w.adv_part)
 var map_chunks := {}                 # PC-98: the map files' chunks a script loads: n -> [tiles, heights(, terrain)] (rules w.map_chunks_pc98)
 var adv_label := ""                  # PC-98 part 3 mission 3: the menu label's AP figure (rules w.adv_label)
@@ -111,7 +112,7 @@ var play_safe := false
 ## when a mission starts, and by a battle's save (SaveFiles.marked), never during a battle.
 var fix_bugs := false
 var safe_log: PackedStringArray = []
-var events: Array = []          # side effects left to the caller: ["grow", unit, ability, n] ...
+var events: Array = []          # what happened, for the tests: ["grow", unit, ability, n] (given by grow) ...
 
 
 func _init(machines: PackedByteArray, launchers: PackedByteArray, ammo: PackedByteArray,
@@ -191,6 +192,7 @@ func duplicate_world() -> Pd2World:
 	c.pc98_gap = pc98_gap
 	c.pc98_static = pc98_static
 	c.adv_part = adv_part
+	c.grow_live = grow_live
 	c.map_chunks = map_chunks
 	c.pc98_raw = pc98_raw
 	return c
@@ -243,6 +245,21 @@ func setb(u: int, f: int, v: int) -> void:
 
 func cb(c: int, f: int) -> int:
 	return crew[c * CREW + f]
+
+
+## Unit u's crew gains `amount` experience in "AP" / "ATTACK" / "AA" / "CC" / "DEF", at once: a level won
+## counts from the next roll on (rules.grow_unit; Debrief.grow_exp)
+func grow(u: int, ability: String, amount: int) -> void:
+	events.append(["grow", u, ability, amount])
+	if not grow_live:
+		return
+	if exp0.size() < 5:
+		exp0.resize(5)
+	if combat.is_empty():
+		combat.resize(0x15A)
+	if stock.is_empty():                  # (a unit without a crew, -1: the stock's last 16 bytes stand for one)
+		stock.resize(0xE0)
+	Debrief.grow_exp(self, sb(u, 0xB), ["AP", "ATTACK", "AA", "CC", "DEF"].find(ability), amount)
 
 
 ## crew byte of unit u's crew (crew_of(u)[f])

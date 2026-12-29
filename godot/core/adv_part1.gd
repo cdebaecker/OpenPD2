@@ -251,14 +251,14 @@ static func _strike_next(w: Pd2World, foes: Array, from: Array) -> int:
 
 ## 0x1FAD: one hit (rules._strike_event_hit)
 static func _strike_hit(w: Pd2World, rng: Pd2Random, u: int, slot: int, t: int) -> void:
-	w.events.append(["grow", u, "ATTACK", 1])
+	w.grow(u, "ATTACK", 1)
 	Action.count(w, u, 4, true)
 	if not Strike.hit(w, rng, u, t, slot, 1):
 		return
 	var dmg := Fire.fire_damage_pc98(w, rng, u, slot, t, 1, w.adv_easy)
 	if not dmg:
 		return
-	w.events.append(["grow", u, "ATTACK", 1])
+	w.grow(u, "ATTACK", 1)
 	if w.ub(t, 0xD) - dmg <= 0:
 		Melee.kill_credit(w, u, t)
 	if Fire.apply_hit(w, rng, t, dmg, u, slot, w.adv_easy) == "destroyed":

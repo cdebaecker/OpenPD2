@@ -117,6 +117,12 @@ func _init() -> void:
 	var end: int = b.adv_battle_end
 	print("adv autoplay %d-%d: fix %s, rules '%s' (adv %s): end 0x%X after %d turns, orders %s" % [part, mission,
 			tw.fix_bugs if tw else null, tw.rules if tw else null, tw.adv if tw else null, end & 0xFFFF, turns, stats])
+	if tw != null:                    # (the experience won: the counters and levels of the records)
+		var gains := {}
+		for e in tw.events:
+			if str(e[0]) == "grow" and Pd2World.s8(tw.ucrew(e[1], 15)) >= 0:
+				gains[e[2]] = gains.get(e[2], 0) + int(e[3])
+		print("  experience won by pilots with a record: %s" % gains)
 	if tw != null and tw.fix_bugs != st.fix_bugs or tw != null and tw.rules != st.rules:
 		bad.append("the options are not the battle's")
 	if oneshot:                       # (CONTROL: REPORT3 on the hand-over; a One Shot ends at the title)

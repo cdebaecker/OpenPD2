@@ -2199,11 +2199,11 @@ static func missile_shot(w: Pd2World, rng: Pd2Random, u: int, s: int, t: int, e:
 	var chance := w.mem8(LAUNS + 17 * lid + 5) - d * absi(d)
 	chance = 98 if chance >= 99 else maxi(chance, 15)
 	Action.count(w, u, c_shots, true)
-	w.events.append(["grow", u, "AA", 4])
+	w.grow(u, "AA", 4)
 	if rng.r16(100) >= chance:
 		return 0
 	Action.count(w, u, c_hits, true)
-	w.events.append(["grow", u, "AA", 4])
+	w.grow(u, "AA", 4)
 	var am := s8(w.ub(u, 0x1B + 2 * (w.ub(u, 0x10 + 2 * s) & 15)))
 	var aa := (w.mem8(LAUNS + 17 * lid + 6) + _air_round(w, am, 2)) & 0xFF
 	var mt := s8(ub(w, t, 0xC))

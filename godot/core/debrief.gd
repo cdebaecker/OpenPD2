@@ -163,21 +163,32 @@ static func scenario_command(w: Pd2World, script: int, rng: Pd2Random = null, ho
 	return mission_exit(w, w.ds8(0x50ADF2))
 
 
-## grow_ap / grow_attack / grow_aa / grow_cc / grow_defense (0x4710C0 .. 0x471430; ab 0-4).
+## The threshold the gain of ability ab (0 AP, else 1-4) reads at level lv: Plus Dash's tables or, in a PC-98
+## battle, the part's (rules.grow_threshold). A pilot without the skill (-1) reads the byte before the table.
+const THRESHOLDS_PC98 := {1: [0x5EDD, 0x5F18], 2: [0x5ECB, 0x5F06], 3: [0x5E5D, 0x5E98]}
+
+static func grow_threshold(w: Pd2World, ab: int, lv: int) -> int:
+	if w.pc98:
+		var b := AdvScripts.static_bytes(w, THRESHOLDS_PC98[w.adv_part][0 if ab == 0 else 1] + lv, 1)
+		return b[0] if not b.is_empty() else 0xFF
+	return w.mem8((AP_THRESHOLDS if ab == 0 else 0x50CC4C) + lv)
+
+
+## grow_ap / grow_attack / grow_aa / grow_cc / grow_defense (0x4710C0 .. 0x471430; TACTICS res 750 /
+## 758, code alike; ab 0-4). A crew number outside 0-63 is the memory there, as the game.
 static func grow_exp(w: Pd2World, c: int, ab: int, amount: int) -> int:
-	var rec := Pd2World.s8(w.cb(c, 15))
+	var q := 0x506734 + 16 * c
+	var rec := Pd2World.s8(w.mem8(q + 15))
 	if rec < 0:
 		return 1
 	var a := EXP_ADDR + 13 * rec + ab
 	var v := w.mem8(a) + amount
 	w.mem_write(a, v if v < 0x100 else 0xFF)
-	var table := AP_THRESHOLDS if ab == 0 else 0x50CC4C
-	var lv := Pd2World.s8(w.cb(c, 9 + ab))
-	if w.mem8(table + lv) <= w.mem8(a):
+	if grow_threshold(w, ab, Pd2World.s8(w.mem8(q + 9 + ab))) <= w.mem8(a):
 		w.mem_write(a, 0)
-		var n := Pd2World.s8((w.cb(c, 9 + ab) + 1) & 0xFF)
+		var n := Pd2World.s8((w.mem8(q + 9 + ab) + 1) & 0xFF)
 		var cap := 40 if ab == 0 else 10
-		w.crew[c * 16 + 9 + ab] = (cap if n > cap else n) & 0xFF
+		w.mem_write(q + 9 + ab, cap if n > cap else n)
 	return w.mem8(a)
 
 
