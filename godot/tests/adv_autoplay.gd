@@ -495,9 +495,10 @@ func order(max_turns: int) -> void:
 							Flight.gb(tw, g, 0x16), Flight.gb(tw, g, 0x17), Brief3._members(tw, g).map(func(u): return "%d(%d,%d)%s%d" % [u, tw.sb(u, 9), tw.sb(u, 10), "x" if tw.ub(u, 0) & 1 else " ", tw.ub(u, 0xD)])])
 			note("  the hour %d" % tw.mission_turn)
 		if OS.get_environment("AUTOPLAY_GROUPS") != "":
-			for g in range(23, 64):
-				if Flight.gb(tw, g, 5) and Flight.gb(tw, g, 2) >> 4 & 3 != 0:
-					note("  g%d +2 %02X +3 %02X at (%d,%d) to (%d,%d) %s" % [g, Flight.gb(tw, g, 2), Flight.gb(tw, g, 3), Flight.gb(tw, g, 0x16), Flight.gb(tw, g, 0x17), Flight.gb(tw, g, 0x18), Flight.gb(tw, g, 0x19),
+			var own := OS.get_environment("AUTOPLAY_GROUPS") == "own"
+			for g in range(0 if own else 23, 23 if own else 64):
+				if Flight.gb(tw, g, 5) and (own or Flight.gb(tw, g, 2) >> 4 & 3 != 0):
+					note("  g%d +2 %02X +3 %02X hour %d fuel %d at (%d,%d) to (%d,%d) %s" % [g, Flight.gb(tw, g, 2), Flight.gb(tw, g, 3), Pd2World.s16(Flight.gb(tw, g, 0x1D) | Flight.gb(tw, g, 0x1E) << 8), Flight.gb(tw, g, 0x20), Flight.gb(tw, g, 0x16), Flight.gb(tw, g, 0x17), Flight.gb(tw, g, 0x18), Flight.gb(tw, g, 0x19),
 							Brief3._members(tw, g).slice(0, 4).map(func(u): return "%d(%d,%d)f%02X" % [u, tw.sb(u, 9), tw.sb(u, 10), tw.ub(u, 0)])])
 		note("turn %d (%d): squad %s, %d computer units" % [turns, tw.mission_turn,
 				mine().map(func(u): return "%d(%d,%d) %d%% %dAP" % [u, tw.sb(u, 9), tw.sb(u, 10), tw.ub(u, 0xD), tw.sb(u, 0xE)]), foes().size()])
