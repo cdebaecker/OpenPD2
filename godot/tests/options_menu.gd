@@ -41,6 +41,8 @@ func _init() -> void:
 	sl.answer(-2)
 	while not boot.title.menu_on:
 		await process_frame
+	if load("res://ui/adv_opening.gd").available():
+		ok = await _advanced_opening(boot) and ok
 	# the list: its rows, a step of the pace, saved
 	boot.title.pick_region(3)
 	var l = null
@@ -120,6 +122,46 @@ func _init() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(st.path))
 	print("options: %s" % ("ok" if ok else "FAILED"))
 	quit(0 if ok else 1)
+
+
+func _advanced_opening(boot) -> bool:
+	## START, Advanced, its list's last entry, the question: OPENING.EXE plays over the title,
+	## which comes back
+	var view = load("res://ui/adv_opening.gd")
+	var t = boot.title
+	var gd = root.get_node("GameData")
+	t.fast = true
+	t.pick_region(0)
+	var l = null
+	while l == null:
+		await process_frame
+		l = _find(t.holder, "title_list")
+	var at: int = l.items.find(gd.ui_text("UI_ADVANCED"))
+	l.answer(at)
+	var l2 = null
+	while l2 == null or l2 == l:
+		await process_frame
+		l2 = _find(t.holder, "title_list")
+	var rows: Array = l2.items
+	l2.answer(rows.size() - 1)
+	var q = null
+	while q == null:
+		await process_frame
+		q = _find(t.holder, "title_question")
+	var seen := []                                # (fast, it plays within a frame)
+	t.child_entered_tree.connect(func(c): seen.append(c.get_script() == view))
+	q.answer(0)
+	var t0 := Time.get_ticks_msec()
+	while not t.menu_on and Time.get_ticks_msec() - t0 < 60000:
+		await process_frame
+	var shown := seen.has(true)
+	t.fast = false
+	await process_frame
+	var gone := true
+	for c in t.get_children():
+		gone = gone and c.get_script() != view
+	print("Advanced's list %s: played %s, back to the title %s" % [rows, shown, t.menu_on and gone])
+	return at >= 0 and str(rows[-1]) == gd.ui_text("UI_OPENING") and shown and gone and t.menu_on
 
 
 func _find(n: Node, role: String):

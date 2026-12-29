@@ -451,14 +451,63 @@ def export_area_pictures(part, by_name, out):
             f.write(by_name['KOMA.DAT'])
 
 
+# OPENING.EXE's pictures: a .PCK of four chunks, one a plane (its width in bytes, its height)
+OPENING_PLANES = dict([('ADOPWI_' + k, (53, 328)) for k in '0123ABC'],
+                      OP3MAI_1=(18, 400), OP3MAI_2=(16, 400), OP3MAI_3=(16, 400), OP3MAI_4=(80, 400),
+                      OP3MAI_5=(64, 400), OP3MAI_6=(18, 400), OP_PL1=(14, 176), OP_PL2=(30, 176),
+                      OP_PL3=(34, 96), OP_PL4=(16, 176), OP_PL5=(18, 160), OP_PL6=(24, 256),
+                      OP_PL7=(20, 176), OP_PL8=(32, 400))
+# APD_OP.PCK's names (width, height), the four planes one after the other in a chunk
+OPENING_NAMES = [(0x90, 0x18), (0x90, 0x20), (0x100, 0x50), (0x100, 0x50), (0xE8, 0x20), (0xE8, 0x28), (0xE8, 0x28),
+                 (0xE8, 0x28), (0xC0, 0x18), (0xC0, 0x28), (0xC0, 0x28), (0x90, 0x18), (0x90, 0x28)]
+
+
+def _planes_px(planes, wb, h):
+    """indices 0-15 from planes of wb bytes a line (plane n is bit n; None is empty)"""
+    px = bytearray(8 * wb * h)
+    for p, b in enumerate(planes):
+        for i in range(wb * h) if b else ():
+            v = b[i]
+            for k in range(8) if v else ():
+                if v & 0x80 >> k:
+                    px[8 * i + k] |= 1 << p
+    return px
+
+
+def export_opening(by_name, out):
+    """OPENING.EXE's pictures (adv/opening/<name>.bmp, 8-bit, colours 0-15): the full screens and
+    the palettes alone (<name>_gcp), the planar pictures, APD_OP.PCK's names (apd_op_NN) and
+    MOJI.PCK's three text strips (moji_N: 160 px wide, one bit a dot, drawn in plane 2)."""
+    d = os.path.join(out, 'adv', 'opening')
+    os.makedirs(d, exist_ok=True)
+
+    def put(name, w, h, px, pal=()):
+        with open(os.path.join(d, name.lower() + '.bmp'), 'wb') as f:
+            f.write(_bmp_pal(w, h, px, list(pal) + [(0, 0, 0)] * (256 - len(pal))))
+    for name in ('APD_OP', 'X4_PAL', 'KOKUPI3', 'KOKUPI4', 'OP3_MAI', 'OP_PL', 'OPHUAN3', '0OPHA3'):
+        raw = by_name[name + '.GCP']
+        hd, planes = gcp.decode(raw)[:2]
+        w, h, px = gcp.to_indexed(hd, planes) if any(px for p in planes for px in p) else (8, 1, bytes(8))
+        put(name + '_gcp', w, h, px, gcp.palette_rgb(hd))
+    chunks = lambda n: [pd2dt.lzss(c[4:]) for c in pd2dt.split_pck(by_name[n + '.PCK'])]
+    for name, (wb, h) in OPENING_PLANES.items():
+        put(name, 8 * wb, h, _planes_px(chunks(name), wb, h))
+    for i, (b, (w, h)) in enumerate(zip(chunks('APD_OP'), OPENING_NAMES)):
+        n = w // 8 * h
+        put('apd_op_%02d' % i, w, h, _planes_px([b[n * p:n * (p + 1)] for p in range(4)], w // 8, h))
+    for i, b in enumerate(chunks('MOJI')):
+        put('moji_%d' % i, 160, len(b) // 20, _planes_px([None, None, b], 20, len(b) // 20))
+
+
 def export_shell(files, out):
     """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
-    kinds (DS:0x158) and the start question ("%sキャンペーン：%sを始めます")."""
+    kinds (DS:0x158), the start question ("%sキャンペーン：%sを始めます") and the
+    opening's (DS:0x36F)."""
     ds = data_segment(files['PD2SHELL.EXE'])
     ptr = lambda a, n: [_str(ds, struct.unpack_from('<H', ds, a + 2 * i)[0]) for i in range(n)]
     q = ds.find('キャンペーン：'.encode('cp932'))
     doc = {'campaigns': ptr(0x13B, 4), 'kinds': ptr(0x158, 3),
-           'start': _str(ds, ds.rfind(b'\0', 0, q) + 1)}
+           'start': _str(ds, ds.rfind(b'\0', 0, q) + 1), 'opening': _str(ds, 0x36F)}
     with open(os.path.join(out, 'adv', 'shell.json'), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
 
@@ -671,6 +720,7 @@ def main():
         export_units(part, by_name, a.out, pal)
     export_save(files, by_name, a.out)
     export_shell(files, a.out)
+    export_opening(by_name, a.out)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
                                        for p, (h, v) in found.items()}}
     json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)

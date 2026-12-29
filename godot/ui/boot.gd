@@ -563,7 +563,12 @@ func _advanced() -> void:
 	var rows := []
 	for p in parts:
 		rows.append(_adv_name("UI_ADV_CAMPAIGN_%d" % p, str(names[p - 1]).strip_edges() if p - 1 < names.size() else ""))
+	if AdvOpening.available():                  # (the shell's own menu has it)
+		rows.append(ui("UI_OPENING"))
 	var pick: int = await list_window(0x120, 0xB0, 24, rows, true)
+	if pick == parts.size() and pick < rows.size():
+		await _advanced_opening(_adv_name("UI_ADV_OPENING", str(sh.get("opening", ""))))
+		return
 	if pick < 0 or pick >= parts.size():
 		_menu()
 		return
@@ -585,6 +590,20 @@ func _advanced() -> void:
 	get_tree().root.add_child(battle)
 	get_tree().current_scene = battle
 	queue_free()
+
+
+func _advanced_opening(q: String) -> void:
+	## PD2SHELL 0x4054: the question, then OPENING.EXE over the title, which is shown again
+	if not await question(q, 0):
+		_menu()
+		return
+	await title.fade(0)
+	var view := AdvOpening.new()
+	view.fast = title.fast
+	title.add_child(view)
+	await view.play()
+	view.queue_free()
+	await _show_title()
 
 
 func _adv_name(key: String, ja: String) -> String:
