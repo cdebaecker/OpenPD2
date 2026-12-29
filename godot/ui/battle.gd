@@ -2895,6 +2895,9 @@ class AdvMissionHooks extends AdvScripts.Hooks:
 		if labels == 2:
 			return int(battle.ask_order(_text(msg, args),
 					[GameData.adv_area_text(c, "p1m3.yield"), GameData.adv_area_text(c, "p1m3.fight")], 14))
+		if labels == 10:                      # (the strike event's DS:0x8A2A allow it / do not)
+			return int(battle.ask_order(_text(msg, args),
+					[GameData.adv_area_text(c, "strike.allow"), GameData.adv_area_text(c, "strike.deny")], 10))
 		var own := {0: "agreed", 3: "p2m2.defuse", 4: "p2m3.set", 5: "p2m4.do", 6: "p2m4.do", 7: "p2m6.down",
 				8: "p2m7.shut", 9: "p2m7.open"}
 		var l := [GameData.adv_area_text(c, own[labels]) if labels in own else GameData.exe_text(c, 0x510454),

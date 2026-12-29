@@ -194,6 +194,160 @@ static func squad_speakers(w: Pd2World, rng: Pd2Random) -> Array:
 	return [c[a], f[a], f2, -1 if c[b] == 0x40 else c[b]]
 
 
+# --- the strike event (TACTICS1 ovseg 2 0x214D) ---
+
+## 0x20A1: the first slot that can strike the ground, or -1 (rules._strike_event_slot)
+static func _strike_slot(w: Pd2World, u: int) -> int:
+	for s in 6:
+		var l := w.launcher_id(u, s)
+		if l == -1:
+			continue
+		if w.warhead(u, s) != Action.SMOKE_WARHEAD and (not w.launcher(l, 2) or not Move.final_attack(w, u, s, false)):
+			continue
+		if w.slot_count(u, s):
+			return s
+	return -1
+
+
+## 0x1BB9: a column of the computer's at g's point, on the move or in contact
+static func _strike_enemies(w: Pd2World, g: int) -> bool:
+	for e in range(23, 64):
+		if not G(w, e, 5) or not at(w, e, 0x16, G(w, g, 0x16), G(w, g, 0x17)) or G(w, e, 0x21) & 0x50 != 0x50:
+			continue
+		if not (st45(w, e) == 1 or (st45(w, e) == 2 and st67(w, e) == 1)):
+			continue
+		if members(w, e).any(func(k: int) -> bool: return AdvScripts.unit_class(w, k) <= 1):
+			return true
+	return false
+
+
+## 0x1C8B: a member that can strike before any with an order 1 or 2
+static func _strike_armed(w: Pd2World, g: int) -> bool:
+	for u in members(w, g):
+		if w.ub(u, 6) in [1, 2]:
+			return false
+		if _strike_slot(w, u) != -1:
+			return true
+	return false
+
+
+## 0x1EFE: the next member of class 0 or 1 of the groups `foes`, going round, -1 back at the
+## group it started from. from: [index, member place]
+static func _strike_next(w: Pd2World, foes: Array, from: Array) -> int:
+	var start: int = from[0]
+	while true:
+		var e: int = foes[from[0]]
+		for i in range(from[1] + 1, 16):
+			var k := G(w, e, 6 + i)
+			if k != 0xFF and AdvScripts.unit_class(w, k) <= 1:
+				from[1] = i
+				return k
+		from[0] = (from[0] + 1) % foes.size()
+		from[1] = -1
+		if from[0] == start:
+			break
+	return -1
+
+
+## 0x1FAD: one hit (rules._strike_event_hit)
+static func _strike_hit(w: Pd2World, rng: Pd2Random, u: int, slot: int, t: int) -> void:
+	w.events.append(["grow", u, "ATTACK", 1])
+	Action.count(w, u, 4, true)
+	if not Strike.hit(w, rng, u, t, slot, 1):
+		return
+	var dmg := Fire.fire_damage_pc98(w, rng, u, slot, t, 1, w.adv_easy)
+	if not dmg:
+		return
+	w.events.append(["grow", u, "ATTACK", 1])
+	if w.ub(t, 0xD) - dmg <= 0:
+		Melee.kill_credit(w, u, t)
+	if Fire.apply_hit(w, rng, t, dmg, u, slot, w.adv_easy) == "destroyed":
+		Action.destroy(w, t)
+		if w.fix_bugs:                    # (M33: the game credits and destroys it a second time)
+			return
+	if not w.ub(t, 0xE) or not w.ub(t, 0xD) or (w.ub(t, 1) >> 2) & 3 == 2 or (w.ub(t, 1) >> 4) & 3 == 2:
+		Melee.kill_credit(w, u, t)
+		Action.destroy(w, t)
+
+
+## 0x1CEE: the strike; true with exactly two members left without rounds (rules._strike_event_fire)
+static func _strike_fire(w: Pd2World, rng: Pd2Random, g: int) -> bool:
+	var foes := range(23, 64).filter(func(e: int) -> bool:
+		return G(w, e, 5) and st45(w, e) in [1, 2] and at(w, e, 0x16, G(w, g, 0x16), G(w, g, 0x17)) \
+				and type_of(w, e) in [0xF0, 0x50])
+	if foes.is_empty():
+		return false
+	var from := [0, -1]
+	var out := 0
+	for u in members(w, g):
+		var s := _strike_slot(w, u)
+		if s != -1:
+			var r := w.launcher(w.launcher_id(u, s), 9) & 7
+			var n := Pd2World.s16((rng.r16((1 + 3 * r * (r + 1)) / 3 + 1) + 1) * w.slot_count(u, s))
+			var fired := false
+			for i in n:
+				var t := _strike_next(w, foes, from)
+				if t == -1:
+					break
+				_strike_hit(w, rng, u, s, t)
+				if w.fault != "":
+					return false
+				fired = true
+			if fired:
+				w.set_slot_count(u, s, 0)
+		if _strike_slot(w, u) == -1 and not range(6).any(func(i: int) -> bool: return w.slot_count(u, i) != 0):
+			out += 1
+	return out == 2
+
+
+## 0x214D: missions 1 and 2, after the flight turn, with the debug word's bit 3 (the file
+## battle.ADV_KANA_FILE on user://adv): a strike group waiting over the enemy asks the group
+## held at the fire point for leave to attack (rules.strike_event_pc98)
+static func strike_event(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
+	if not w.adv_debug & 8:
+		return
+	var held := -1
+	for g in 23:
+		if G(w, g, 5) and st45(w, g) == 2 and st67(w, g) == 2 \
+				and Vector2i(Pd2World.s8(G(w, g, 0x16)), Pd2World.s8(G(w, g, 0x17))) == w.fire_point:
+			held = g
+			break
+	if held == -1:
+		return
+	for g in 23:
+		if not G(w, g, 5) or type_of(w, g) != 0x30 or st45(w, g) != 2 or st67(w, g) != 0 \
+				or not _strike_enemies(w, g) or not _strike_armed(w, g):
+			continue
+		var face: int = group_speakers(w, rng, g)[1]
+		var other: int = group_speakers(w, rng, held)[1]
+		if w.fault != "":
+			return
+		var call := ["call", g]
+		var x := Pd2World.s8(G(w, g, 0x16))
+		var y := Pd2World.s8(G(w, g, 0x17))
+		hooks.talk(face, 0x2A, 0)
+		hooks.talk(0xA, 0x2A, 1)
+		hooks.text(0x21B, 0x2A, [call, call_sign(held)])
+		hooks.talk(other, 0xB)
+		hooks.text(0x21C, 0xB, [call_sign(held)])
+		for i in 2:
+			hooks.radar_hit(x, y)
+		if hooks.agree(0x21D, [], 10) == 0:
+			hooks.text(0x21E, 0x2A, [call])
+			for i in 5:
+				hooks.radar_hit(x, y)
+			var home := _strike_fire(w, rng, g)
+			if w.fault != "":
+				return
+			if home:
+				hooks.text(0x21F, 0x2A)
+				Ai.group_retarget(w, g, rng.r16(3) + 3, 0, true)
+				set_st(w, g, 3)
+		else:
+			hooks.text(0x220, 0x2A, [call])
+		hooks.wait()
+
+
 # --- mission 1 (TACTICS1 ovseg 23) ---
 # Two maps: with a player group 0 / 2 / 4 of type 7 at the start the mission opens on mission
 # 2's map, then goes over to its own. The DS block's bytes: rules.py "part 1, mission 1".
@@ -423,6 +577,9 @@ static func _p1m1_face(w: Pd2World, rng: Pd2Random, g: int) -> int:
 ## 0x0: the flight turn, then the opening's transports and the arrivals (rules.p1m1_speech)
 static func p1m1_speech(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> int:
 	AdvScripts._flight_turn(w, rng, hooks)
+	strike_event(w, rng, hooks)
+	if w.fault != "":
+		return 0
 	var there := -1
 	for g in 23:
 		if G(w, g, 5) and G(w, g, 2) & 0xF0 == 0xA0 and at(w, g, 0x16, 4, 4):
@@ -980,6 +1137,9 @@ static func p1m2_grade(w: Pd2World, rng: Pd2Random, left: bool) -> int:
 
 static func p1m2_speech(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> int:
 	AdvScripts._flight_turn(w, rng, hooks)
+	strike_event(w, rng, hooks)
+	if w.fault != "":
+		return 0
 	var back := w.ds8(A + 0x64) & 0x40 != 0
 	for g in range(23, 64):
 		if not G(w, g, 5) or type_of(w, g) != 0xF0 or st45(w, g) != 2 or st67(w, g) == 2:

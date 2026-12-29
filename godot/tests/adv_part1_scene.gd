@@ -186,7 +186,54 @@ func second(gd) -> void:
 		if t.contains("%"):
 			want(false, "a text's argument left out: " + t)
 	want(tw.fault == "", "no fault '%s'" % tw.fault)
+	await strike_event(gd, tw, hk, rng)
 	print("adv_part1_scene: said %s" % ["\n    ".join(lines)])
+
+
+## the strike event (the debug word's bit 3): silent without the bit, refused, then allowed
+func strike_event(gd, tw: Pd2World, hk, rng: Pd2Random) -> void:
+	for l in [["en", "Authorise", "Refuse"], ["fr", "Autoriser", "Refuser"]]:
+		gd.language = l[0]
+		want(gd.adv_area_text("adv1", "strike.allow") == l[1] and gd.adv_area_text("adv1", "strike.deny") == l[2], "the choices in " + l[0])
+	gd.language = "en"
+	var raw: Dictionary = gd._raw_tables("adv1").area_texts
+	want(raw["strike.allow"].length() == 4 and raw["strike.deny"].length() == 5, "the program's own words in the import")
+	var fp := tw.fire_point
+	for g in 64:
+		AdvPart1.setG(tw, g, 5, 0)
+		for i in 16:
+			AdvPart1.setG(tw, g, 6 + i, 0xFF)
+	for v in [[1, 0x30, 0x20, 0], [2, 0x70, 0xA0, 8], [40, 0x50, 0x10, 100]]:
+		AdvPart1.setG(tw, v[0], 5, 1)
+		AdvPart1.setG(tw, v[0], 6, v[3])
+		AdvPart1.setG(tw, v[0], 0x21, v[1])
+		AdvPart1.setG(tw, v[0], 2, v[2])
+		AdvPart1.setG(tw, v[0], 0x16, fp.x)
+		AdvPart1.setG(tw, v[0], 0x17, fp.y)
+		tw.setb(v[3], 0, 0xC)
+		tw.setb(v[3], 0xD, 100)
+		tw.setb(v[3], 0xE, 40)
+	tw.setb(0, 6, 0)
+	tw.setb(100, 0xC, 0)
+	tw.setb(100, 0x36, 3)
+	tw.setb(0, 0xF, 1)
+	tw.setb(0, 0x10, 0)
+	tw.setb(0, 0x1B, 1)
+	tw.setb(0, 0x1C, 5)
+	want(AdvPart1._strike_slot(tw, 0) == 0, "a slot to strike with")
+	var was := tw.adv_debug
+	for v in [[0, [], 0, 5], [8, [1], 3, 5], [8, [0], 3, 0]]:
+		tw.adv_debug = v[0]
+		b.scripted = v[1]
+		var n := lines.size()
+		AdvPart1.strike_event(tw, rng, hk)
+		await process_frame
+		want(lines.size() - n >= v[2] and (v[0] != 0 or lines.size() == n) and b.scripted.is_empty() and tw.slot_count(0, 0) == v[3] and tw.fault == "",
+				"the strike event, word %d: %d lines, %d rounds left, fault '%s'" % [v[0], lines.size() - n, tw.slot_count(0, 0), tw.fault])
+	for t in lines:
+		if t.contains("%"):
+			want(false, "a text's argument left out: " + t)
+	tw.adv_debug = was
 
 
 ## 1-3: the column's real places at the start, the menu's texts, the charges and a wall blown

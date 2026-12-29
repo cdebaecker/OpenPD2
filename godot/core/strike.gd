@@ -430,14 +430,16 @@ static func area(w: Pd2World, rng: Pd2Random, x: int, y: int, r: int) -> Array:
 
 
 ## 0x4DF3D0: a strike's hit roll (mode 9; no base, height, aim or range terms).
-static func hit(w: Pd2World, rng: Pd2Random, s: int, t: int, slot: int) -> int:
+## cover: a value in the cover term's place (TACTICS ovseg 22 0x0's last argument), -1 none.
+static func hit(w: Pd2World, rng: Pd2Random, s: int, t: int, slot: int, cover := -1) -> int:
 	var T := Fire.hit_terms(w, s, t, slot, 9, -1, false, false)
 	var e: int = T.effectiveness
 	if e == 1:
 		return 0
 	if e == 2:
 		return 98 if rng.r16(100) < 98 else 0
-	var c: int = ((T.skill - T.cover - T.defense + T.posture + T.accuracy) * 10) / e
+	var cov: int = T.cover if cover == -1 else cover
+	var c: int = ((T.skill - cov - T.defense + T.posture + T.accuracy) * 10) / e
 	c = 98 if c >= 99 else maxi(15, c)
 	return c if rng.r16(100) < c else 0
 

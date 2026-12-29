@@ -223,6 +223,7 @@ AREA_TEXTS = {'enemy': {1: 0x911A, 2: 0x907C, 3: 0x9084},     # (the pushes in 7
               # its mission 7 (ovseg 29 0x39B, the call's AP digits at bytes 9-10)
               'p1m7.0': {1: 0x95CE},
               'agreed': {1: 0x7BB3},                                # DS:0x5EB8, the message window's
+              'strike.allow': {1: 0x8B03}, 'strike.deny': {1: 0x8B0C},     # DS:0x8A2A, the strike event's
               # part 2's mission 1 (ovseg 23 0x269)
               'p2m1.0': {2: 0x967A},
               # its mission 2 (ovseg 24 0xA; DS:0x96F2's first choice)

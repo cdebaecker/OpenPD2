@@ -4225,6 +4225,25 @@ emulated 9,000 cases, `verify_pc98_p12.py p1m2`; read in `notes/p1m2-reading.md`
   one turn in two (fixed: M16). The lent groups' list is never cleared: its empty entries take
   two turns each too (P23; fixed: M17).
 
+**The strike event** (part 1, missions 1 and 2, every turn right after the flight turn; TACTICS1 ovseg 2 0x214D;
+`rules.strike_event_pc98`, `AdvPart1.strike_event`; emulated `verify_pc98_p12.py p1strike`, 3,640 cases agree, 180
+skipped). It is off in a normal game: a hidden switch, the debug word's bit 3 (§6.4: the file ｼﾙﾊﾞｰﾅｲﾂ on the disk).
+- *When:* the first group 0-22 held (+2 bits 4-5 = 2, 6-7 = 2) at the fire point. Then each group 0-22 of type 3
+  waiting (2, 0) with, at its own point, a group 23-63 on the move (1) or in contact (2, 1), type byte & 0x50 = 0x50, that has a
+  member of class 0 or 1; and with a member that can strike before any member with an order 1 or 2 (+6).
+- *A slot that can strike:* the first with a launcher, rounds left and either a warhead 8 or a launcher ground
+  accuracy (+2) and a final ground attack that are not 0.
+- *The talk:* the waiting group calls (0x21B), the held group answers (0x21C), two hits on the radar, then the
+  question 0x21D with 許可する / 許可しない. Refused: 0x220, nothing else, asked again next turn.
+- *Allowed* (0x21E, five hits on the radar): the targets are the members of class 0 and 1 of the groups 23-63 at the point with +2 bits
+  4-5 = 1 or 2 and type 0xF0 or 0x50 exactly. Each member of the strike group makes (random(area / 3 + 1) + 1) × rounds hits
+  with its slot, area = 1 + 3r(r + 1) hexes of the launcher's radius r, one target after the other, then the slot is
+  empty. A hit: ATTACK experience and a shot counted; the strike's hit roll with a cover of 1, the damage without cover;
+  ATTACK again when there is damage. A target left with no condition, no AP or a broken movement gear is destroyed.
+- *Home:* when exactly two members have no round left in any slot: 0x21F, the group's point becomes (3-5, 0), +2 bits 4-5 = 3.
+- Kept from the original: "exactly two" (one, or three and more, do not go home); the turn round the targets stops back at
+  the group it began with, whose earlier members are not taken again; a target destroyed by the hit is credited twice (one kill with "Fix bugs", M33).
+
 **Part 1, mission 3** (ランドスリップ, Landslip; TACTICS1 ovseg 25; `rules.p1m3_*`, `core/adv_part1.gd`;
 emulated 6,000 cases, `verify_pc98_p12.py p1m3`; read in `notes/p1m3-reading.md`):
 - **The column.** Groups 23–31 (12 units each) go by the 18 points of DS:0x943A from (4, 0) to
@@ -5356,7 +5375,7 @@ differences (`rules.tactics_debug_pc98`, `tactics_map_load_pc98`, `battle_start_
 battle_start_pc98 / turn_start_pc98`, fixtures `adv_start` 200, 7 of 8 planted bugs caught,
 the eighth unreachable):
 - *The debug word* DS:0x9ABF: `tac_sys.bin`'s first word & 0xE111 (no file: 0), | 8 if the
-  half-width kana file "ｼﾙﾊﾞｰﾅｲﾂ" opens, | 0x800 if "お店" opens. Plus Dash's bits 1 (easy),
+  half-width kana file "ｼﾙﾊﾞｰﾅｲﾂ" opens (part 1's strike event, "The strike event"), | 0x800 if "お店" opens. Plus Dash's bits 1 (easy),
   5 and 7 (the whole map seen) are masked out: **the PC-98 battle never has them**. The port
   reads the three on its disk user://adv (`battle._adv_debug_files`): `TAC_SYS.BIN`, and the
   files named by DS:0x61FE (half-width kana) and DS:0x8829 (お店, SJIS 82 A8 93 58). A

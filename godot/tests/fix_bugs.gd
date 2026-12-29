@@ -683,6 +683,31 @@ func _adv_part1() -> void:
 		return out
 	r = both(m23)
 	check("M23", r[0], [false, true], r[1], [true, false])
+	# M33: a target the strike event destroys counts as one kill
+	var m33 := func(fix: bool) -> Array:
+		var out := []
+		for seed_ in 60:
+			var w := world(fix, true)
+			in_play(w, 0, 20, 20)
+			in_play(w, 100, 20, 22, 3)
+			w.setb(100, 0xD, 1)
+			w.setb(100, 0xE, 40)
+			join(w, 0, [0])
+			join(w, 40, [100])
+			w.setb(0, 0xF, 1)
+			w.setb(0, 0x10, 0)
+			w.setb(0, 0x1B, 1)
+			w.setb(0, 0x1C, 5)
+			AdvPart1._strike_hit(w, Pd2Random.new(seed_, true), 0, 0, 100)
+			if w.ub(100, 0) & 1:
+				var kills := 0
+				for i in 4:
+					kills += w.combat[Action.STATS_SIZE * w.ucrew(0, 15) + i]
+				if not kills in out:
+					out.append(kills)
+		return out
+	r = both(m33)
+	check("M33", r[0], [2], r[1], [1])
 
 
 func _adv_part2() -> void:
