@@ -9,6 +9,7 @@ extends Node
 ## - auto_text: a click wait goes on by itself after 3 s;
 ## - music / sfx: volumes 0-10;
 ## - music_source: "ask" (the title's list, as the game), "cd", "midi";
+## - adv_music: Advanced's music driver, "midi" or "fm" (the PC-98 game's STARTUP.EXE asked);
 ## - skip_logos: the logos not played at start;
 ## - map_window: the battle's map window, "full" (the screen left of the panel: 9 x 14
 ##   cells) or "game" (the game's default without userinf.dat: 0x180 x 0x168, 8 x 10 cells);
@@ -22,6 +23,7 @@ const LANGUAGES := ["auto", "en", "fr", "ja"]
 const WINDOWS := ["x1", "x2", "x3", "full"]
 const RULES := ["", "dash", "adv"]
 const SOURCES := ["ask", "cd", "midi"]
+const ADV_SOURCES := ["midi", "fm"]
 const STEP_MS := [0x21, 12, 0]          # a unit's hex step (the game: 0x21 ms)
 const ANIM_SCALE := [1.0, 0.5, 0.25]    # the anime's frame waits
 const FLIGHT_STEPS := [2, 5, 12]        # the missiles' flight steps a frame
@@ -34,6 +36,7 @@ var auto_text := false
 var music := 10
 var sfx := 10
 var music_source := "ask"
+var adv_music := "midi"
 var skip_logos := false
 var map_window := "full"
 var map_zoom := false               # the port's: the battle map zoomed with the wheel, dragged
@@ -66,6 +69,7 @@ func load_file() -> void:
 	music = clampi(int(c.get_value("options", "music", music)), 0, 10)
 	sfx = clampi(int(c.get_value("options", "sfx", sfx)), 0, 10)
 	music_source = _pick(str(c.get_value("options", "music_source", music_source)), SOURCES, music_source)
+	adv_music = _pick(str(c.get_value("options", "adv_music", adv_music)), ADV_SOURCES, adv_music)
 	skip_logos = bool(c.get_value("options", "skip_logos", skip_logos))
 	map_window = "game" if str(c.get_value("options", "map_window", map_window)) == "game" else "full"
 	map_zoom = bool(c.get_value("options", "map_zoom", map_zoom))
@@ -85,6 +89,7 @@ func save_file() -> void:
 	c.set_value("options", "music", music)
 	c.set_value("options", "sfx", sfx)
 	c.set_value("options", "music_source", music_source)
+	c.set_value("options", "adv_music", adv_music)
 	c.set_value("options", "skip_logos", skip_logos)
 	c.set_value("options", "map_window", map_window)
 	c.set_value("options", "map_zoom", map_zoom)
@@ -125,6 +130,7 @@ func apply_language(start := false) -> void:
 
 func apply_audio() -> void:
 	GameAudio.set_volumes(music / 10.0, sfx / 10.0)
+	GameAudio.set_adv_source(adv_music)
 
 
 func apply_window(start := false) -> void:

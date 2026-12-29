@@ -14,9 +14,10 @@ extends Node
 ##   mode is DS:0x50CE71: 1 (MIDI) when the CD is not there; with the CD the title asks
 ##   (list DS:0x518918: CD-DA 0, MIDI 1). Pd2.exe sets no volume and has no option that
 ##   turns the sound or the music off (DS:0x554902 is always 7).
-## - Advanced's (the PC-98 game's MIDI driver, notes/adv-music.md; user://import/adv/audio,
-##   music.json: the 11 tunes, each with its loop, its fade out and the sound effects at its
-##   tempo): adv_music(n), adv_fade(), adv_se(n).
+## - Advanced's (the PC-98 game's MIDI or FM driver, notes/adv-music.md; user://import/adv/audio,
+##   music.json: the 11 tunes of each, with their loop, their fade out and the sound effects at
+##   their tempo): adv_music(n), adv_fade(), adv_se(n). The FM tunes play as the board's parts:
+##   the sound effects take square waves from them.
 ## log: every cue in order, for the tests (they run headless, with no audio heard).
 
 const DIR := "user://import/audio"
@@ -38,6 +39,10 @@ var _adv_level := 1.0           # the driver's volume (80h = 1)
 var _adv_out: Tween             # the fade out, and the tune waiting for its end
 var _adv_db := 0.0
 var _adv_last := 0              # the tune whose tempo the sound effects take
+var adv_source := "midi"        # the driver chosen: "midi", "fm"
+var _adv_fm: AudioStreamSynchronized   # the FM tune playing: its FM parts, its square waves
+var _adv_fx := []               # the FM effect playing: [its priority, the waves it has]
+var _adv_fx_end: Tween
 
 
 func _ready() -> void:
@@ -217,8 +222,53 @@ func adv_fade() -> void:
 func adv_se(n: int) -> void:
 	## 51C:769(n): the driver's sound effect 0-4, one at a time (the attacks' windows)
 	log.append(["adv_se", n])
-	var l: Array = adv.get("tunes", {}).get(str(_adv_last), {}).get("se", [])
-	_wave_start(_stream(str(l[n]), ADV_DIR) if n >= 0 and n < l.size() else null)
+	var l: Array = _adv_tune(_adv_last).get("se", [])
+	if n < 0 or n >= l.size():
+		return
+	if l[n] is Dictionary:
+		_fm_se(l[n])
+	else:
+		_wave_start(_stream(str(l[n]), ADV_DIR))
+
+
+func _fm_se(e: Dictionary) -> void:
+	## EMI.COM's function 0Ah: nothing over an effect of a higher priority
+	if not _adv_fx.is_empty() and int(_adv_fx[0]) > int(e.prio):
+		return
+	if _adv_fx_end != null:
+		_adv_fx_end.kill()
+	_adv_fx = [int(e.prio), int(e.mask)]
+	_wave_start(_stream(str(e.file), ADV_DIR))
+	_fm_mix()
+	_adv_fx_end = create_tween()
+	_adv_fx_end.tween_interval(float(e.seconds))
+	_adv_fx_end.tween_callback(func():
+		_adv_fx = []
+		_fm_mix())
+
+
+func adv_sources() -> Array:
+	## the drivers whose tunes were imported
+	return [["midi", "tunes"], ["fm", "fm"]].filter(func(s): return not adv.get(s[1], {}).is_empty()).map(func(s): return s[0])
+
+
+func set_adv_source(s: String) -> void:
+	## (the port's option: STARTUP.EXE's choice) the current tune starts again from it
+	if s == adv_source:
+		return
+	adv_source = s
+	if adv_playing and _adv_out == null:
+		_adv_start()
+
+
+func _adv_tune(n: int) -> Dictionary:
+	## tune n from the chosen driver, or the other when it alone was imported
+	var a: Array = ["tunes", "fm"] if adv_source == "midi" else ["fm", "tunes"]
+	for k in a:
+		var e: Dictionary = adv.get(k, {}).get(str(n), {})
+		if not e.is_empty():
+			return e
+	return {}
 
 
 func _adv_volume(f: float) -> void:
@@ -226,11 +276,38 @@ func _adv_volume(f: float) -> void:
 	_adv.volume_db = _adv_db + (linear_to_db(f * f) if f > 0.001 else -80.0)
 
 
+var _fm_down := 0                 # the fade out's steps taken
+
+func _fm_mix() -> void:
+	## the FM tune's streams: the FM parts; the square waves (one stream, or in the battles'
+	## tunes three, and the first two with the noise an effect sends to every wave). A step of
+	## the fade out is 3 of the chip's 0.75 dB on the FM parts, one of the waves' 16 levels (3 dB)
+	if _adv_fm == null:
+		return
+	var own := _adv_fm.stream_count == 6
+	for i in _adv_fm.stream_count:
+		var on := true
+		if own and i > 0:
+			var c := (i - 1) % 3
+			on = i <= 3 if _adv_fx.is_empty() else i > 3 and not int(_adv_fx[1]) >> c & 1
+		_adv_fm.set_sync_stream_volume(i, (-2.25 if i == 0 else -3.0) * _fm_down if on else -80.0)
+
+
+func _fm_step(k: int) -> void:
+	if k != _fm_down:
+		_fm_down = k
+		_fm_mix()
+
+
 func _adv_fade_out() -> void:
 	if _adv_out != null:                 # (fading already)
 		return
 	_adv_out = create_tween()
-	_adv_out.tween_method(_adv_volume, 1.0, 0.0, float(adv.tunes[str(_adv_last)].fade))
+	if _adv_fm != null:                  # speed 8: a step every 9 ticks, stopped at the 12th
+		_adv_out.tween_method(func(x: float): _fm_step(mini(int(x) + 1, 11)), 0.0, 11.0, 99 * float(_adv_tune(_adv_last).tick))
+		_adv_out.tween_callback(_adv_start)
+		return
+	_adv_out.tween_method(_adv_volume, 1.0, 0.0, float(_adv_tune(_adv_last).fade))
 	_adv_out.tween_callback(_adv_start)
 
 
@@ -239,11 +316,32 @@ func _adv_start() -> void:
 	_adv_out = null
 	_adv.stop()
 	_adv_volume(1.0)
-	var e: Dictionary = adv.get("tunes", {}).get(str(adv_playing), {})
-	var s := _stream(str(e.file), ADV_DIR) if not e.is_empty() else null
+	_adv_fm = null
+	_fm_down = 0
+	var e := _adv_tune(adv_playing)
+	if e.is_empty():
+		return
+	var s: AudioStream
+	if e.has("files"):
+		var l: Array = e.files + e.get("hiss", [])
+		var y := AudioStreamSynchronized.new()
+		y.stream_count = l.size()
+		for i in l.size():
+			y.set_sync_stream(i, _adv_loop(_stream(str(l[i]), ADV_DIR), e))
+		_adv_fm = y
+		_fm_mix()
+		s = y
+	else:
+		s = _adv_loop(_stream(str(e.file), ADV_DIR), e)
 	if s == null:
 		return
 	_adv_last = adv_playing
+	_adv.stream = s
+	_adv.play()
+
+
+func _adv_loop(s: AudioStream, e: Dictionary) -> AudioStream:
+	## the stream going back to its loop's start
 	if s is AudioStreamOggVorbis:
 		(s as AudioStreamOggVorbis).loop = e.loop != null
 		(s as AudioStreamOggVorbis).loop_offset = float(e.loop) if e.loop != null else 0.0
@@ -252,8 +350,7 @@ func _adv_start() -> void:
 		wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		wv.loop_begin = int(float(e.loop) * wv.mix_rate)
 		wv.loop_end = int(float(e.seconds) * wv.mix_rate)
-	_adv.stream = s
-	_adv.play()
+	return s
 
 
 func cues(kind := "") -> Array:

@@ -260,6 +260,7 @@ const OPTIONS := [
 	["UI_OPT_MUSIC", "music", [0, 2, 4, 6, 8, 10], ["0", "2", "4", "6", "8", "10"]],
 	["UI_OPT_SFX", "sfx", [0, 2, 4, 6, 8, 10], ["0", "2", "4", "6", "8", "10"]],
 	["UI_OPT_SOURCE", "music_source", ["ask", "cd", "midi"], ["UI_OPT_ASK", "CD", "MIDI"]],
+	["UI_OPT_ADV_MUSIC", "adv_music", ["midi", "fm"], ["MIDI", "FM"]],
 	["UI_OPT_LOGOS", "skip_logos", [false, true], ["UI_OPT_PLAY", "UI_OPT_SKIP"]],
 	["UI_OPT_MAP_WINDOW", "map_window", ["full", "game"], ["UI_OPT_MAP_FULL", "UI_OPT_MAP_GAME"]],
 	["UI_OPT_MAP_ZOOM", "map_zoom", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
@@ -312,7 +313,7 @@ func option_step(i: int) -> void:
 		"window":
 			Settings.geometry = Rect2i()
 			Settings.apply_window()
-		"music", "sfx":
+		"music", "sfx", "adv_music":
 			Settings.apply_audio()
 			if o[1] == "sfx":
 				GameAudio.se(0)                    # (a sample of the new volume)

@@ -60,6 +60,9 @@ func _init() -> void:
 	ga.adv_music(3)
 	ga.music_start(5)
 	check("Plus Dash's music takes over", ga.adv_playing == 0 and ga._adv_out != null)
+	await create_timer(float(tunes["3"].fade) + 0.2).timeout
+	ga.music_stop()
+	await _fm(p)
 	# the title's list and back
 	load("res://ui/title_view.gd").logos_done = true
 	var boot = load("res://ui/boot.tscn").instantiate()
@@ -85,6 +88,67 @@ func _init() -> void:
 	quit(1 if bad else 0)
 
 
+func _fm(p: AudioStreamPlayer) -> void:
+	## the FM version: its streams, the waves an effect takes, its fade out, the choice
+	var fm: Dictionary = ga.adv.fm
+	var whole := fm.size() == 11
+	for n in fm:
+		var e: Dictionary = fm[n]
+		var battle: bool = int(n) in [5, 6, 7, 8]
+		whole = whole and e.files.size() == (4 if battle else 2) and e.get("hiss", []).size() == (2 if battle else 0) \
+				and float(e.loop) > 0.0 and float(e.loop) < float(e.seconds) and e.se.size() == 5
+		for f in e.files + e.get("hiss", []):
+			var s: AudioStream = ga._stream(str(f), ga.ADV_DIR)
+			whole = whole and s != null and absf(s.get_length() - float(e.seconds)) < 0.05
+	check("FM: the 11 tunes, their streams, their 5 sounds", whole)
+	check("both drivers' tunes", ga.adv_sources() == ["midi", "fm"], ga.adv_sources())
+	ga.adv_music(6)
+	ga.set_adv_source("fm")
+	check("FM chosen: its streams", p.stream is AudioStreamSynchronized)
+	if not p.stream is AudioStreamSynchronized:
+		return
+	var y: AudioStreamSynchronized = p.stream
+	var vol := func() -> Array: return range(y.stream_count).map(func(i): return y.get_sync_stream_volume(i))
+	check("FM chosen: the tune starts again from it", p.playing and y.stream_count == 6 and y.get_sync_stream(0) == ga._stream("adpd_b0f.ogg", ga.ADV_DIR))
+	check("its waves without the noise", vol.call() == [0.0, 0.0, 0.0, 0.0, -80.0, -80.0], vol.call())
+	check("its streams loop", range(6).all(func(i): return y.get_sync_stream(i).loop and absf(y.get_sync_stream(i).loop_offset - float(fm["6"].loop)) < 0.001))
+	ga.adv_se(0)
+	check("sound 0 takes the third wave, its noise on the others", vol.call() == [0.0, -80.0, -80.0, -80.0, 0.0, 0.0], vol.call())
+	ga.adv_se(2)
+	check("sound 2 (a higher priority) takes two", vol.call() == [0.0, -80.0, -80.0, -80.0, 0.0, -80.0], vol.call())
+	var w: AudioStream = ga._wave.stream
+	ga.adv_se(1)
+	check("nothing over sound 2", ga._wave.stream == w and w == ga._stream(str(fm["6"].se[2].file), ga.ADV_DIR))
+	await create_timer(float(fm["6"].se[2].seconds) + 0.1).timeout
+	check("the waves given back", vol.call() == [0.0, 0.0, 0.0, 0.0, -80.0, -80.0], vol.call())
+	ga.adv_se(1)
+	check("then sound 1", ga._wave.stream == ga._stream(str(fm["6"].se[1].file), ga.ADV_DIR))
+	await create_timer(float(fm["6"].se[1].seconds) + 0.1).timeout
+	var tick := float(fm["6"].tick)
+	ga.adv_fade()
+	await create_timer(22.5 * tick).timeout
+	check("the fade out's third step", vol.call().slice(0, 4) == [-6.75, -9.0, -9.0, -9.0], vol.call())
+	await create_timer(60 * tick).timeout
+	check("still fading", p.playing, vol.call())
+	await create_timer(16.5 * tick + 0.1).timeout
+	check("stopped at the twelfth", not p.playing)
+	ga.adv_music(1)
+	check("the title's tune: two streams at their level", p.playing and p.stream.stream_count == 2 and p.stream.get_sync_stream_volume(1) == 0.0)
+	ga.adv_fade()
+	await create_timer(99 * float(fm["1"].tick) + 0.1).timeout
+	var kept: Dictionary = ga.adv.tunes
+	ga.adv.tunes = {}
+	ga.adv_source = "midi"
+	check("only FM imported: it plays", ga._adv_tune(1).has("files") and ga.adv_sources() == ["fm"])
+	ga.adv.tunes = kept
+	ga.adv.fm = {}
+	ga.adv_source = "fm"
+	check("only MIDI imported: it plays", ga._adv_tune(1).has("file") and ga.adv_sources() == ["midi"])
+	ga.adv.fm = fm
+	ga.adv_source = "midi"
+	check("MIDI again", not ga._adv_tune(1).has("files"))
+
+
 func _mission(gd, part: int, m: int) -> void:
 	var tag := "%d-%d" % [part, m]
 	var bw: Pd2World = gd.adv_brief3_world(part, m)
@@ -108,7 +172,8 @@ func _mission(gd, part: int, m: int) -> void:
 	var tune: int = 8 if part == 2 and m == 7 else 4 + part
 	check("%s's battle: tune %d" % [tag, tune], ga.cues("adv_music") == [["adv_music", tune]], ga.log)
 	# a load inside the battle, and the shop's list
-	var w: Pd2World = b.adv_tactics_w
+	# (a world of its own: the battle's is in the enemy's turn, no time for a load)
+	var w: Pd2World = b.adv_tactics_w.duplicate_world()
 	check("%s's shop: tune %d put back" % [tag, tune], Action._shop_music(w, m, true) == tune, Action._shop_music(w, m, true))
 	var hk = b.AdvShopHooks.new()
 	hk.battle = b

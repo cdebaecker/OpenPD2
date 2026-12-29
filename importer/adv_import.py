@@ -34,7 +34,8 @@ Written, next to the Plus Dash import:
   adv/audio/                     the 11 tunes and the sound effects rendered with FluidSynth
                                  (adv_music.py; --fluidsynth, or on PATH; --soundfont, default
                                  Windows' gm.dls), music.json: each tune's file, length, loop
-                                 start, fade out and effects. Without FluidSynth: no sound
+                                 start, fade out and effects. Without FluidSynth: no MIDI.
+                                 The FM version too (adv_fm.py, ym2203.py; numpy, EMI.COM)
 Nothing from the game is in this repository: everything comes from SOURCE.
 The format readers are in formats/.
 """
@@ -736,7 +737,7 @@ def main():
     export_save(files, by_name, a.out)
     export_shell(files, by_name, a.out)
     export_opening(by_name, a.out)
-    adv_music.export(by_name, a.out, a.fluidsynth, a.soundfont)
+    adv_music.export({**by_name, **{n: files[n] for n in ('EMI.COM',) if n in files}}, a.out, a.fluidsynth, a.soundfont)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
                                        for p, (h, v) in found.items()}}
     json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)

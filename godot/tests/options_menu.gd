@@ -51,7 +51,7 @@ func _init() -> void:
 		l = _find(boot.title.holder, "title_list")
 	var rows: Array = l.items if l.items.size() > 0 else []
 	print("rows %d: %s" % [rows.size(), rows])
-	ok = ok and rows.size() == 13
+	ok = ok and rows.size() == 14
 	l.answer(2)
 	await process_frame
 	await process_frame
@@ -68,7 +68,7 @@ func _init() -> void:
 	print("pace row after the step: %s" % row2)
 	# "Fix bugs": off at first, on once stepped, and saved
 	var fix0: bool = st.fix_bugs
-	l.answer(10)
+	l.answer(11)
 	await process_frame
 	await process_frame
 	c.load(st.path)
@@ -81,7 +81,7 @@ func _init() -> void:
 	# "Rules": each game's own, Plus Dash, Advanced, and round again
 	var seen := [st.rules]
 	for i in 3:
-		l.answer(11)
+		l.answer(12)
 		await process_frame
 		await process_frame
 		c.load(st.path)
@@ -90,9 +90,20 @@ func _init() -> void:
 		while l == null:
 			await process_frame
 			l = _find(boot.title.holder, "title_list")
-	print("rules %s, last row %s" % [seen, str(l.items[11])])
+	print("rules %s, last row %s" % [seen, str(l.items[12])])
 	ok = ok and seen == ["", "dash", "adv", ""]
-	l.answer(12)                                 # Back
+	# "Advanced's music": MIDI, FM, saved
+	l.answer(7)
+	await process_frame
+	await process_frame
+	c.load(st.path)
+	print("Advanced's music %s, saved %s, the player's %s" % [st.adv_music, c.get_value("options", "adv_music", "-"), ga.adv_source])
+	ok = ok and st.adv_music == "fm" and c.get_value("options", "adv_music", "-") == "fm" and ga.adv_source == "fm"
+	l = null
+	while l == null:
+		await process_frame
+		l = _find(boot.title.holder, "title_list")
+	l.answer(13)                                 # Back
 	var back := false
 	for i in 60:
 		await process_frame

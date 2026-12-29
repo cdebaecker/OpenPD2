@@ -350,8 +350,25 @@ FADE = 127                      # ticks: speed 2, 80h to 0 by 2 every other tick
 
 def export(banks, out, fluidsynth, soundfont):
     """adv/audio: the tunes and the sound effects rendered (<name>.ogg), and music.json:
-    tunes {n: {file, seconds, loop: where it goes back to, fade: seconds, se: [a file each]}}"""
+    tunes {n: {file, seconds, loop: where it goes back to, fade: seconds, se: [a file each]}}
+    (the MIDI ones), fm (adv_fm.export's)"""
     import json
+    import os
+    import adv_fm
+    import pd2_import
+    root = os.path.join(out, 'adv', 'audio')
+    os.makedirs(root, exist_ok=True)
+    out = {'soundfont': '', 'tunes': {}, 'fm': adv_fm.export(banks, root)}
+    fs, sf = pd2_import.find_fluidsynth(fluidsynth), soundfont or pd2_import.default_soundfont()
+    if fs and sf:
+        out['soundfont'], out['tunes'] = os.path.basename(sf), _export_midi(banks, root, fs, sf)
+    else:
+        print('  music: MIDI not rendered (no %s)' % ('FluidSynth' if not fs else 'SoundFont'))
+    with open(os.path.join(root, 'music.json'), 'w', encoding='utf-8') as f:
+        json.dump(out, f, indent=1)
+
+
+def _export_midi(banks, root, fs, sf):
     import os
     import subprocess
     import tempfile
@@ -359,12 +376,6 @@ def export(banks, out, fluidsynth, soundfont):
     from array import array
     from concurrent.futures import ThreadPoolExecutor
     import pd2_import
-    root = os.path.join(out, 'adv', 'audio')
-    os.makedirs(root, exist_ok=True)
-    fs, sf = pd2_import.find_fluidsynth(fluidsynth), soundfont or pd2_import.default_soundfont()
-    if not (fs and sf):
-        print('  music: not rendered (no %s)' % ('FluidSynth' if not fs else 'SoundFont'))
-        return
     names = [x.strip() for x in banks['MIDI.CFG'].decode('ascii').splitlines()][1:12]
     n_se = struct.unpack_from('<H', banks['SE_MIDI.DAT'])[0] // 2
     with tempfile.TemporaryDirectory() as tmp:
@@ -402,6 +413,5 @@ def export(banks, out, fluidsynth, soundfont):
             return str(k + 1), e
         with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as ex:
             tunes = dict(ex.map(tune, range(len(names))))
-    with open(os.path.join(root, 'music.json'), 'w', encoding='utf-8') as f:
-        json.dump({'soundfont': os.path.basename(sf), 'tunes': tunes}, f, indent=1)
     print('  music: %d tunes rendered with %s' % (len(tunes), os.path.basename(sf)))
+    return tunes
