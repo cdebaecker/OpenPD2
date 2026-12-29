@@ -197,25 +197,25 @@ func _menu() -> void:
 const BOX_LABELS := [[0x510444, 0x51044C], [0x510454, 0x51045C]]
 
 
-func _window_hold(gw: GameWindow) -> Control:
+func _window_hold(gw: GameWindow, on: TitleView = null) -> Control:
 	var hold := Control.new()
 	hold.size = Vector2(TitleView.W, TitleView.H)
 	hold.mouse_filter = Control.MOUSE_FILTER_STOP
 	hold.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed:
 			gw.outside(ev.button_index))
-	title.holder.add_child(hold)
+	(on if on != null else title).holder.add_child(hold)
 	return hold
 
 
-func list_window(x: int, y: int, cols: int, labels: Array, cancel: bool, most := 0) -> int:
+func list_window(x: int, y: int, cols: int, labels: Array, cancel: bool, most := 0, on: TitleView = null) -> int:
 	## 0x452A10(NULL, n, list, x, y, cols, .., right click allowed): the pick; -2 on a right
-	## click when allowed
+	## click when allowed. on: another screen than the title's, its colours
 	var gw := GameWindow.select_window(x, y, cols, 0, 1, labels, cols, [], cancel, most)
 	gw.blink_ms = 50                 # (a 0x452A10 list: 50 ms blinks)
-	gw.pal16 = title.pal16()
+	gw.pal16 = (on if on != null else title).pal16()
 	gw.role = "title_list"
-	var hold := _window_hold(gw)
+	var hold := _window_hold(gw, on)
 	hold.add_child(gw)
 	var v: int = await gw.chosen
 	hold.queue_free()
@@ -551,7 +551,7 @@ func _title_done(entry: String, res: Array, w: Pd2World) -> void:
 	queue_free()
 
 
-func _advanced() -> void:
+func _advanced(tune := true) -> void:
 	## The port's entry to Advanced POWER DoLLS 2 (PC-98): PD2SHELL's campaign list (DS:0x13B,
 	## the three campaigns; its scenario select is not offered yet), its question "%sキャンペーン：
 	## %sを始めます" (kind, name), then the new game (MAKEINIT "0": GameData.adv_brief3_world)
@@ -565,8 +565,16 @@ func _advanced() -> void:
 		rows.append(_adv_name("UI_ADV_CAMPAIGN_%d" % p, str(names[p - 1]).strip_edges() if p - 1 < names.size() else ""))
 	if AdvOpening.available():                  # (the shell's own menu has it)
 		rows.append(ui("UI_OPENING"))
-	GameAudio.adv_music(1)                      # (PD2SHELL's title: this list stands for it)
+	var clear := _adv_clear()
+	if not clear.is_empty():                    # (the shell's sixth region)
+		rows.append(ui("UI_ADV_EXTRAS"))
+	if tune:
+		GameAudio.adv_music(1)                  # (PD2SHELL's title: this list stands for it)
 	var pick: int = await list_window(0x120, 0xB0, 24, rows, true)
+	if not clear.is_empty() and pick == rows.size() - 1:
+		await _adv_extras(sh, clear)
+		_advanced(false)
+		return
 	if pick == parts.size() and pick < rows.size():
 		await _advanced_opening(_adv_name("UI_ADV_OPENING", str(sh.get("opening", ""))))
 		return
@@ -612,6 +620,139 @@ func _advanced_opening(q: String) -> void:
 	await view.play()
 	view.queue_free()
 	await _show_title()
+
+
+# --- the shell's extras (PD2SHELL 0x40E6-0x43F8; notes/adv-ending.md) -------------------------------
+
+const ADV_RED := "\u0001" + "\u004F"         # %a4F: closed
+const ADV_LIT := "\u0001" + "\u00FF"         # %aFF
+var adv_clear: Variant = null            # tests: clearinf.bin's bytes in place of the player's
+var adv_view: AdvEnding = null           # the extras' screen while it is up
+var adv_shown := Callable()              # tests: called with ViewEnding's operations
+
+
+func _adv_clear() -> PackedByteArray:
+	## clearinf.bin (REPORTn writes it at a mission won) when its CRC is right, else empty: a byte
+	## from +0xB for each mission, 7 a campaign
+	var d: PackedByteArray = adv_clear if adv_clear != null \
+			else SaveFiles.adv_disk().get(Report3.CLEAR, {}).get("data", PackedByteArray())
+	d = d.slice(0, 0x22)
+	return d if d.size() == 0x22 and Brief3.save_crc(d) == 0 else PackedByteArray()
+
+
+func _adv_extras(sh: Dictionary, clear: PackedByteArray) -> void:
+	## the three extras, a closed one in red: ViewEnding until Deadfall's last mission is won,
+	## ListeningRoom without the music
+	var ja: Array = sh.get("extras", ["", "", ""])
+	var open := [true, clear[0x18] != 0, not GameAudio.adv.is_empty()]
+	var rows := []
+	for i in 3:
+		rows.append((ADV_LIT if open[i] else ADV_RED) + _adv_name("UI_ADV_EXTRA_%d" % (i + 1), str(ja[i])))
+	match await _adv_list(0x1F0, 13, rows):
+		0:
+			rows = []
+			for p in 3:
+				rows.append(_adv_name("UI_ADV_CAMPAIGN_%d" % (p + 1), str(sh.campaigns[p]).strip_edges()))
+			var c: int = await _adv_list(0x1D2, 18, rows)
+			if c >= 0:
+				await _adv_complete(c, clear, str(sh.get("scenario", "")))
+		1:
+			if open[1]:
+				await _adv_view_ending()
+		2:
+			# (the tune picked goes on when the list is left)
+			rows = []
+			var names: Array = sh.get("tunes", [])
+			for i in 11:
+				rows.append(_adv_name("UI_ADV_TUNE_%d" % (i + 1), str(names[i]) if i < names.size() else ""))
+			while true:
+				var n: int = await _adv_list(0x1F0, 12, rows)
+				if n < 0:
+					break
+				GameAudio.adv_music(n + 1)
+
+
+func _adv_list(x: int, cols: int, rows: Array, on: TitleView = null) -> int:
+	## a list at the shell's place (y 0x1A), wider for a translation, kept on the screen
+	for r in rows:
+		cols = maxi(cols, GameWindow.text_cols(str(r)))
+	return await list_window(mini(x, TitleView.W - 16 - 8 * cols), 0x1A, cols, rows, true, rows.size(), on)
+
+
+func _adv_complete(c: int, clear: PackedByteArray, ja: String) -> void:
+	## 13a8:9FD(c): a campaign's scenarios on kabe1.gcp, those not won in red; one that is shows
+	## its picture until a click. Deadfall's sixth is left out (it has no picture: the seventh
+	## follows it at once); P-Works' first two show single.gcp.
+	await title.fade(0)
+	var view := AdvEnding.new()
+	view.part = c + 1
+	view.fast = title.fast
+	title.add_child(view)
+	adv_view = view
+	var count: int = [7, 6, 3][c]
+	var wall := false
+	while true:
+		if not wall:
+			await view.fade(0)
+			view.screen_file("/adv/kabe1.bmp")
+			await view.fade(100)
+			wall = true
+		var rows := []
+		for i in count:
+			var m := i + (1 if c == 1 and i == 5 else 0)
+			rows.append((ADV_LIT if clear[0xB + 7 * c + m] else ADV_RED)
+					+ _adv_name("UI_ADV_SCENARIO", ja).replace("%d", str(m + 1)))
+		var pick := await _adv_list(0x1D2, 9, rows, view)
+		if pick < 0:
+			break
+		var k := pick + (1 if c == 1 and pick == 5 else 0)
+		if clear[0xB + 7 * c + k] == 0:
+			continue
+		wall = false
+		await view.fade(0)
+		if c == 2 and pick != 2:
+			view.part_picture("single", 0)
+		else:
+			view.part_picture("m_clr", k)
+		await view.fade(100)
+		await view.click()
+	await view.fade(0)
+	view.queue_free()
+	adv_view = null
+	await title.fade(100)
+
+
+class EndingHooks extends Report3.MainHooks:
+	var ops := []
+
+	func music(n: int) -> void:
+		GameAudio.adv_music(n)
+
+	func ending(k: int) -> void:
+		ops = Report3.ending(k)
+
+
+func _adv_view_ending() -> void:
+	## REPORT2 "4" (Report3.view_ending), then the title again, from the ending's white
+	GameAudio.adv_fade()
+	await title.fade(0)
+	var hk := EndingHooks.new()
+	Report3.main(GameData.adv_report_ds("adv2"), {Report3.CLEAR: {"data": _adv_clear(), "time": 0, "date": 0}},
+			0x34, hk, SaveFiles.dos_now(), true, 2)
+	if adv_shown.is_valid():
+		adv_shown.call(hk.ops)
+	if not hk.ops.is_empty():
+		var view := AdvEnding.new()
+		view.part = 2
+		view.fast = title.fast
+		title.add_child(view)
+		adv_view = view
+		await view.play_ops(hk.ops)
+		title.pal_now(200)
+		view.queue_free()
+		adv_view = null
+	GameAudio.adv_music(1)
+	await title.fade(100)
 
 
 func _adv_name(key: String, ja: String) -> String:

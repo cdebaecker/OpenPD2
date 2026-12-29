@@ -395,15 +395,6 @@ func _draw() -> void:
 		if y1 > y0:
 			draw_texture_rect_region(tex, Rect2(0xC0, y0, tex.get_width(), y1 - y0),
 				Rect2(0, y0 - top, tex.get_width(), y1 - y0), mod)
-	if _adv_roll != null and _adv_roll[0]:
-		# REPORT3's roll: line j of the picture at y 400 - t + j, x 0xB8 (planes B / R moved
-		# up a line a vsync, the next line written at the bottom)
-		var rt: Texture2D = _adv_roll[0]
-		var t: int = _adv_roll[1]
-		var j0 := maxi(t - 400, 0)
-		if t > j0:
-			draw_texture_rect_region(rt, Rect2(0xB8, 400 - t + j0, rt.get_width(), t - j0),
-				Rect2(0, j0, rt.get_width(), t - j0), mod)
 	if not _card.is_empty():
 		var c: Color = _card.fill
 		for r in CARD_RECTS:
@@ -649,43 +640,16 @@ func _adv_score(ops: Array) -> void:
 var adv_score_shown := 0               # (the score screens shown: the shot probe waits on it)
 
 
-var _adv_roll: Variant = null          # [texture, lines in]: REPORT3's staff roll
-
-
 func _adv_ending(ops: Array) -> void:
-	## REPORT3 c3d:3's ending (Report3.ending's operations): the pictures at (0, 0), the
-	## waits in vsyncs (56.4 a second, no skip), the staff roll a line a vsync, a click and
-	## the fade to white
-	var camp: String = battle.campaign
-	for op in ops:
-		match str(op[0]):
-			"fade":
-				await _fade(int(op[1]) / 100.0)
-			"clear":
-				_blank()
-				_adv_roll = null
-			"picture":
-				var nm := str(op[1]).get_basename()
-				_adv_roll = null
-				var b := _bright
-				_picture(nm, maxi(int(op[2]), 0))
-				_bright = b
-			"wait":
-				await _sleep(int(int(op[1]) * 1000 / 56.42))
-			"roll":
-				var rt := _tex("%s/%s/images/roll/00.bmp" % [GameData.ROOT, camp])
-				_adv_roll = [rt, 0]
-				if battle._headless() or rt == null:
-					_adv_roll[1] = int(op[2])
-					queue_redraw()
-					continue
-				var t0 := Time.get_ticks_msec()
-				while int(_adv_roll[1]) < int(op[2]) and is_inside_tree():
-					await get_tree().process_frame
-					_adv_roll[1] = mini(int((Time.get_ticks_msec() - t0) * 56.42 / 1000.0), int(op[2]))
-					queue_redraw()
-			"click":
-				await _click()
+	## REPORTn c3d:3's ending (Report3.ending's operations): out of this screen, then AdvEnding's
+	await _fade(0.0)
+	_blank()
+	var view := AdvEnding.new()
+	view.part = int(battle.campaign.trim_prefix("adv"))
+	view.fast = battle._headless()
+	add_child(view)
+	await view.play_ops(ops)
+	view.queue_free()
 	_bright = 1.0
 
 

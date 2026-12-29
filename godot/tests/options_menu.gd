@@ -131,6 +131,7 @@ func _advanced_opening(boot) -> bool:
 	var t = boot.title
 	var gd = root.get_node("GameData")
 	t.fast = true
+	boot.adv_clear = PackedByteArray()           # (no extras: the opening is the last entry)
 	t.pick_region(0)
 	var l = null
 	while l == null:

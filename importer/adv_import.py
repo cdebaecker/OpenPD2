@@ -11,7 +11,8 @@ DIR defaults to Godot's user folder for the engine (user://import), as pd2_impor
 three parts are told apart by their programs TACTICS1-3.EXE (SHA-256 in versions.json).
 Written, next to the Plus Dash import:
   adv/manifest.json              the versions found, the programs' hashes, missions per part
-  adv/shell.json                 PD2SHELL's campaign list, kinds and start question
+  adv/shell.json                 PD2SHELL's campaign list, kinds, questions and extras' texts
+  adv/kabe1.bmp                  the wall behind the extras' scenario lists
   adv/save.json                  the new game's sources: SAVEDATA.ORG decoded (the data segment
                                  from DS:0x11C, 0x47B8 B, as BRIEFn / MAKEINIT load it, its CRC
                                  checked) and MAKEINIT.EXE's initialized data segment
@@ -403,7 +404,7 @@ def export_report_pictures(part, by_name, out, report=None):
     # the ending (c3d:3): APD_STF0-3.GCP (apd_stf0 .. 3, entry 0), AD_END.PCK's pictures (ad_end
     # by entry) and S_ROLL.ASK's staff roll (roll 00: 0x22 bytes of plane B then 0x22 of R a
     # line, 272 px wide, its LZSS stream after the 4-byte size) in REPORTn's DS:0x88A4 colours
-    # (ROLL_PALETTE)
+    # (ROLL_PALETTE: blue, red, green)
     for i in range(4):
         if 'APD_STF%d.GCP' % i in by_name:
             put('apd_stf%d' % i, 0, *pic(by_name['APD_STF%d.GCP' % i]))
@@ -413,7 +414,7 @@ def export_report_pictures(part, by_name, out, report=None):
     if 'S_ROLL.ASK' in by_name and report:
         ds = data_segment(report)
         at = ROLL_PALETTE[part]
-        pal = [tuple(17 * ds[at + 3 * i + j] for j in range(3)) for i in range(16)] + [(0, 0, 0)] * 240
+        pal = [tuple(17 * ds[at + 3 * i + j] for j in (1, 2, 0)) for i in range(16)] + [(0, 0, 0)] * 240
         b = pd2dt.lzss(by_name['S_ROLL.ASK'][4:])
         w, h = 0x22 * 8, len(b) // 0x44
         px = bytearray(w * h)
@@ -504,17 +505,24 @@ def export_opening(by_name, out):
         put('moji_%d' % i, 160, len(b) // 20, _planes_px([None, None, b], 20, len(b) // 20))
 
 
-def export_shell(files, out):
+def export_shell(files, by_name, out):
     """PD2SHELL's campaign list (DS:0x13B: the three campaigns and the scenario select), the
-    kinds (DS:0x158), the start question ("%sキャンペーン：%sを始めます") and the
-    opening's (DS:0x36F)."""
+    kinds (DS:0x158), the start question ("%sキャンペーン：%sを始めます"), the
+    opening's (DS:0x36F), the extras (0x285), the listening room's tunes (0x398) and the
+    scenarios' names (0x42E); KABE1.GCP, the wall behind these."""
     ds = data_segment(files['PD2SHELL.EXE'])
     ptr = lambda a, n: [_str(ds, struct.unpack_from('<H', ds, a + 2 * i)[0]) for i in range(n)]
     q = ds.find('キャンペーン：'.encode('cp932'))
     doc = {'campaigns': ptr(0x13B, 4), 'kinds': ptr(0x158, 3),
-           'start': _str(ds, ds.rfind(b'\0', 0, q) + 1), 'opening': _str(ds, 0x36F)}
+           'start': _str(ds, ds.rfind(b'\0', 0, q) + 1), 'opening': _str(ds, 0x36F),
+           'extras': [_str(ds, a).replace('%aFF', '').strip() for a in (0x285, 0x293, 0x2A5)],
+           'tunes': ds[0x398:ds.index(0, 0x398)].decode('cp932').split('\n'), 'scenario': _str(ds, 0x42E)}
     with open(os.path.join(out, 'adv', 'shell.json'), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
+    hd, planes = gcp.decode(by_name['KABE1.GCP'])[:2]
+    w, h, px = gcp.to_indexed(hd, planes)
+    with open(os.path.join(out, 'adv', 'kabe1.bmp'), 'wb') as f:
+        f.write(_bmp_pal(w, h, px, list(gcp.palette_rgb(hd)) + [(0, 0, 0)] * 240))
 
 
 def export_tables(part, exe, by_name, out, texts=None, bnames=None, bdata=None, branks=None, bplan=None, report=None):
@@ -726,7 +734,7 @@ def main():
         export_messages(part, by_name, a.out)
         export_units(part, by_name, a.out, pal)
     export_save(files, by_name, a.out)
-    export_shell(files, a.out)
+    export_shell(files, by_name, a.out)
     export_opening(by_name, a.out)
     adv_music.export(by_name, a.out, a.fluidsynth, a.soundfont)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
