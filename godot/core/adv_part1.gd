@@ -704,6 +704,20 @@ static func _p1m1_fall_back(w: Pd2World, spot: Callable) -> void:
 			w.setb(k, 3, 0x55)
 
 
+## M18: a transport of its own for a relief group (the game shares unit 39 with the squads': shot down once,
+## the relief never comes and the mission never ends): unit 39's type on the unused unit k
+static func _p1m1_transport(w: Pd2World, k: int) -> int:
+	if w.ub(k, 0xC) != 0xFF:
+		return 0x27
+	for f in range(0xB, 0x37):
+		w.setb(k, f, w.ub(0x27, f))
+	for f in 9:
+		w.setb(k, f, 4 if f == 0 else 0)
+	put(w, k, 0xFF, 0xFF)
+	w.setb(k, 0xD, 100)
+	return k
+
+
 static func _p1m1_hours(w: Pd2World) -> void:
 	for g in range(8, 12):
 		setg16(w, g, 0x1D, w.mission_turn + 8)
@@ -715,8 +729,9 @@ static func _p1m1_hours(w: Pd2World) -> void:
 			setG(w, g, 5, G(w, g, 5) - 2)
 		else:
 			setG(w, g, 5, 2)
-			setG(w, g, 6, 0x27)
-			setG(w, g, 7, 0x27)
+			var t := _p1m1_transport(w, 27 + (g - 20) / 2) if w.fix_bugs else 0x27     # (M18)
+			setG(w, g, 6, t)
+			setG(w, g, 7, t)
 	_orb(w, 0x54, 0x40)
 
 
@@ -2658,7 +2673,7 @@ static func p1m4_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts
 	if w.ds8(A + 0x4E) & 1:
 		var mine := range(254).any(func(k: int) -> bool: return w.sb(k, 0x36) < 2 and AdvScripts.in_play(w, k))
 		var left := 0
-		for g in range(22, 40):                   # (group 40 left out: kept)
+		for g in range(23, 41) if w.fix_bugs else range(22, 40):     # (M19: the enemy's groups are 23-40)
 			left += G(w, g, 5)
 		if not mine:
 			_p1m4_no_answer(w, rng, hooks)
@@ -2894,9 +2909,9 @@ static func p1m5_place(w: Pd2World, u: int, hooks: AdvScripts.Hooks, rng: Pd2Ran
 	return s
 
 
-## 0x669: sites 1 to 8 (not 9: kept)
+## 0x669: sites 1 to 8 (M20: 9 too)
 static func p1m5_redo(w: Pd2World, _hooks: AdvScripts.Hooks) -> int:
-	for s in range(1, 9):
+	for s in range(1, 10 if w.fix_bugs else 9):
 		if w.ds8(A + 0x4E + 2 * s) & 1:
 			_p1m5_patch(w, s)
 	return 0
@@ -3170,7 +3185,7 @@ static func p1m6_grade(w: Pd2World, rng: Pd2Random, left: bool) -> int:
 	return 0x82
 
 
-## two turns before the blast units 40-55 make for an edge: the near and the far one mixed up (kept)
+## two turns before the blast units 40-55 make for an edge: the near and the far one mixed up (M21)
 static func _p1m6_edge(w: Pd2World) -> void:
 	for k in range(40, 56):
 		if not AdvScripts.in_play(w, k):
@@ -3182,9 +3197,9 @@ static func _p1m6_edge(w: Pd2World) -> void:
 		w.setb(k, 7, w.ub(k, 9))
 		w.setb(k, 8, w.ub(k, 0xA))
 		if absi(a) < absi(b):
-			w.setb(k, 7, 1 if a < 0 else 0x46 - (p.y & 1))
+			w.setb(k, 7, 1 if (a < 0) != w.fix_bugs else 0x46 - (p.y & 1))
 		else:
-			w.setb(k, 8, 1 if b < 0 else 0x46)
+			w.setb(k, 8, 1 if (b < 0) != w.fix_bugs else 0x46)
 
 
 ## 0x105D: found: the report, and groups 18-22 (units 29-38) set out for them
@@ -3667,7 +3682,7 @@ static func _p1m7_cross(w: Pd2World) -> void:
 			_p1m7_spread(w, g, 7, 12)
 	if G(w, 55, 5):
 		Ai.group_retarget(w, 55, 7, 12, true)
-		set_st(w, 34, 1, 0)                      # (group 34's, not its own: kept)
+		set_st(w, 55 if w.fix_bugs else 34, 1, 0)     # (M22: group 34's, not its own)
 		_p1m7_spread(w, 55, 7, 12)
 
 
@@ -3803,9 +3818,10 @@ static func _p1m7_enemy_hour(w: Pd2World, hooks: AdvScripts.Hooks) -> void:
 	for g in range(23, 64):
 		if not G(w, g, 5) or type_of(w, g) != 0xF0 or _p1m7_at(w, g) != _p1m7_drop(w):
 			continue
-		var n := 0                               # (units 0-15 are asked for, not the members: kept)
+		var n := 0                               # (M23: units 0-15 are asked for, not the members)
 		for i in 16:
-			n += int(G(w, g, 6 + i) != 0xFF and not AdvScripts.in_play(w, i))
+			var k := G(w, g, 6 + i)
+			n += int(k != 0xFF and not AdvScripts.in_play(w, k if w.fix_bugs else i))
 		if G(w, g, 5) == n:
 			_p1m7_place(w, g, 7, 11)
 			_p1m7_send(w, g, 7, 12)
@@ -4078,7 +4094,7 @@ static func _p1m7_late(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> 
 	elif c == 0:
 		l = [[0xF6], [0xF7], [0xF8], [0xF9]] if k == 23 else [[0xFA], [0xFB, _name(w, k, true)], [0xFC], [0xF9]]
 	elif k == 23:
-		l = [[0xF6], [0xFD], [0xF1], [0xFF]]         # (0xFF's call sign left out: kept)
+		l = [[0xF6], [0xFD], [0xF1], [0xFF]]         # (no call sign passed, and the text has none)
 	else:
 		l = [[0x100, ["call", 7], ["call", 0]], [0xFF, ["call", 0]]]
 	hooks.text(l[0][0], 0x2A, l[0].slice(1))

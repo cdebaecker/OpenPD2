@@ -76,6 +76,8 @@ func _init() -> void:
 	_combat()
 	_missions()
 	_advanced()
+	_adv_part1()
+	_adv_part2()
 	_ai()
 	_display()
 	_saves()
@@ -536,6 +538,291 @@ func _advanced() -> void:
 		return [w.ds[0x62] >> 1 & 0x1F, "P23" in "".join(w.safe_log)]
 	r = both(loan)
 	check("M17", r[0], [7, true], r[1], [13, false])
+
+
+## part 1's and 2's scripts: the state block, a unit in play, a site list
+const BLOCK := 0x50AD00
+
+
+func in_play(w: Pd2World, k: int, x: int, y: int, side := 0) -> void:
+	put(w, k, x, y)
+	w.setb(k, 0x36, side)
+	w.setb(k, 0x33, 0xFF)
+
+
+func words(ps: Array) -> PackedByteArray:
+	var b := PackedByteArray()
+	for p in ps:
+		b.append_array([p.x, 0, p.y, 0])
+	return b
+
+
+## how many of the units' crews are marked lost
+func lost_of(w: Pd2World, ks: Array) -> int:
+	return ks.filter(func(k: int) -> bool: return w.ucrew(k, 6) & 1 != 0).size()
+
+
+class AdvSaid extends AdvScripts.Hooks:
+	var said := []
+
+	func text(msg: int, _colour: int, args := []) -> void:
+		said.append([msg, args])
+
+
+class RealTurn extends AdvScripts.Hooks:
+	func flight_turn() -> Variant:               # (the engine's own)
+		return null
+
+
+func _adv_part1() -> void:
+	# M18: the relief flies in transports of its own, the squads' one shot down or not
+	var m18 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		w.setb(0x27, 0xC, 10)
+		w.setb(0x27, 0, 5)                       # (shot down)
+		w.setb(0x27, 0xD, 0)
+		for k in [27, 28]:
+			w.setb(k, 0xC, 0xFF)
+		for g in [19, 21]:
+			join(w, g, range(40 + 12 * (g / 21), 52 + 12 * (g / 21)) + [0x27, 0x27])
+		AdvPart1._p1m1_hours(w)
+		var out := []
+		for g in [20, 22]:
+			var k := w.groups[35 * g + 6]
+			out.append([k, w.groups[35 * g + 7] == k, w.ub(k, 0xC), Flight.group_alive(w, g) > 0])
+		return out
+	var r := both(m18)
+	check("M18", r[0], [[39, true, 10, false], [39, true, 10, false]], r[1], [[27, true, 10, true], [28, true, 10, true]])
+	# M18a: 1-1's own data, unit 39 shot down as the main map opens: the relief lands and ends the mission, or never
+	var m18a := func(fix: bool) -> bool:
+		var w: Pd2World = GD.adv_brief3_world(1, 1)
+		w.O.resize(MAP * MAP)
+		w.fix_bugs = fix
+		w.play_safe = true
+		w.set_ds8(BLOCK + 0x4E, 0x41)
+		w.set_ds8(BLOCK + 0x50, 0x41)
+		w.set_ds8(BLOCK + 0x54, 1)
+		w.fire_point = Vector2i(4, 4)
+		in_play(w, 0, 20, 20)
+		join(w, 0, [0])
+		w.setb(0x27, 0, w.ub(0x27, 0) | 1)
+		w.setb(0x27, 0xD, 0)
+		var rng := Pd2Random.new(1, true)
+		var h := RealTurn.new()
+		for t in 60:
+			AdvPart1.p1m1_turn(w, rng, 0, h)
+			Drop.airdrop(w, rng)
+			AdvPart1.p1m1_turn(w, rng, 1, h)
+			if w.fault != "":
+				print("fault ", w.fault)
+			if w.ds8(BLOCK + 0xF2):
+				return true
+		return false
+	r = both(m18a)
+	check("M18a", r[0], false, r[1], true)
+	# M19: 1-4 is not won while group 40 is there, and the player's group 22 is not the enemy's
+	var m19 := func(fix: bool) -> Array:
+		var out := []
+		for g in [40, 22]:
+			var w := world(fix, true)
+			w.play_safe = true
+			w.set_ds8(BLOCK + 0x4E, 1)
+			in_play(w, 0, 20, 20)
+			join(w, 0, [0])
+			join(w, g, [100])
+			AdvPart1.p1m4_turn(w, Pd2Random.new(1, true), 2, AdvScripts.Hooks.new())
+			out.append(w.ds8(BLOCK + 0xF2))
+		return out
+	r = both(m19)
+	check("M19", r[0], [0x80, 0], r[1], [0, 0x80])
+	# M20: the ninth site's ruin is there again in a game taken up
+	var m20 := func(fix: bool) -> int:
+		var w := world(fix, true)
+		w.set_ds8(BLOCK + 0x4E + 18, 1)
+		AdvPart1.p1m5_redo(w, AdvScripts.Hooks.new())
+		return w.T[46 + MAP * 23]
+	r = both(m20)
+	check("M20", r[0], 0, r[1], 0xFE)
+	# M21: before the blast each unit makes for the nearest edge: west, east, north, south
+	var m21 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		var at := [Vector2i(3, 30), Vector2i(67, 30), Vector2i(30, 3), Vector2i(30, 67)]
+		for i in 4:
+			in_play(w, 40 + i, at[i].x, at[i].y, 3)
+		AdvPart1._p1m6_edge(w)
+		return range(4).map(func(i: int) -> Vector2i: return Vector2i(w.ub(40 + i, 7), w.ub(40 + i, 8)))
+	r = both(m21)
+	check("M21", r[0], [Vector2i(70, 30), Vector2i(1, 30), Vector2i(30, 70), Vector2i(30, 1)],
+			r[1], [Vector2i(1, 30), Vector2i(70, 30), Vector2i(30, 1), Vector2i(30, 70)])
+	# M22: group 55 is set on its way, not group 34
+	var m22 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		join(w, 55, [200])
+		AdvPart1._p1m7_place(w, 55, 7, 10)
+		AdvPart1._p1m7_cross(w)
+		return [AdvPart1.st45(w, 34), AdvPart1.st45(w, 55)]
+	r = both(m22)
+	check("M22", r[0], [1, 2], r[1], [0, 1])     # (2: arrived)
+	# M23: a group goes on once its own members are off the map: whatever units 0-15 do
+	var m23 := func(fix: bool) -> Array:
+		var out := []
+		for on_map in [false, true]:
+			var w := world(fix, true)
+			w.set_ds8(BLOCK + 0x5E, 1)
+			w.set_ds8(BLOCK + 0x66, 0xC0)
+			w.set_ds16(BLOCK + 0x95, 7)
+			w.set_ds16(BLOCK + 0x97, 10)
+			w.fire_point = Vector2i(7, 10)
+			join(w, 23, [100, 101])
+			w.groups[35 * 23 + 0x21] = 0xF0
+			AdvPart1._p1m7_place(w, 23, 7, 10)
+			for k in 2:                              # (the player's there, or the group's own)
+				in_play(w, 100 + k if on_map else k, 20 + k, 20, 3 if on_map else 0)
+			AdvPart1._p1m7_enemy_hour(w, AdvScripts.Hooks.new())
+			out.append(AdvPart1._p1m7_at(w, 23, 0x1A) == Vector2i(7, 12))
+		return out
+	r = both(m23)
+	check("M23", r[0], [false, true], r[1], [true, false])
+
+
+func _adv_part2() -> void:
+	# M24: a retreat costs the crews of the player's units on the map, not the enemy's
+	for m in [1, 4]:
+		var m24 := func(fix: bool) -> Array:
+			var w := world(fix, true)
+			for i in 10:
+				in_play(w, i, 10 + i, 10)
+				in_play(w, 40 + i, 10 + i, 20, 3)
+			var h := AdvScripts.Hooks.new()
+			if m == 1:
+				AdvPart2.p2m1_over(w, Pd2Random.new(1, true), h)
+			else:
+				AdvPart2.p2m4_over(w, Pd2Random.new(1, true), h)
+			return [lost_of(w, range(10)) > 0, lost_of(w, range(40, 50)) > 0]
+		var q := both(m24)
+		check("M24." + str(m), q[0], [false, true], q[1], [true, false])
+	# M25: a dam's charges: the entry going off is left to the turn, the others all go (entry 1 blows site 3's,
+	# entry 4 holds site 1's)
+	var m25 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		w.map_chg.resize(0x20)
+		for f in [0x13, 0x14]:
+			w.map_chg[f] = PackedByteArray()
+		w.bombs.fill(0xFF)
+		AdvPart2._p2m2_charge(w, 1, Vector2i(20, 14), 1, 3)
+		AdvPart2._p2m2_charge(w, 4, Vector2i(24, 14), 3, 1)
+		var h := AdvLog.new()
+		AdvPart2.p2m2_blast(w, 1, h)
+		return h.blasts
+	var r := both(m25)
+	check("M25", r[0], [Vector2i(20, 14)], r[1], [Vector2i(24, 14)])
+	# M26: with seven of the ten controls closed the enemy falls back
+	var m26 := func(fix: bool) -> bool:
+		var w := world(fix, true)
+		w.mission_turn = 1
+		w.set_ds16(BLOCK + 0x95, 9)
+		w.set_ds16(BLOCK + 0x97, 11)
+		for s in range(1, 8):
+			AdvPart2.set_low(w, 0x77 + 2 * s, 1)
+		in_play(w, 0, 20, 20)
+		join(w, 0, [0])
+		AdvPart2._p2m4_stage0(w, Pd2Random.new(1, true), AdvScripts.Hooks.new())
+		return AdvPart2.low(w, 0x8D) == 1
+	r = both(m26)
+	check("M26", r[0], false, r[1], true)
+	# M27: those on board a destroyed carrier are lost (units before it: no second draw), not its crew again
+	var m27 := func(fix: bool) -> bool:
+		for seed_ in 40:
+			var w := world(fix, true)
+			w.setb(20, 0xC, 7)
+			w.setb(20, 0, 0xD)
+			for k in range(1, 7):
+				w.setb(k, 0, 0xC)
+				w.setb(k, 0xD, 100)
+				w.setb(k, 0x33, 20)
+				w.setb(k, 0x34, 20)
+			AdvPart2._p2m4_crews(w, Pd2Random.new(seed_, true), 0x82)
+			if lost_of(w, range(1, 7)):
+				return true
+		return false
+	r = both(m27)
+	check("M27", r[0], false, r[1], true)
+	# M28: the trailers leave the groups that list them
+	var m28 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		join(w, 50, [0x30, 100])
+		AdvPart2._p2m5_leave_groups(w, true)
+		return [w.groups[35 * 50 + 5], w.groups[35 * 50 + 6]]
+	r = both(m28)
+	check("M28", r[0], [2, 0x30], r[1], [1, 0xFF])
+	# M29: a charge about to go off sends groups 31-36 to the drop point
+	var m29 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		w.set_ds16(BLOCK + 0x95, 9)
+		w.set_ds16(BLOCK + 0x97, 11)
+		w.set_ds8(BLOCK + 0x76, 0x40)
+		w.bombs.fill(0xFF)
+		w.bombs[0] = 20
+		w.bombs[1] = 20
+		w.bombs[2] = 1
+		AdvPart2._p2m5_stage0(w, Pd2Random.new(1, true), AdvScripts.Hooks.new())
+		return range(30, 43).filter(func(g: int) -> bool:
+			return w.groups[35 * g + 0x1A] == 9 and w.groups[35 * g + 0x1B] == 11)
+	r = both(m29)
+	check("M29", r[0], range(36, 42), r[1], range(31, 37))
+	# M30: the squad called off is gone to the last
+	var m30 := func(fix: bool) -> int:
+		var w := world(fix, true)
+		for k in 6:
+			in_play(w, k, 20 + k, 20)
+		in_play(w, 45, 40, 40, 3)
+		w.setb(45, 0xD, 50)                      # (hurt: they know)
+		join(w, 0, range(6))
+		w.groups[2] = 0x20
+		AdvPart2._p2m5_stage1(w, Pd2Random.new(1, true), AdvScripts.Hooks.new())
+		return range(6).filter(func(k: int) -> bool: return not w.ub(k, 0) & 1).size()
+	r = both(m30)
+	check("M30", r[0], 3, r[1], 0)
+	# M31: the second bulkhead shut: its own water, not the height of the first room's
+	var m31 := func(fix: bool) -> Array:
+		var out := []
+		for wet in [0x80, 2]:                    # (its bit; the height)
+			var w := world(fix, true)
+			w.map_chg.resize(0x90)
+			for f in 0x90:
+				w.map_chg[f] = PackedByteArray([1, 1, f, 40])
+			w.set_ds8(BLOCK + 0x74, wet)
+			AdvPart2._p2m7_bulkhead(w, AdvScripts.Hooks.new(), 1)
+			out.append(w.T[1 + MAP])
+		return out
+	r = both(m31)
+	check("M31", r[0], [0x74, 0x76], r[1], [0x76, 0x74])
+	# M32: the fifth lift's blast takes the reserves waiting there
+	var m32 := func(fix: bool) -> bool:
+		var w := world(fix, true)
+		w.map_chg.resize(0x90)
+		for f in 0x90:
+			w.map_chg[f] = PackedByteArray()
+		w.setb(100, 0, 4)
+		w.setb(100, 0xD, 100)
+		w.setb(100, 9, AdvPart2.P2M7_ROOMS[4].x)
+		w.setb(100, 0xA, AdvPart2.P2M7_ROOMS[4].y)
+		join(w, 43, [100])
+		w.bombs[3] = 5
+		AdvPart2.p2m7_blast(w, 0, AdvScripts.Hooks.new())
+		return w.ub(100, 0) & 1 != 0
+	r = both(m32)
+	check("M32", r[0], false, r[1], true)
+	# D6: 2-3's last call names the second squad by its own sign
+	var d6 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		in_play(w, 7, 20, 20)
+		join(w, 2, [7])
+		var h := AdvSaid.new()
+		AdvPart2._p2m3_over(w, Pd2Random.new(1, true), h, false)
+		return h.said[0]
+	r = both(d6)
+	check("D6", r[0], [0xA9, [["sign", 2]]], r[1], [0xA9, [["sign", 1]]])
 
 
 func _ai() -> void:

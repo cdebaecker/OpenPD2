@@ -355,11 +355,12 @@ static func p2m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts
 	return 0
 
 
-## 0x107A: 0x82; the crews of every other unit lost 3 times in 4, the player's on duty kept
+## 0x107A: 0x82; the crews of every other unit lost 3 times in 4, the player's on duty kept (M24: the
+## test the wrong way round, no other mission's: theirs are the ones lost)
 static func p2m1_over(w: Pd2World, rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
 	w.set_ds8(A + 0xF2, 0x82)
 	for k in 254:
-		if not w.ub(k, 0x36) and w.ub(k, 0) & 0xC == 0xC:
+		if (not w.ub(k, 0x36) and w.ub(k, 0) & 0xC == 0xC) != w.fix_bugs:
 			continue
 		if (not w.ub(k, 0xD) and w.ub(k, 0) & 1 or w.ub(k, 9) != 0xFF) and rng.r16(100) < 0x4B:
 			lost(w, k)
@@ -649,8 +650,8 @@ static func p2m2_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
 		hooks.scroll(0x1C if west else 0x23, 0xE)
 		for v in range(1, 6) if west else range(6, 11):
 			set_low(w, 0x4F + 2 * v, 2)
-			for e in 15:                       # (the entry's own number is set against the site's: kept)
-				if Pd2World.s8(w.bombs[4 * e + 3]) == v and i != v and w.bombs[4 * e] != 0xFF:
+			for e in 15:                       # (M25: the entry going off is set against the site, not the entry)
+				if Pd2World.s8(w.bombs[4 * e + 3]) == v and i != (e if w.fix_bugs else v) and w.bombs[4 * e] != 0xFF:
 					_p2m2_bang(w, hooks, e)
 		p2m2_patch(w, hooks, 0x13 if west else 0x14, 1)
 		set_low(w, 0x87, 2)
@@ -801,8 +802,8 @@ static func _p2m3_over(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, rel
 			hooks.line(0x973A if relief else 0x9753)
 		if g != -1 or not relief:
 			g = maxi(g, 0)
-			# (not halved without the relief: the second squad gets the third's sign; kept)
-			var sign := [["sign", g / 2 if relief else g]]
+			# (D6: not halved without the relief: the second squad gets the third's sign)
+			var sign := [["sign", g / 2 if relief or w.fix_bugs else g]]
 			hooks.talk(0x11, a, 0)
 			if relief:
 				hooks.talk(0x10, a, 1)
@@ -1093,7 +1094,7 @@ static func _p2m4_dies(w: Pd2World, k: int) -> void:
 	w.setb(k, 0xD, 0)
 
 
-## 0xC8B: 75 crews in 100 lost at 0x82, else 20: a destroyed carrier's and (its own, once for each: kept)
+## 0xC8B: 75 crews in 100 lost at 0x82, else 20: a destroyed carrier's and (M27: its own, once for each)
 ## those on board; the machines that died on board; at 0x82 (hurt: at both, 2-5's) who is left there, half of them destroyed
 static func _p2m4_crews(w: Pd2World, rng: Pd2Random, code: int, hurt := false) -> void:
 	var many := 0x4B if code == 0x82 else 0x14
@@ -1113,7 +1114,7 @@ static func _p2m4_crews(w: Pd2World, rng: Pd2Random, code: int, hurt := false) -
 					continue
 				_p2m4_dies(w, d)
 				if rng.r16(100) < many:
-					lost(w, i)
+					lost(w, d if w.fix_bugs else i)
 					w.setb(d, 0x33, 0xFF)
 					w.setb(d, 0x34, 0xFF)
 		elif w.ub(i, 0x36) or not f & 8:
@@ -1186,8 +1187,9 @@ static func _p2m4_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -
 			Ai.group_retarget(w, g, x, y, true)
 		flip(w, 0x72)
 	if not low(w, 0x8D):
-		# (the sites' own nibbles are counted, not the valves': never seven; kept)
-		var told := range(1, 11).filter(func(s: int) -> bool: return low(w, 0x4F + 2 * s) == (1 if s < 8 else 10)).size() > 6
+		# (M26: the sites' own nibbles are counted, not the valves': never seven)
+		var first := 0x77 if w.fix_bugs else 0x4F
+		var told := range(1, 11).filter(func(s: int) -> bool: return low(w, first + 2 * s) == (1 if s < 8 else 10)).size() > 6
 		if told or range(0x1B, 0x25).any(func(g: int) -> bool:
 				return Pd2World.s8(AdvPart1.G(w, g, 0x16)) == x and Pd2World.s8(AdvPart1.G(w, g, 0x17)) == y):
 			_p2m4_retreat(w, rng, hooks)
@@ -1253,11 +1255,11 @@ static func p2m4_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts
 	return 0
 
 
-## 0x9E1: 75 crews in 100 lost of everyone else than the player's on duty (kept)
+## 0x9E1: 75 crews in 100 lost of everyone else than the player's on duty (M24)
 static func p2m4_over(w: Pd2World, rng: Pd2Random, _hooks: AdvScripts.Hooks) -> int:
 	w.set_ds8(A + 0xF2, 0x82)
 	for k in 254:
-		if not w.ub(k, 0x36) and w.ub(k, 0) & 0xC == 0xC \
+		if (not w.ub(k, 0x36) and w.ub(k, 0) & 0xC == 0xC) != w.fix_bugs \
 				or (w.ub(k, 0xD) or not w.ub(k, 0) & 1) and w.ub(k, 9) == 0xFF:
 			continue
 		if rng.r16(100) < 0x4B:
@@ -1358,11 +1360,11 @@ static func _p2m5_unborn(w: Pd2World) -> void:
 
 
 ## the trailers not come yet leave the groups that list them; all (0x96E): on duty too, but group 0's list is
-## searched 64 times and no other (kept)
+## searched 64 times and no other (M28)
 static func _p2m5_leave_groups(w: Pd2World, all: bool) -> void:
 	for k in range(0x30, 0x34):
 		for n in 64:
-			var g: int = 0 if all else n
+			var g: int = 0 if all and not w.fix_bugs else n
 			for m in 16:
 				if AdvPart1.G(w, g, 6 + m) == k and (all or not w.ub(k, 0) & 8):
 					Action.group_drop_pc98(w, g, k)
@@ -1557,7 +1559,7 @@ static func _p2m5_stage0(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -
 		if not _p2m5_bit(w, 0x78):
 			_p2m5_leave_groups(w, true)
 			w.set_ds8(A + 0xF1, 1)
-			for g in range(0x24, 0x2A):              # (six groups from the wrong one on, no hour: kept)
+			for g in range(0x1F, 0x25) if w.fix_bugs else range(0x24, 0x2A):     # (M29: six from the wrong one on)
 				_p2m5_send(w, g, false)
 			flip(w, 0x78)
 			if not (_p2m5_gone(w, 0) and _p2m5_gone(w, 1)):
@@ -1619,8 +1621,9 @@ static func _p2m5_stage1(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -
 	if not _p2m5_bit(w, 0x78) and _p2m5_known(w):
 		if not _p2m5_bit(w, 0x76):
 			_p2m5_failed(w, rng, hooks, 0xB1)
-			for i in 16:                              # (the list moves up under it: every other one, kept)
-				var k := AdvPart1.G(w, 0, 6 + i)
+			var squad := range(16).map(func(i: int) -> int: return AdvPart1.G(w, 0, 6 + i))
+			for i in 16:                              # (M30: the list moves up under it: every other one)
+				var k: int = squad[i] if w.fix_bugs else AdvPart1.G(w, 0, 6 + i)
 				if k != 0xFF:
 					Action.destroy_pc98(w, k)
 			w.set_ds8(A + 0xF2, 0x82)
@@ -2238,7 +2241,8 @@ static func _p2m7_bulkhead(w: Pd2World, hooks: AdvScripts.Hooks, i: int) -> int:
 		hooks.view()
 		_p2m7_open(w, D)
 		return 0xE3
-	var wet := five(w, 0x74) if i == 1 else _p2m7_get(w, D.wet)     # (the second reads the water's height: kept)
+	# (M31: the second reads the water's height)
+	var wet := five(w, 0x74) if i == 1 and not w.fix_bugs else _p2m7_get(w, D.wet)
 	_p2m7_patch(w, hooks, D.patch + (4 if wet else 2))
 	hooks.view()
 	var hit := false
@@ -2527,7 +2531,8 @@ static func p2m7_redo(w: Pd2World, hooks: AdvScripts.Hooks) -> int:
 static func p2m7_blast(w: Pd2World, i: int, hooks: AdvScripts.Hooks) -> int:
 	var s := Pd2World.s8(w.bombs[4 * i + 3])
 	if s >= 1 and s <= 5:
-		var at: Vector2i = P2M7_ROOMS[s - 1] if s < 5 else Vector2i(0x3F, 0x41)  # (beside the fifth: nobody waits there, kept)
+		# (M32: beside the fifth: nobody waits there)
+		var at: Vector2i = P2M7_ROOMS[s - 1] if s < 5 or w.fix_bugs else Vector2i(0x3F, 0x41)
 		hooks.scroll(at.x, at.y)
 		set_low(w, 0x4F + 2 * s, 2)
 		_p2m7_patch(w, hooks, P2M7_ROOM_PATCH[s - 1] + (mini(five(w, 0x74), 2) if s in [2, 4] else 0), 1)
