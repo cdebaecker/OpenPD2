@@ -146,7 +146,7 @@ static func take(w: Pd2World) -> Dictionary:
 	for k in w.n_units:
 		orders.append(w.ub(k, 6))
 	return {"grid": w.grid.duplicate(), "groups": groups, "alive": alive, "orders": orders,
-		"turn": w.mission_turn, "d": w.ds_506651}
+		"turn": w.mission_turn, "d": w.clock_start()}
 
 
 func _font() -> Font:
@@ -865,11 +865,11 @@ func radio_say(text: String, code: int) -> Variant:
 		radio_close(grp)                # (another code in the group: its windows closed first)
 	line_codes[grp] = code
 	lines[grp] = [text, x, y, wd]
-	if GameWindow.translated(text):
-		lines[grp][0] = GameWindow.fit(text, wd)        # (engine-side: a translation wraps at its words)
 	# the window (ui_window_create(1, .., x, y, wd, 7, 0x10, flags 1)) is kept for its group
 	# and printed into: its 0x0C clears, its '@' waits for a click
 	var gw: Variant = wins.get(grp)
+	if GameWindow.translated(text):            # (engine-side: a translation wraps at its words)
+		lines[grp][0] = GameWindow.fit(text, wd, gw._col if gw != null and is_instance_valid(gw) else 0)
 	if gw == null or not is_instance_valid(gw):
 		gw = GameWindow.text_window(x, y, wd, 7, 1)
 		gw.pal16 = palette16()

@@ -3007,6 +3007,17 @@ group is retargeted.
 **Types 7 and 8:** their members on the map are set down where they are (mode 2); the group
 takes the called point and +2 high nibble 0xA.
 
+**Advanced** (TACTICSn ovseg 19 0x1353, the same code in the three programs; `rules.airdrop`
+pc98): the same rules, read whole and emulated (`verify_pc98.py airdrop`: 280 / 280 random
+states, the clicks, lists, questions, melee and reaction fire scripted; the entry 0x10C6, flight
+0xE97, step 0x598, line 0xDE1, menu 0x9FB, list 0x804, drops 0x86 / 0x4B6 real). What differs:
+- the facing is in the word at +4 (bits 6–8), the AP cost unsigned (R18), the line PC-98's
+  (7DC:388B), units 0–253 may react, the destruction PC-98's;
+- the hexes to click are the move entry's (ovseg 0 0x751): F bit 1 on them and on the
+  transport's own, until the click;
+- "all" is always confirmed (0x213);
+- the displaced unit is kept in DS:0x92AA.
+
 ### 5.18 The end of a mission and the way back to the base: Emulated
 
 **How a mission ends** (`mission_loop` 0x436690). It clears the end code DS:0x50ADF2
@@ -4971,7 +4982,11 @@ to DS:0x6072; the init hook (table DS:0xDC by DS:0x121: entry 0, mission 0, is "
 level" and ends the program; missions 1–3 have empty hooks; past 3 the next table's pointers
 are read); then the record's tail into the block: +0x1C6 (a dword) to DS:0x4874, three dwords
 +0x1CA / +0x1D6 to DS:0x4878 / 0x4884, eight dwords +0x1E2 / +0x202 to DS:0x4890 / 0x48B0, the
-word +0x222 to DS:0x135.
+word +0x222 to DS:0x135: **the mission's start hour**, in turns of 5 minutes (TACTICSn DS:0x157;
+Plus Dash's DS:0x506651). The clocks add it to the turn (DS:0x11F, TACTICSn DS:0x141), and so
+do the scripts' appointments. 1‑1 0x48, 1‑2 0x48, 1‑3 0x5E, 1‑4 0x4E, 1‑5 0x90, 1‑6 0x36,
+1‑7 0x30; 2‑1 0x84, 2‑2 0x2A, 2‑3 0, 2‑4 0x8D, 2‑5 0xB4, 2‑6 (and 2‑7) 0x60; 3‑1 0xFD, 3‑2 and
+3‑3 0x3C.
 
 **BRIEFn's data segment and Plus Dash's.** The save image lies as Plus Dash's from
 DS:0x506638 (BRIEFn DS + 0x50651C: the head and stock 0x11C, crew 0x218, units 0x777, groups

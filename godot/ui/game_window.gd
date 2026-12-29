@@ -184,11 +184,14 @@ func _back(x: int, y: int, w: int, h: int) -> void:
 	var b: Array = ui_data().back if not black else [[0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0]]
 	if not pattern.is_empty():
 		b = pattern
-	for r in h:
-		for c in w:
-			_px(x + c, y + r, int(b[r & 1][c & 7]))
-			if solid_raw > 0 and x + c < _w and y + r < _h:
-				_raw[(y + r) * _w + x + c] = solid_raw       # a solid colour of the DIB (+0x65)
+	var rows8 := [PackedByteArray(b[0]), PackedByteArray(b[1])]
+	var raw := maxi(solid_raw, 0)             # (a solid colour of the DIB, +0x65)
+	for r in range(maxi(0, -y), mini(h, _h - y)):
+		var row: PackedByteArray = rows8[r & 1]
+		var at := (y + r) * _w + x
+		for c in range(maxi(0, -x), mini(w, _w - x)):
+			_buf[at + c] = row[c & 7] & 15
+			_raw[at + c] = raw
 
 
 func _draw_window(x: int, y: int, c: int, r: int, h: int, f: bool) -> void:
@@ -260,6 +263,12 @@ func _rect(x0: int, y0: int, x1: int, y1: int, mode: int, c: int, type: int) -> 
 			for y in range(ay + 1, by):
 				put.call(ax, y)
 				put.call(bx, y)
+		2 when mode < 2 or mode > 4:            # (a plain fill: the pixels written straight)
+			var v := 0 if mode == 1 else c & 15
+			for y in range(maxi(ay, 0), mini(by + 1, _h)):
+				for i in range(y * _w + maxi(ax, 0), y * _w + mini(bx + 1, _w)):
+					_buf[i] = v
+					_raw[i] = 0
 		2:
 			for y in range(ay, by + 1):
 				for x in range(ax, bx + 1):
@@ -272,9 +281,14 @@ func _rect(x0: int, y0: int, x1: int, y1: int, mode: int, c: int, type: int) -> 
 	_dirty = true
 
 
+static var _bmps := {}           # path -> bmp's answer (the import's pictures do not change)
+
+
 static func bmp(path: String) -> Array:
 	## an 8-bit DIB of the import (a PAC entry as it is): [width, height, indices top row
-	## first], or [] when missing
+	## first], or [] when missing; read once (the callers only read it)
+	if _bmps.has(path):
+		return _bmps[path]
 	if not FileAccess.file_exists(path):
 		return []
 	var d := FileAccess.get_file_as_bytes(path)
@@ -298,7 +312,8 @@ static func bmp(path: String) -> Array:
 		var po := 14 + d.decode_u32(14)
 		for i in 256:
 			_pal256.append(Color8(d[po + 4 * i + 2], d[po + 4 * i + 1], d[po + 4 * i]) if po + 4 * i + 2 < d.size() else Color.BLACK)
-	return [bw, bh, px]
+	_bmps[path] = [bw, bh, px]
+	return _bmps[path]
 
 
 static var _xor_pics := {}
@@ -366,15 +381,22 @@ func blit(path: String, x: int, y: int, mirror := false) -> Vector2i:
 	if b.is_empty():
 		return Vector2i.ZERO
 	var px: PackedByteArray = b[2]
-	for yy in int(b[1]):
-		for xx in int(b[0]):
-			var v := px[yy * int(b[0]) + xx]
-			var dx := x + (int(b[0]) - xx if mirror else xx)
+	var bw: int = b[0]
+	var left := x + bw if mirror else x       # the column of the row's first pixel, and the step
+	var way := -1 if mirror else 1
+	var from := maxi(0, left - _w + 1 if mirror else -left)
+	var to := mini(bw, left + 1 if mirror else _w - left)
+	for yy in range(maxi(0, -y), mini(int(b[1]), _h - y)):
+		var src := yy * bw
+		var at := (y + yy) * _w + left
+		for xx in range(from, to):
+			var v := px[src + xx]
 			if v >= 10 and v <= 25:
-				_px(dx, y + yy, v - 10)
-			elif dx >= 0 and y + yy >= 0 and dx < _w and y + yy < _h:
-				_buf[(y + yy) * _w + dx] = 0
-				_raw[(y + yy) * _w + dx] = v          # a picture colour (DS:0x518478)
+				_buf[at + way * xx] = v - 10
+				_raw[at + way * xx] = 0
+			else:
+				_buf[at + way * xx] = 0
+				_raw[at + way * xx] = v               # a picture colour (DS:0x518478)
 	_dirty = true
 	queue_redraw()
 	return Vector2i(b[0], b[1])
@@ -719,12 +741,18 @@ static func centred(t: String, c: int) -> String:
 	return " ".repeat(l) + t + " ".repeat(c - n - l)
 
 
-static func fit(t: String, c: int) -> String:
+static func fit(t: String, c: int, at := 0) -> String:
 	## engine-side fit for the translations: a line longer than the window breaks at its
 	## last space that fits (the game's own wrap breaks anywhere, which suits Japanese)
 	## (the translations write the Japanese line breaks as two spaces: a too long line breaks
 	## first at two spaces before a letter, then at its words). Each page (0x0C clears the
 	## window) is fitted on its own: a page often follows the last one's '@' on its line.
+	## at: the column the text goes on from (a text printed after another on its line)
+	if at > 0 and at < c:
+		var lead := t.length() - t.lstrip(" ").length()
+		if at + lead + text_cols(t.strip_edges(true, false).split("\n")[0].split(" ")[0]) > c:
+			return "\n" + fit(t.lstrip(" "), c)
+		return fit("x".repeat(at) + t, c).substr(at)
 	var pages := []
 	for page in t.split(""):
 		pages.append(_fit_page(page, c))
@@ -1002,15 +1030,19 @@ func colour(i: int) -> Color:
 
 
 func _texture(buf: PackedByteArray) -> ImageTexture:
-	var img := Image.create(_w, _h, false, Image.FORMAT_RGB8)
-	var cols_rgb := []
+	var own := PackedInt32Array()             # the window's colours, then the DIB's, as RGBA8's words
 	for i in 16:
-		cols_rgb.append(colour(i))
-	for y in _h:
-		for x in _w:
-			var r := _raw[y * _w + x]
-			img.set_pixel(x, y, _pal256[r] if r != 0 and r < _pal256.size() else cols_rgb[buf[y * _w + x]])
-	return ImageTexture.create_from_image(img)
+		own.append(colour(i).to_abgr32())
+	var dib := PackedInt32Array()
+	for c in _pal256:
+		dib.append((c as Color).to_abgr32())
+	var many := dib.size()
+	var out := PackedInt32Array()
+	out.resize(_w * _h)
+	for i in _w * _h:
+		var r := _raw[i]
+		out[i] = dib[r] if r != 0 and r < many else own[buf[i]]
+	return ImageTexture.create_from_image(Image.create_from_data(_w, _h, false, Image.FORMAT_RGBA8, out.to_byte_array()))
 
 
 func _draw() -> void:

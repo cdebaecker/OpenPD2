@@ -4,6 +4,8 @@ extends RefCounted
 ## groups on the called point carry the previous group in and the player flies them
 ## (0x44BAC0: steps 0x44C1B0, flights 0x44D0D0, the drop menu 0x44C7F0), the drops
 ## (0x44B300 / 0x44B960), types 1 and 7 / 8. RULES.md 5.17.
+## On w.pc98: TACTICSn ovseg 19 0x1353 (rules.airdrop pc98; the same but for the facing's
+## place, the path, 254 units that may react, the move entry's marks and "all" confirmed).
 
 const W := preload("res://core/world.gd")
 const MAP := 72
@@ -43,6 +45,10 @@ class Hooks extends Strike.Hooks:
 
 	func discovered(u: int) -> int:
 		return 0
+
+	## The transport u has moved a hex (the step drawn).
+	func moved(u: int) -> void:
+		pass
 
 
 ## 0x44AC10(d): [a, b, px, py] for a transport from side d; [] for another d.
@@ -120,8 +126,9 @@ static func move(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int, mode: int,
 			w.setb(u, 0, w.ub(u, 0) & 0xEF)
 		else:
 			Strike.reinf_seen(w, u)
+		hooks.moved(u)
 		if w.ub(u, 0) & 0x10 and not w.ub(u, 0) & 0x40:
-			var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1))
+			var cands := Sight.reaction_candidates(w, u, w.ds8(0x50ADF1), 254 if w.pc98 else 64)
 			if not cands.is_empty():
 				res = hooks.react(u, cands, false)
 				if res in ABORT:
@@ -139,7 +146,7 @@ static func move(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int, mode: int,
 ## 0x44D0D0: the transport flies the line to (x, y).
 static func fly(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int, passengers: Variant, hooks: Hooks) -> int:
 	var p := w.pos(u)
-	var pts := Strike.path(w, p.x, p.y, x, y)
+	var pts := Strike.path(w, p.x, p.y, x, y, w.pc98)
 	w.setb(u, 0, w.ub(u, 0) & 0xCF)
 	var res := 0
 	for q in pts:
@@ -212,7 +219,12 @@ static func drop_unit(w: Pd2World, rng: Pd2Random, k: int, x: int, y: int, mode:
 	w.setb(k, 10, y)
 	var f := rng.r16(6)
 	w.setb(k, 4, w.ub(k, 4) & 0xCF)
-	w.setb(k, 5, (w.ub(k, 5) & 0xF8) | (f & 7))
+	if w.pc98:                          # (the facing: the word at +4, bits 6-8)
+		var v := (w.ub(k, 4) | w.ub(k, 5) << 8) & 0xFE3F | (f & 7) << 6
+		w.setb(k, 4, v & 0xFF)
+		w.setb(k, 5, v >> 8)
+	else:
+		w.setb(k, 5, (w.ub(k, 5) & 0xF8) | (f & 7))
 	if mode == 0 and not w.is_ace(k) and rng.r16(100) > 0x59:
 		hooks.line(0x1F2)
 		if rng.r16(10) < 6:
@@ -262,6 +274,18 @@ static func drop_hexes(w: Pd2World, u: int, k: int) -> Array:
 	return out
 
 
+## PC-98: the hexes a click takes carry F bit 1 (10AA:15C) until it is made (7DC:1726).
+static func _marks(w: Pd2World, hexes: Array) -> void:
+	if w.pc98:
+		for h in hexes:
+			MissionScripts.set_target_mark(w, h.x, h.y)
+
+
+static func _marks_off(w: Pd2World) -> void:
+	if w.pc98:
+		MissionScripts.clear_target_marks(w)
+
+
 static func leave(w: Pd2World, rng: Pd2Random, x: int, y: int, u: int, passengers: Variant, hooks: Hooks) -> void:
 	if Strike._occupant(w, x, y) == u:
 		Action.clear_hex(w, x, y)
@@ -292,7 +316,9 @@ static func drop_menu(w: Pd2World, rng: Pd2Random, u: int, passengers: Array, ho
 				while true:
 					var h: Variant = -2
 					if not hexes.is_empty():
+						_marks(w, hexes)
 						h = hooks.drop_click(k, hexes)
+						_marks_off(w)
 						if h is int and h in ABORT:
 							return h
 					else:
@@ -314,7 +340,7 @@ static func drop_menu(w: Pd2World, rng: Pd2Random, u: int, passengers: Array, ho
 						break
 					hexes = drop_hexes(w, u, k)
 		elif c == 1:
-			if not w.campaign and hooks.box(0x213) != 1:
+			if (w.pc98 or not w.campaign) and hooks.box(0x213) != 1:
 				return 0
 			var p := w.pos(u)
 			var res := drop_all(w, rng, p.x, p.y, passengers, 0, hooks)
@@ -342,9 +368,17 @@ static func control(w: Pd2World, rng: Pd2Random, u: int, passengers: Array, a: i
 	var last := Vector2i(-99, -99)
 	var guard := 0
 	while true:
-		var dests := Action.move_destinations(w, u, Move.move_map(w, u, 0))
+		var dests := []
+		if w.pc98:                          # ovseg 0 0x751 (the move entry's map), its marks
+			var mr: Array = Turn.player_move_map_pc98(w, u, 0)
+			if mr[0] == 1:
+				dests = Action.move_destinations(w, u, mr[1], true)
+				_marks(w, [w.pos(u)])
+		else:
+			dests = Action.move_destinations(w, u, Move.move_map(w, u, 0))
 		if not dests.is_empty():
 			var h: Variant = hooks.click(u, dests)
+			_marks_off(w)
 			if h is int and h in ABORT:
 				return h
 			if not h is int:
@@ -370,6 +404,8 @@ static func control(w: Pd2World, rng: Pd2Random, u: int, passengers: Array, a: i
 			guard += 1
 			if guard > 2:
 				if w.safe_hit("H4", "transport %d has AP and nowhere to go (the game loops): its move ends" % u):
+					if last.x == -99:
+						last = w.pos(u)
 					break
 				w.fault = "a transport with AP and nowhere to go: the game loops"
 				return -1

@@ -97,7 +97,7 @@ func refresh() -> void:
 		return
 	_sub(0x30, 3, 18, 1, 12, "\u0001" + char(0x7F) + battle.mission_title())
 	var w: Pd2World = battle.shown_w()
-	_sub(0x30, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, w.ds_506651))
+	_sub(0x30, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, w.clock_start()))
 	_sub(0x98, 0x18, 5, 1, 12, "\u0001" + char(0x74) + _time(w.mission_turn, 0))
 	_unit()
 	minimap()
@@ -174,6 +174,7 @@ func minimap() -> void:
 	if w.terrain.size() < 512 or w.T.is_empty():
 		return
 	_view_rect = []
+	var sees := w.F
 	for y in 72:
 		var y0 := 0xE4 + 2 * y
 		for x in 72:
@@ -184,14 +185,16 @@ func minimap() -> void:
 					c = 7
 				elif w.ub(o, 0) & 0x10:
 					c = 4
-			var seen := Ai.in_view(w, x, y, 0)
-			var x0 := 8 + 2 * x + (y & 1)
-			for dy in 2:
-				for dx in 2:
-					var px := x0 + dx
-					var py := y0 + dy
-					var on := seen or ((0x55 if (py & 1) == 0 else 0xAA) >> (7 - (px & 7))) & 1
-					_px(px, py, c if on else 0)
+			var i := y0 * _w + 8 + 2 * x + (y & 1)
+			var hid := c if x + 72 * y < sees.size() and sees[x + 72 * y] & 8 else 0   # (Ai.in_view; the masked pixels: 0x55 on the
+			_buf[i] = hid if (y & 1) == 0 else c                  # even rows, 0xAA on the odd ones)
+			_buf[i + 1] = c if (y & 1) == 0 else hid
+			_buf[i + _w] = c if (y & 1) == 0 else hid
+			_buf[i + _w + 1] = hid if (y & 1) == 0 else c
+			_raw[i] = 0
+			_raw[i + 1] = 0
+			_raw[i + _w] = 0
+			_raw[i + _w + 1] = 0
 	view_frame()
 
 

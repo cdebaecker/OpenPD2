@@ -14,6 +14,10 @@ extends SceneTree
 ## out as type 7, the others landed there), AUTOPLAY_OUT (the saves' folder). Each turn is checked: units on the
 ## map where the occupancy says, condition 0-100, AP not below 0 for the squad. Then the
 ## autosave is resumed with the options turned back: they must be the battle's.
+## AUTOPLAY_SORTIE=1: a real start instead: crews and their transports put in the groups by the
+## sortie's own code (Brief3, Campaign.group_join), its start check, its start; the flights and the
+## script's opening are then the battle's. The squad plays the mission's goals (goals()): the places
+## to search or to charge, the trailers, the way out; without one it goes for the nearest enemy.
 ## Prints "adv autoplay: ok" or the failures; exit code 1 with any.
 
 var b
@@ -73,7 +77,17 @@ func _init() -> void:
 		print("adv autoplay: no import, or no mission %d-%d" % [part, mission])
 		quit(1)
 		return
-	var opens := OS.get_environment("AUTOPLAY_OPEN") != "" and (part == 1 and mission in [1, 3] or part == 2 and mission in [1, 2, 3, 7])
+	pm = part * 10 + mission
+	var real := OS.get_environment("AUTOPLAY_SORTIE") != "" and pm != 27
+	if real:
+		if not sortie(bw, mission):
+			for t in bad:
+				print("BAD ", t)
+			print("adv autoplay: FAILED (no sortie)")
+			quit(1)
+			return
+	plays = real or OS.get_environment("AUTOPLAY_SORTIE") != ""
+	var opens := not real and (OS.get_environment("AUTOPLAY_OPEN") != "" or pm == 27) and (part == 1 and mission in [1, 3] or part == 2 and mission in [1, 2, 3, 7])
 	if opens:
 		AdvPart1.setG(bw, 0, 0x21, 0x70)
 		AdvPart1.setG(bw, 0, 5, 2)
@@ -86,7 +100,8 @@ func _init() -> void:
 			bw.setb(k, 0, (bw.ub(k, 0) | 4) & 0xFE)
 			bw.setb(k, 0xD, 100)
 			bw.setb(k, 0x36, 0)
-	land(bw, gd.mission("adv%d" % part, 1 if opens and part == 1 and mission == 1 else mission - 1), 0 if opens else -1)
+	if not real:
+		land(bw, gd.mission("adv%d" % part, 1 if opens and part == 1 and mission == 1 else mission - 1), 0 if opens else -1)
 	if opens:
 		bw.ds[0x4E] &= 0xFE                 # (the script's own start)
 	if part == 2 and mission == 7:         # (come down from 2-6 by its lifts, two by each)
@@ -108,6 +123,81 @@ func _init() -> void:
 		print("BAD ", t)
 	print("adv autoplay: %s" % ("ok" if bad.is_empty() else "FAILED (%d)" % bad.size()))
 	quit(0 if bad.is_empty() else 1)
+
+
+var pm := 0                      # part x 10 + mission
+var plays := false               # (the goals are played)
+var tries := {}                  # a goal's place -> times done
+var fields := {}                 # [place, category, turn] -> the way's length from each hex
+
+
+const CHARGES := [13, 15, 17]    # (the missions whose goals lay explosives: two a DoLL)
+
+
+func sortie(w: Pd2World, mission: int) -> bool:
+	## the plan as the briefing gives it, the squad's groups filled: a group on foot with eight
+	## DoLLS, a flown one with a transport and as many as it lifts; a helicopter in each rescue group
+	Brief3.sortie_open(w)
+	var pool := func(kind: int) -> Array:
+		return range(w.ds16(0x50AD05)).map(func(i: int) -> int: return w.ds[7 + i]).filter(func(c: int) -> bool: return w.crew[16 * c + 3] == kind)
+	var stat := func(c: int, f: int) -> int: return w.umachine(c, f)
+	for g in range(12, 20):                        # (the rescue groups first: few can fly them)
+		if Flight.gb(w, g, 2) & 1 and Flight.gb(w, g, 0x21) & 0xF0 == 0x60:
+			for c in pool.call(1):
+				if w.ub(c, 0xC) in [7, 12] and Campaign.group_join(w, g, c) == 0:
+					break
+	for g in [0, 2, 4]:
+		if not Flight.gb(w, g, 2) & 1:
+			continue
+		# (what the plan's type asks for, as sortie_check reads it)
+		var needs := range(3).map(func(i: int) -> int: return Flight.s8(Brief3._rec(w, 7 + (Flight.gb(w, g, 0x21) & 15) * 0x1C + 7 * i)))
+		var tx: bool = pm in CHARGES or needs.any(func(q: int) -> bool: return q in [1, 4, 7])
+		var each := 5 if 6 in needs else 6 if pm == 17 else 8
+		var room := 99
+		if Flight.gb(w, g, 0x21) & 0xF0 < 0x70 and Flight.gb(w, g, 3) & 1:
+			room = 0
+			var flyers: Array = pool.call(1)
+			flyers.sort_custom(func(a: int, z: int) -> bool: return (w.ub(a, 0xC) == 10) != (w.ub(z, 0xC) == 10) and (w.ub(a, 0xC) == 10) == (0 in needs) or w.ub(a, 0xC) == w.ub(z, 0xC) and a < z)
+			for c in flyers:
+				if 0 in needs and w.ub(c, 0xC) != 10:
+					continue
+				if Campaign.group_join(w, g, c) == 0:
+					room = stat.call(c, 9)
+					break
+			if room == 0:
+				note("group %d: no transport left" % g)
+				continue
+		var k := Plan.kind(w, g)
+		if k in [2, 3]:
+			var rows := Plan.sites(w, Plan.SITES_A if k == 2 else Plan.SITES_B)
+			var aim: Vector2i = {12: Vector2i(8, 8), 15: Vector2i(35, 19), 16: Vector2i(27, 31), 22: Vector2i(46, 13)}.get(pm, Vector2i(36, 36))
+			var base := 0xB1 if k == 2 else 0xD1
+			rows.sort_custom(func(a, z): return Pd2World.hexdist(w.ds[base + 4 * a], w.ds[base + 4 * a + 2], aim.x, aim.y) < Pd2World.hexdist(w.ds[base + 4 * z], w.ds[base + 4 * z + 2], aim.x, aim.y))
+			if not rows.is_empty():
+				Flight.setgb(w, g, 0x1F, rows[0])
+		var n := 0
+		for c in pool.call(0):
+			if n < each and stat.call(c, 0xA) <= room and w.ub(c, 0xC) != 0xFF and Campaign.group_join(w, g, c) == 0:
+				room -= stat.call(c, 0xA)
+				n += 1
+				if tx:
+					for p in [4, 5]:
+						w.setb(c, 0x1B + 2 * p, 0xC)
+		note("group %d: needs %s, type %02X, %s, site %d, hour %d" % [g, needs, Flight.gb(w, g, 0x21), Brief3._members(w, g), Flight.gb(w, g, 0x1F), Brief3._arrival(w, g)])
+	Brief3.orders_hook(w, mission)
+	var log := []
+	var r := Brief3.sortie_check(w, log, mission)
+	if r[0] != "start" or w.fault != "":
+		bad.append("the sortie refused: %s %s %s" % [r, w.fault, log])
+		return false
+	Brief3.sortie_start(w, true, 0)
+	if w.fault != "":
+		bad.append("the sortie's start: " + w.fault)
+	return w.fault == ""
+
+
+func tw_of() -> Pd2World:
+	return b.adv_tactics_w
 
 
 func scene(part: int, bw: Pd2World):
@@ -204,6 +294,8 @@ func play(max_turns: int) -> void:
 			beat = Time.get_ticks_msec()
 			note("%.0f s without a question: waiting on '%s', busy %s, thread alive %s, windows %s" % [(beat - last) / 1000.0,
 					b.waiting_on, b.busy, b.adv_thread != null and b.adv_thread.is_alive(), windows().size()])
+			if windows().size() > 8:
+				note("  windows: %s" % [windows().map(func(g): return [g.role, g._waiting, g.get("text") if g.get("text") != null else "", g.get_parent().get_child_count(), g.size])])
 		while shown < tw.safe_log.size():
 			note(tw.safe_log[shown])
 			shown += 1
@@ -238,7 +330,7 @@ func hold(on: bool) -> void:
 
 func step(max_turns: int) -> bool:
 	if tw != null:
-		hold(not b.adv_waiting and mine(b.shown_w()).is_empty())    # (the screen's copy: the thread changes tw)
+		hold(turns > 0 and not b.adv_waiting and mine(b.shown_w()).is_empty())    # (the screen's copy: the thread changes tw)
 	var ws := windows()
 	for i in range(ws.size() - 1, -1, -1):
 		var g = ws[i]
@@ -277,6 +369,14 @@ func step(max_turns: int) -> bool:
 		return false
 	if not b.adv_waiting:
 		return false
+	if not b.adv_click_for.is_empty():
+		var at: Variant = land_hex(b.adv_click_for[0], b.adv_click_for[1])
+		if not at is Vector2i:
+			return false                           # (the marks not shown yet)
+		tell("%s of unit %d at %s" % ["flight" if b.adv_click_for[0] else "drop", b.adv_click_for[1], at])
+		count("flight" if b.adv_click_for[0] else "drop")
+		b._adv_send(9, at.x, at.y)
+		return true
 	if not b.adv_marks.is_empty():
 		var to: Variant = move_hex()
 		if to == null:
@@ -291,9 +391,39 @@ func step(max_turns: int) -> bool:
 	return true
 
 
+func land_hex(fly: bool, u: int) -> Variant:
+	## the transport's next hex: near the squad's first goal (the nearest enemy without one), its
+	## own there or with its AP low (the menu); a DoLL's drop: any marked hex
+	var hs: Array = b.adv_marks
+	if hs.is_empty():
+		return null
+	if not fly:
+		return hs[rng.randi() % hs.size()]
+	var p := tw.pos(u)
+	var todo := goals().map(func(g): return g[0])
+	if todo.is_empty():
+		todo = foes().map(func(k): return tw.pos(k))
+	if todo.is_empty():
+		return p
+	var near := func(h: Vector2i) -> int: return todo.map(func(t): return Pd2World.hexdist(h.x, h.y, t.x, t.y)).min()
+	var drops := func(at: Vector2i) -> bool: return Ai.spiral(at.x, at.y, 2).any(func(q): return tw.on_map(q.x, q.y) and tw.H[q.x + 72 * q.y] >= 30 and Drop._cost(tw, 0, q.x, q.y) != 0)
+	if tw.sb(u, 0xE) < 4 or near.call(p) <= 5 and drops.call(p):
+		return p
+	var best: Vector2i = p
+	for h in hs:
+		if near.call(h) < near.call(best) and Pd2World.hexdist(h.x, h.y, p.x, p.y) < tw.sb(u, 0xE):
+			best = h
+	return best
+
+
 func pick(g) -> int:
 	## the row a window is answered with
 	var role: String = g.role
+	var place: String = g.get_meta("place", "")
+	if place == "drop_menu":
+		return 0 if rng.randf() < 0.5 else 1
+	if place == "drop_who":                        # (back to the menu now and then: nowhere to drop here)
+		return -2 if rng.randf() < 0.15 else rng.randi() % g.items.size()
 	if g.has_meta("choices"):                     # the weapon picker
 		var ok: Array = g.get_meta("choices")
 		var s: Variant = intent.get("slot", null)
@@ -310,6 +440,10 @@ func pick(g) -> int:
 	if role == "command":
 		var c: int = intent.get("menu", -2)
 		intent.erase("menu")
+		if c == 11 and c >= g.items.size() and intent.has("try"):   # (not offered now: no try)
+			tries[intent.try] -= 1
+			count("cmd not offered")
+		intent.erase("try")
 		return c if c < g.items.size() else -2
 	if role == "reaction":
 		count("reaction menu")
@@ -322,6 +456,10 @@ func pick(g) -> int:
 		var r: int = (g.get_meta("refused") as Array).find(false)
 		return -2 if r < 0 else r
 	if role == "status" or b.waiting_on == "_open_status":
+		if intent.has("charge"):
+			var n: int = intent.charge
+			intent.erase("charge")
+			return n
 		if intent.has("row"):
 			var r: int = intent.row
 			intent.erase("row")
@@ -350,13 +488,30 @@ func order(max_turns: int) -> void:
 		turns += 1
 		acted = {}
 		check()
+		if turns == 1 and plays:
+			for g in 23:
+				if Flight.gb(tw, g, 5):
+					note("  group %d after the start: +2 %02X +3 %02X type %02X at (%d,%d) in area, members %s" % [g, Flight.gb(tw, g, 2), Flight.gb(tw, g, 3), Flight.gb(tw, g, 0x21),
+							Flight.gb(tw, g, 0x16), Flight.gb(tw, g, 0x17), Brief3._members(tw, g).map(func(u): return "%d(%d,%d)%s%d" % [u, tw.sb(u, 9), tw.sb(u, 10), "x" if tw.ub(u, 0) & 1 else " ", tw.ub(u, 0xD)])])
+			note("  the hour %d" % tw.mission_turn)
+		if OS.get_environment("AUTOPLAY_GROUPS") != "":
+			for g in range(23, 64):
+				if Flight.gb(tw, g, 5) and Flight.gb(tw, g, 2) >> 4 & 3 != 0:
+					note("  g%d +2 %02X +3 %02X at (%d,%d) to (%d,%d) %s" % [g, Flight.gb(tw, g, 2), Flight.gb(tw, g, 3), Flight.gb(tw, g, 0x16), Flight.gb(tw, g, 0x17), Flight.gb(tw, g, 0x18), Flight.gb(tw, g, 0x19),
+							Brief3._members(tw, g).slice(0, 4).map(func(u): return "%d(%d,%d)f%02X" % [u, tw.sb(u, 9), tw.sb(u, 10), tw.ub(u, 0)])])
 		note("turn %d (%d): squad %s, %d computer units" % [turns, tw.mission_turn,
 				mine().map(func(u): return "%d(%d,%d) %d%% %dAP" % [u, tw.sb(u, 9), tw.sb(u, 10), tw.ub(u, 0xD), tw.sb(u, 0xE)]), foes().size()])
-	if mine().is_empty():
+	if mine().is_empty() and not plays:
 		note("the squad is lost: the turn given back by the held button, the battle left")
-	if turns > max_turns or mine().is_empty():
+	if turns > max_turns or mine().is_empty() and not plays:
 		b.adv_abort = true                      # (the scene's own way out: 0xC0)
 		b._adv_send(0x15)
+		return
+	if plays:
+		if not play_goals():
+			tell("end the turn")
+			fresh = true
+			b._adv_send(0x13)
 		return
 	for u in mine():
 		var n: int = acted.get(u, 0)
@@ -379,6 +534,162 @@ func order(max_turns: int) -> void:
 	tell("end the turn")
 	fresh = true
 	b._adv_send(0x13)
+
+
+func goals() -> Array:
+	## [hex, how near, what ("cmd" the mission's command, "charge" an explosive, "" stand there), how often]
+	var out := []
+	var add := func(h: Vector2i, near: int, what: String, times: int) -> void:
+		if tw.on_map(h.x, h.y) and tries.get([h, what], 0) < times:
+			out.append([h, near, what, times])
+	var sites := func(base: int, n: int) -> Array:
+		return range(n).map(func(i: int) -> Vector2i: return AdvPart2.xy(tw, base, i))
+	var ours := range(tw.n_units).filter(func(u): return AdvScripts.in_play(tw, u) and tw.sb(u, 0x36) < 3 and tw.ub(u, 0xC) in [7, 12])
+	var board := func() -> void:
+		for u in ours:
+			add.call(tw.pos(u), 2, "cmd", 40)
+	match pm:
+		11:
+			add.call(Vector2i(20, 30) if AdvPart1.p1m1_opening(tw) else Vector2i(34, 30), 0, "cmd", 12)
+		13:
+			for i in range(1, 16):
+				add.call(AdvPart1.P1M3_SITES[i], 0, "charge", 1)
+			board.call()
+		15:
+			for h in [Vector2i(35, 19), Vector2i(35, 20)]:
+				add.call(h, 0, "charge", 1)
+		16:
+			for h in AdvPart1.P1M6_SITES:
+				add.call(h, 0, "cmd", 2)
+			if out.size() < 5:
+				board.call()
+		17:
+			if not AdvPart1.p1m7_second(tw):
+				for i in 9:
+					add.call(AdvPart1.P1M7_SITES[i], 0, "charge", 1)
+				if out.size() < 7:
+					for x in range(8, 64, 8):
+						add.call(Vector2i(x, 70), 0, "", 99)
+			else:
+				for u in mine():
+					add.call(tw.pos(u), 0, "cmd", 3)
+		21:
+			var left := range(40, 60).filter(func(u): return AdvScripts.in_play(tw, u))
+			if left.size() <= 8:
+				for y in range(4, 68, 4):
+					add.call(Vector2i(1, y), 0, "", 99)
+			else:
+				for u in left:
+					add.call(tw.pos(u), 1, "cmd", 1)
+		22:
+			for h in sites.call(AdvPart2.P2M2_SITES, 10):
+				add.call(h, 0, "cmd", 6)
+		24:
+			for h in sites.call(AdvPart2.P2M4_SITES, 10):
+				add.call(h, 0, "cmd", 10)
+			if out.is_empty():
+				board.call()
+		25:
+			for u in range(48, 52):
+				if AdvScripts.in_play(tw, u):
+					add.call(tw.pos(u), 1, "cmd", 1)
+			if tw.mission_turn > 12:
+				board.call()
+		26:
+			for h in sites.call(AdvPart2.P2M6_SITES, 5):
+				add.call(h, 0, "cmd", 12)
+		27:
+			for u in [252, 253]:
+				if AdvScripts.in_play(tw, u):
+					add.call(tw.pos(u), 1, "cmd", 5)
+	return out
+
+
+func way(to: Vector2i, cat: int) -> PackedInt32Array:
+	## how many move points from each hex to `to` on open ground (0x7FFFFFFF: no way)
+	var key := [to, cat]
+	if fields.has(key):
+		return fields[key]
+	var f := PackedInt32Array()
+	f.resize(72 * 72)
+	f.fill(0x7FFFFFFF)
+	f[to.x + 72 * to.y] = 0
+	var rows := [[to]]
+	var d := 0
+	while d < rows.size():
+		for h in rows[d]:
+			if f[h.x + 72 * h.y] != d:
+				continue
+			var cost := tw.terrain[Move.S_MOVE_ROWS + 16 * cat + tw.terrain[tw.T[h.x + 72 * h.y]]]
+			var next := d + (cost if cost else 1)
+			while rows.size() <= next:
+				rows.append([])
+			for q in Ai.spiral(h.x, h.y, 1).slice(1):
+				var i: int = q.x + 72 * q.y
+				if next < f[i] and tw.terrain[Move.S_MOVE_ROWS + 16 * cat + tw.terrain[tw.T[i]]] != 0 and tw.H[i] != 0:
+					f[i] = next
+					rows[next].append(q)
+		d += 1
+	fields[key] = f
+	return f
+
+
+func play_goals() -> bool:
+	## one order of the squad: at its goal's place the goal's act, else a shot, else the way there
+	if acted.is_empty():
+		fields = {}
+		var todo := goals()
+		aims = {}
+		for u in mine():                       # (each to the nearest goal nobody nearer has taken)
+			var best: Variant = null
+			var top := 0x7FFFFFFF
+			for g in todo:
+				if g[3] < 40 and aims.values().count(g) >= 2:     # (two for a place, the others fight)
+					continue
+				var d := Pd2World.hexdist(tw.sb(u, 9), tw.sb(u, 10), g[0].x, g[0].y) + (30 if aims.values().has(g) else 0)
+				if d < top:
+					top = d
+					best = g
+			if best != null:
+				aims[u] = best
+	for u in mine():
+		var n: int = acted.get(u, 0)
+		if n >= 7 or tw.sb(u, 0xE) < 3 or tw.ub(u, 0) & 1:
+			continue
+		acted[u] = n + 1
+		var g: Variant = aims.get(u, null)
+		var there: bool = g != null and Pd2World.hexdist(tw.sb(u, 9), tw.sb(u, 10), g[0].x, g[0].y) <= g[1]
+		if there and g[2] != "" and tries.get([g[0], g[2]], 0) < g[3] and not done.has([turns, u]):
+			tries[[g[0], g[2]]] = tries.get([g[0], g[2]], 0) + 1
+			done[[turns, u]] = true
+			if g[2] == "cmd":
+				intent = {"menu": 11, "try": [g[0], g[2]]}
+			else:
+				var ps := range(12).filter(func(p): return tw.pocket_ammo(u, p) == 0xC)
+				if ps.is_empty():
+					continue
+				intent = {"menu": 7, "charge": 10 + int(ps[0])}
+			count(g[2])
+			note("unit %d: %s at %s" % [u, g[2], tw.pos(u)])
+		else:
+			var s := shot(u) if there or g == null or n > 0 else []
+			if not s.is_empty():
+				intent = {"menu": s[0], "slot": s[1], "hex": tw.pos(s[2])}
+				count("fire")
+			elif not there and n < 4:
+				intent = {"menu": 0, "unit": u}
+				if g != null:
+					intent["goal"] = g[0]
+			else:
+				continue
+		tell("unit %d: %s" % [u, intent])
+		b._adv_send(9, tw.sb(u, 9), tw.sb(u, 10))
+		return true
+	return false
+
+
+var aims := {}                   # unit -> its goal this turn
+var done := {}                   # [turn, unit]: the goal's act once a turn
 
 
 func shot(u: int) -> Array:
@@ -421,6 +732,23 @@ func move_hex() -> Variant:
 			near = d
 			goal = tw.pos(o)
 	seen.get_or_add(u, {})[p] = true
+	if plays and (goal.x >= 0 or intent.has("goal")):
+		var f := way(intent.get("goal", goal), Ai.cat_of(tw, u))
+		var stop := 0 if intent.has("goal") else 4
+		intent.erase("goal")
+		var here := f[p.x + 72 * p.y]
+		var way_best: Variant = null
+		var least := 0x7FFFFFFF
+		for h in b.adv_marks:
+			var d := f[h.x + 72 * h.y]
+			if d == 0x7FFFFFFF:
+				continue
+			d = absi(d - stop) * 8 + (24 if seen[u].has(Vector2i(h.x, h.y)) else 0) + rng.randi() % 4
+			if d < least:
+				least = d
+				way_best = h
+		if way_best != null and (here == 0x7FFFFFFF or least < absi(here - stop) * 8 + 24):
+			return way_best
 	var best: Variant = null
 	var top := 1 << 30
 	for h in b.adv_marks:

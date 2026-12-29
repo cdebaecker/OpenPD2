@@ -75,6 +75,17 @@ func _init() -> void:
 			b.adv_battle_end, b.adv_tactics_ds[0x143], on_map, spotted, views, seed_before,
 			tw.ds[0x90] | tw.ds[0x91] << 8, tw.fault])
 		ok = ok and on_map > 0 and views > 0
+		# the mission's start hour (its record's +0x222) reaches the battle, a save's turn its resume
+		var hour: int = Brief3._g16(tw.static_mem[0x506638], 0x19)
+		var again: PackedByteArray = b.adv_tactics_ds.duplicate()
+		var turn_was := tw.mission_turn
+		tw.mission_turn = 0x123
+		Brief3.tactics_image_put(tw, again)
+		tw.mission_turn = turn_was
+		var back: Pd2World = root.get_node("GameData").adv_tactics_world(b.campaign, again)
+		print("adv_battle_start: start hour 0x%X (the record's 0x%X), a save's turn 0x%X read back, hour 0x%X" % [tw.start_time,
+				hour, back.mission_turn, back.start_time])
+		ok = ok and hour != 0 and tw.start_time == hour and back.mission_turn == 0x123 and back.start_time == hour
 		var sides := {}
 		for u in 255:
 			if tw.active(u):

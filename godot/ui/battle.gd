@@ -865,15 +865,12 @@ func _adv_tactics_run(disk: Dictionary) -> void:
 	adv_tactics_ds = GameData.adv_tactics_ds(campaign)
 	if not adv_tactics_ds.is_empty():
 		Brief3.tactics_load(adv_tactics_ds, disk)
-		adv_battle_end = _adv_battle_start()
-		if adv_tactics_w != null and adv_loop:
-			if adv_battle_end == -1:
-				_adv_battle_scene()           # the turn loop, waiting for the player
-				return
-			_adv_loop_done(Turn.battle_end_pc98(adv_tactics_w, adv_battle_end, adv_tactics_hooks))
-			return
 		if not adv_loop:
+			adv_battle_end = _adv_battle_start()
 			return                        # (probes: they go on from the start themselves)
+		if _adv_battle_ready():
+			_adv_battle_scene(true)           # the start and the turn loop, in the scene
+			return
 	show_line(ui("UI_ADV_NO_BATTLE"), true)
 	after_lines(_to_title)
 
@@ -887,13 +884,17 @@ var adv_tactics_debug := 0
 
 
 func _adv_battle_start() -> int:
-	## TACTICSn 1476:0 for a new battle up to its turn loop: the debug word (its files read on
+	## (the probes: the start alone, without the scene)
+	return _adv_battle_begin() if _adv_battle_ready() else -2
+
+
+func _adv_battle_ready() -> bool:
+	## TACTICSn 1476:0 for a new battle, before its start: the debug word (its files read on
 	## user://adv, _adv_debug_files), DS:0x48F3 = 0, the map load (the mission's S / M / H: TACTICS' tables pick
-	## the import's chunks, RULES 6.4), then Turn.battle_start_pc98 with the mission's hooks and
-	## the big passes' models. The windows are not drawn yet (the turn loop is not ported).
+	## the import's chunks, RULES 6.4), the hooks and the screen's state.
 	adv_tactics_w = GameData.adv_tactics_world(campaign, adv_tactics_ds)
 	if adv_tactics_w == null:
-		return -2
+		return false
 	var tw := adv_tactics_w
 	# (a battle's save goes on with its own settings: its load marked the hand-over)
 	tw.fix_bugs = SaveFiles.adv_marked(Brief3.HANDOVER) if tw.ds[0x94] else Settings.fix_bugs
@@ -939,16 +940,30 @@ func _adv_battle_start() -> int:
 			"panel": [ds[0x8E78], s16.call(0x8E79), s16.call(0x8E7B), ds[0x8E7F]],
 			"view": [s16.call(0x9ABA), s16.call(0x9ABC)], "minimap": ds[0x9ABE], "debug": debug}
 	hk.st = adv_tactics_st
+	adv_tactics_hooks = hk
+	adv_tactics_rng = trng
+	adv_tactics_debug = debug
+	return true
+
+
+func _adv_battle_begin() -> int:
+	## 1476:0 on: Turn.battle_start_pc98 (the script's start with its windows, the approach, the
+	## first turn's passes and the landing) or a battle save's resume; in the scene on its
+	## worker thread, as the windows and the landing's transport ask the player. The end code, -1 on
+	## to the turn loop.
+	var tw := adv_tactics_w
+	var trng := adv_tactics_rng
+	var hk = adv_tactics_hooks
+	var debug := adv_tactics_debug
+	var flight := int(adv_tactics_st["flight"])
+	var sel := int(adv_tactics_st["selected"])
 	var ec: int
 	if tw.ds[0x94]:                               # a battle's save: the resume (KEMURI read)
 		ec = Turn.resume_start_pc98(tw, hk)
 	else:
-		ec = Turn.battle_start_pc98(tw, trng, hk, debug, flight, sel - 0x10000 if sel & 0x8000 else sel)
+		ec = Turn.battle_start_pc98(tw, trng, hk, debug, flight, sel)
 	tw.ds[0x90] = trng.state & 0xFF
 	tw.ds[0x91] = trng.state >> 8
-	adv_tactics_hooks = hk
-	adv_tactics_rng = trng
-	adv_tactics_debug = debug
 	# battle_pc98: the flight window's 1 is cleared after the start
 	adv_tactics_st["flight"] = 0 if flight == 1 else flight
 	return ec
@@ -976,15 +991,16 @@ func _exit_tree() -> void:
 		adv_thread = null
 
 
-func _adv_battle_scene() -> void:
-	## TACTICSn's turn loop (1476:233; Turn.battle_turns_pc98) in the battle scene, drawn in
+func _adv_battle_scene(start := false) -> void:
+	## TACTICSn's battle start (start: _adv_battle_begin; the probes ran it themselves) and turn
+	## loop (1476:233; Turn.battle_turns_pc98) in the battle scene, drawn in
 	## Plus Dash's frames (the decision of 2026-12-11): the mission's map, the units, the info
 	## panel. The loop runs on a worker thread; the player's turn (ovseg 1 0x913) waits there
 	## for the screen's commands (7E4:4D8, here the panel's regions, the map and the keys).
 	w = adv_tactics_w
 	w.play_safe = true
 	mission_index = adv_tactics_ds[0x143] - 1
-	names = {"crew": [], "machine": []}
+	names = {"crew": GameData.tables(campaign).crew_names, "machine": GameData.tables(campaign).machine_names}
 	_sortie_close()                       # (BRIEFn's screens: the sortie, or the plan when a save
 	if plan_view:                         # was loaded from it)
 		plan_view.queue_free()
@@ -1004,11 +1020,21 @@ func _adv_battle_scene() -> void:
 		set_view_origin(maxi(int(v0[0]), 1), maxi(int(v0[1]), 1))
 	adv_view_cell = map_view_cells().position
 	adv_thread = Thread.new()
-	adv_thread.start(_adv_loop_run)
+	adv_thread.start(_adv_loop_run.bind(start))
 
 
-func _adv_loop_run() -> void:
-	## worker thread: the loop to the battle's end code
+func _adv_loop_run(start := false) -> void:
+	## worker thread: the start (its end code ends the battle at once), the loop to the battle's
+	## end code
+	if start:
+		adv_battle_end = _adv_battle_begin()
+		if adv_battle_end != -1:
+			call_deferred("_adv_loop_done", Turn.battle_end_pc98(w, adv_battle_end, adv_tactics_hooks))
+			return
+		if adv_abort:
+			call_deferred("_adv_loop_done", 0xC0)
+			return
+		adv_show()
 	var code := Turn.battle_turns_pc98(w, adv_tactics_rng, adv_tactics_hooks, adv_tactics_debug, adv_tactics_st)
 	call_deferred("_adv_loop_done", code)
 
@@ -3058,8 +3084,21 @@ class AdvStartHooks extends Turn.LoopHooks:
 		if m:
 			AdvScripts.run(w, rng, m, "over", mission_hooks())
 
+	## ovseg 19 0x1353: the transports, flown by the player, and the landings
 	func airdrop() -> void:
-		Drop.airdrop(w, rng)
+		var dh := AdvDropHooks.new()
+		dh.battle = battle
+		dh.w = w
+		dh.rng = rng
+		dh.ai = AdvAiHooks.new(w, bool(debug & 2), rng)
+		dh.ai.battle = battle
+		Drop.airdrop(w, rng, dh)
+		if w.fault != "":
+			print("airdrop: ", w.fault)
+			w.fault = ""
+		if battle != null:
+			battle.call_deferred("_show_safe")
+			battle.adv_show()
 
 	func strikes(side: int) -> void:
 		Strike.executor(w, rng, side, _strike_hooks(), bool(debug & 2))
@@ -3951,7 +3990,7 @@ func plan_exe(va: int) -> String:
 
 func plan_time(t: int) -> String:
 	## 0x453900: "HH:MM" of (t + DS:0x506651) x 5 minutes, the hour mod 24
-	var m := (t + w.ds_506651) * 5
+	var m := (t + w.clock_start()) * 5
 	return "%02d:%02d" % [(m / 60) % 24, m % 60]
 
 
@@ -11764,6 +11803,101 @@ class BattleDropHooks extends Drop.Hooks:
 		return battle.hooks.melee(a, b)
 
 
+class AdvDropHooks extends BattleDropHooks:
+	## TACTICSn ovseg 19's windows in the battle scene (worker thread): the transport's and the
+	## landing's clicks (7E4:4D8 mode 4 on the marked hexes), the question 0x1DC (7E4:2672), the
+	## menu and the passengers' list as Plus Dash's (the same places), the notes (5AC:5F5) and
+	## 0x1F7's window (7E4:262D) each waiting for its click, melee, the reaction fire
+	## (0x163D(list, u, 10)). auto_react, or no scene: the menu at once, everyone dropped.
+	var ai: AiHooks
+
+	func line(msg: int, args: Array = []) -> void:
+		if battle == null:
+			return
+		var t: String = battle.msg(msg, battle.radio_args(args))
+		battle.say(t.replace("@", "\n").strip_edges())
+		battle.script_window(battle.note_line.bind(t.trim_suffix("@"), msg != 0x1F7))
+
+	func react(u: int, cands: Array, easy := false) -> int:
+		return battle.adv_react(u, 10, ai, easy or w.adv_easy, cands) if battle != null else 0
+
+	func discovered(u: int) -> int:
+		if battle != null:
+			var p := w.pos(u)
+			battle.call_deferred("scroll_to_hex", p.x, p.y)
+			battle.adv_show()
+			battle.script_window(battle.note_line.bind(battle.msg(0x1C7).trim_suffix("@"), false))
+		return 0
+
+	func panel(u: int) -> void:
+		if battle != null:
+			Turn.panel_pc98(w, Turn.input_state_pc98(battle.adv_tactics_st), battle.adv_input_hooks(), u, Turn.PANEL_SLOT_SET)
+
+	func moved(u: int) -> void:                   # (0x598: the view follows; 5AC:8E5(1, 1) and (2, 1))
+		if battle == null or w.is_enemy(u):
+			return
+		var p := w.pos(u)
+		battle.adv_show()
+		battle.call_deferred("scroll_to_hex", p.x, p.y)
+		battle.pc98_wait(3)
+
+	func _click(u: int, hexes: Array, default: Variant) -> Variant:
+		if battle == null:
+			return default
+		if battle.adv_abort:
+			return 0x10000
+		if battle.adv_pilot.is_valid():
+			return battle.adv_pilot.call(u, hexes, default)
+		if battle.auto_react and battle.scripted.is_empty():
+			return default
+		battle.adv_show()
+		battle.adv_click_for = [default is Vector2i, u]
+		battle.call_deferred("_adv_marks", hexes)
+		var r: Array = battle.adv_input(4)
+		battle.adv_click_for = []
+		battle.call_deferred("_adv_marks", [])
+		if battle.adv_abort:
+			return 0x10000
+		return -2 if int(r[0]) == -2 else Vector2i(r[1], r[2])
+
+	func click(u: int, dests: Array) -> Variant:
+		return _click(u, dests + [w.pos(u)], w.pos(u))
+
+	func drop_click(k: int, hexes: Array) -> Variant:
+		return _click(k, hexes, -2)
+
+	func ask2(msg: int, args: Array) -> int:
+		return battle.adv_cmd_hooks().confirm(msg, args) if battle != null else 0
+
+	func drop_menu(u: int) -> int:
+		return super.drop_menu(u) if battle != null else 1
+
+	func pick(units: Array) -> int:
+		if battle == null:
+			return -2
+		var opts := []
+		for k in units:
+			var c := Pd2World.s8(w.ucrew(k, 0))
+			opts.append([Brief3.fmt_1161(battle.msg_raw(0x1F3), [0x7F, ["code", w.sb(k, 0xC)], ["given", c],
+					["given", c + 38]].map(battle._adv_row_arg)), k])
+		opts.append(["", -2])
+		return battle.ask_choice("", opts, -2, "drop_who")
+
+	func box(msg: int) -> int:
+		return super.box(msg) if battle != null else 1
+
+	func melee(a: int, b: int) -> int:
+		if battle == null:
+			return Melee.melee(w, rng, a, b, w.ds8(0x50ADF1), w.adv_easy)
+		var ask := func(_a: int, _p: int) -> int:
+			return 0 if battle.ask_box(battle.msg(0x1A7), false) else 1
+		return battle.adv_melee(a, b, ask)
+
+
+var adv_click_for := []                  # (the landing's click waited for: [the transport's flight, not a drop, its unit])
+var adv_pilot := Callable()               # (the probes: a landing's click (unit, hexes, default) -> a hex or -2)
+
+
 func _focus(u: int) -> void:
 	if w.on_map(w.pos(u).x, w.pos(u).y):
 		scroll_to_hex(w.pos(u).x, w.pos(u).y)    # (scroll_to 0x4F4730)
@@ -12133,7 +12267,7 @@ func talk_print(h: int, t: String) -> void:
 	if gw == null or not is_instance_valid(gw):
 		return
 	if GameWindow.translated(t):
-		t = GameWindow.fit(t, 0x14)
+		t = GameWindow.fit(t, 0x14, gw._col)
 	hold.mouse_filter = Control.MOUSE_FILTER_STOP
 	await gw.print_text(t)
 	if is_instance_valid(hold):
@@ -12193,7 +12327,7 @@ func data_print(t: String) -> void:
 		return
 	var tw: GameWindow = _data_hold.get_child(1)
 	if GameWindow.translated(t):
-		t = GameWindow.fit(t, 0x12)
+		t = GameWindow.fit(t, 0x12, tw._col)
 	_data_hold.mouse_filter = Control.MOUSE_FILTER_STOP
 	await tw.print_text(t)
 	_data_hold.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -13451,7 +13585,7 @@ func _draw_cells(dw: Pd2World, vr: Rect2, done_cells: Dictionary) -> void:
 		if f & 1:
 			overlay.draw_texture(MapPieces.smoke(campaign), o)
 		var u := dw.O[x + MAP * y] - 1
-		if u >= 0 and dw.active(u):
+		if u >= 0 and u < dw.n_units:         # (whoever stands there, 0x46EC80: a landing's transport too)
 			_draw_unit(dw, u, o, see_all, large)
 		if campaign == "dash" and options & 0x8000:
 			if f & 0x80:

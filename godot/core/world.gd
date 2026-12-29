@@ -172,6 +172,7 @@ func duplicate_world() -> Pd2World:
 	c.bombs = bombs.duplicate()
 	c.mission_turn = mission_turn
 	c.ds_506651 = ds_506651
+	c.start_time = start_time
 	c.exits = exits.duplicate()
 	c.sensors = sensors.duplicate()
 	c.grid = grid.duplicate()
@@ -521,6 +522,11 @@ func pos(u: int) -> Vector2i:
 
 func on_map(x: int, y: int) -> bool:               # 0x480240
 	return 0 < x and x < 71 - (y & 1) and 0 < y and y < 71
+
+
+func clock_start() -> int:
+	## the clock's hour at turn 0, in 5 minutes: DS:0x506651, on PC-98 TACTICSn DS:0x157
+	return start_time if pc98 else ds_506651
 
 
 func active(u: int) -> bool:                       # 0x482FD0

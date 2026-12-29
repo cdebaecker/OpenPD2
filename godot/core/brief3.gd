@@ -2850,6 +2850,7 @@ static func reenter(w: Pd2World, record: PackedByteArray) -> int:
 		for f in DS_FIELDS:
 			w.set(f[0], ds.slice(f[1], f[1] + f[2]))
 		w.static_mem[0x506638] = ds.slice(0x11C, 0x138)
+		w.start_time = _g16(ds, 0x135)
 	return r
 
 
@@ -2886,6 +2887,8 @@ static func world_from_ds(ds: PackedByteArray, machines: PackedByteArray, launch
 		w.set(f[0], ds.slice(f[1], f[1] + f[2]))
 	w.mode_663a = ds[0x11E]
 	w.static_mem[0x506638] = ds.slice(0x11C, 0x138)
+	w.mission_turn = _g16(ds, 0x11F)                 # (TACTICSn DS:0x141: a battle save's turn)
+	w.start_time = _g16(ds, 0x135)                   # (DS:0x157: the mission's start hour, from its record)
 	return w
 
 
