@@ -49,9 +49,14 @@ func _init() -> void:
 	root.add_child(boot2)
 	await process_frame
 	check("title again: music 5 only", GameAudio.log.slice(log0.size()) == [["music", 5]], GameAudio.log.slice(log0.size()))
-	# the opening (the title's region 3, 0x4783A0): music 12, then the title again with 5
+	# the opening (0x4783A0; the port's last row of region 0's list): music 12, then the title again with 5
 	var n0: int = GameAudio.log.size()
-	boot2.title.pick_region(3)
+	boot2.title.pick_region(0)
+	await process_frame
+	for h in boot2.title.holder.get_children():
+		for g in h.get_children():
+			if g.has_signal("chosen"):
+				g.chosen.emit(3 if root.get_node("GameData").adv_parts().is_empty() else 4)
 	for i in 5:
 		await process_frame
 	check("opening: music 12, then the title's 5", GameAudio.log.slice(n0) == [["music", 12], ["music", 5]], GameAudio.log.slice(n0))

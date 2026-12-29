@@ -475,6 +475,8 @@ func _ready_adv(carried: Dictionary) -> void:
 	if carried.get("adv_tactics", false):
 		_adv_tactics_run(SaveFiles.adv_disk())     # (REPORTn's 0xE0: TACTICSn with no briefing)
 		return
+	# BRIEFn's main: tune 2 / 3 / 4 by the campaign (the mission - 1) / 7
+	GameAudio.adv_music(2 + (Pd2World.s16(w.ds[0x8E] | w.ds[0x8F] << 8) - 1) / 7)
 	_adv_plan_begin()
 
 
@@ -1009,6 +1011,7 @@ func _adv_battle_scene(start := false) -> void:
 		plan_panel.queue_free()
 		plan_panel = null
 	_scene_setup(false)
+	GameAudio.adv_music(Action._shop_music(w, adv_tactics_ds[0x143], true))   # (14A0:57)
 	_fade_now(100)
 	panel_refresh()
 	adv_tactics_hooks.battle = self
@@ -1057,6 +1060,7 @@ func _adv_loop_done(code: int) -> void:
 		adv_thread = null
 	adv_loop_on = false
 	adv_waiting = false
+	GameAudio.adv_fade()                 # (TACTICSn's end, 14A0:B6)
 	view_w = null
 	busy = false
 	adv_battle_end = code
@@ -1848,9 +1852,15 @@ class AdvShopHooks extends Action.ShopHooks:
 	## lists at the cursor (5AC:A61) with the original rows: AP15 / AP20 / AP 0 / face / AP15 /
 	## AP20 / AP35 / "" (DS:0x8BFE), the tunes (DS:0x8BD2), the mounts (DS:0x8C0E), the skills
 	## (DS:0x8C16), the rounds (%14s), launchers and rounds (%14s %14s), machines (%16s); the
-	## box 5AC:492; MES 0x1AE. The PC-98 music is not played by the port yet (as the battle's).
+	## box 5AC:492; MES 0x1AE.
 	var battle
 	var head := ""
+
+	func music_stop() -> void:
+		GameAudio.adv_fade.call_deferred()
+
+	func music(n: int) -> void:
+		GameAudio.adv_music.call_deferred(n)
 
 	func _raw_wait(mes: int) -> bool:
 		return GameData.battle_raw(battle.campaign, mes).ends_with("@")
@@ -2581,6 +2591,12 @@ class AdvTacticsMenuHooks extends Brief3.MenuHooks:
 		SaveFiles.fix_bugs = w.fix_bugs
 		w.rules = SaveFiles.adv_rules_of(name)
 		SaveFiles.rules = w.rules
+
+	func music_stop() -> void:
+		GameAudio.adv_fade.call_deferred()
+
+	func music(n: int) -> void:
+		GameAudio.adv_music.call_deferred(n)
 
 	func menu() -> int:
 		var labels := []
@@ -10244,7 +10260,10 @@ func _anim_step(player: int, x: int, y: int, i: int, dy: int, dx: int, rec: Arra
 		anim_click = false
 		_split_target_side(x, y)
 	if AnimeView.sound_at(player, i):
-		GameAudio.se(int(spec.se))           # 0x40AFF0 before this wait (RULES.md 5.26)
+		if campaign.begins_with("adv"):      # (ovseg 13-17's players: the same moments and numbers)
+			GameAudio.adv_se(int(spec.se))
+		else:
+			GameAudio.se(int(spec.se))       # 0x40AFF0 before this wait (RULES.md 5.26)
 	anim_listen = true
 	await get_tree().create_timer(Settings.anim_secs(int(spec.ms))).timeout
 	if anim_click:

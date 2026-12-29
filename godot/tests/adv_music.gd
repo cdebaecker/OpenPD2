@@ -1,0 +1,169 @@
+extends SceneTree
+## Advanced's music and sound effects (notes/adv-music.md): the import's files, the player's
+## rules (the same tune goes on, another waits for the fade out, the loop), the tune of each
+## campaign and mission, and the scenes' cues: the title's list, the plan, the battle, its
+## load and shop, the report, the attacks' sounds.
+## godot --headless --path engine/godot -s tests/adv_music.gd
+
+var bad := 0
+var done := 0
+var ga
+
+
+func check(name: String, c: bool, got: Variant = "") -> void:
+	bad += 0 if c else 1
+	print("  %s %s %s" % ["ok " if c else "BAD", name, "" if c else str(got)])
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _init() -> void:
+	await process_frame
+	ga = root.get_node("GameAudio")
+	var gd = root.get_node("GameData")
+	gd.language = "en"
+	if gd.adv_parts().is_empty() or ga.adv.is_empty():
+		print("adv_music: no import")
+		quit(1)
+		return
+	var tunes: Dictionary = ga.adv.tunes
+	var whole := tunes.size() == 11
+	for n in tunes:
+		var e: Dictionary = tunes[n]
+		var s: AudioStream = ga._stream(str(e.file), ga.ADV_DIR)
+		whole = whole and s != null and absf(s.get_length() - float(e.seconds)) < 0.05 \
+				and float(e.loop) > 0.0 and float(e.loop) < float(e.seconds) and e.se.size() == 5
+	check("the 11 tunes, their loops and their 5 sounds", whole)
+	# the player
+	ga.log.clear()
+	ga.music_start(5)
+	ga.adv_music(1)
+	var p: AudioStreamPlayer = ga._adv
+	check("a tune starts at once over nothing", p.playing and p.stream == ga._stream("adpd_10m.ogg", ga.ADV_DIR) and ga.playing == "")
+	check("it loops from its loop's start", p.stream.loop and absf(p.stream.loop_offset - float(tunes["1"].loop)) < 0.001)
+	ga.adv_music(1)
+	check("the same tune: no fade", ga._adv_out == null)
+	ga.adv_music(2)
+	await create_timer(0.3).timeout
+	check("another: the first fades out", ga._adv_out != null and ga._adv_level < 1.0 and p.stream == ga._stream("adpd_10m.ogg", ga.ADV_DIR))
+	ga.adv_music(5)
+	await create_timer(float(tunes["1"].fade) + 0.2).timeout
+	check("then the last one asked starts", ga._adv_level == 1.0 and p.playing and p.stream == ga._stream("adpd_a0m.ogg", ga.ADV_DIR))
+	ga.adv_se(3)
+	check("a sound at the tune's tempo", ga._wave.stream == ga._stream("adpd_a0m_se3.ogg", ga.ADV_DIR))
+	ga.adv_fade()
+	await create_timer(float(tunes["5"].fade) + 0.2).timeout
+	check("the fade out ends in silence", not p.playing and ga.adv_playing == 0)
+	ga.adv_music(3)
+	ga.music_start(5)
+	check("Plus Dash's music takes over", ga.adv_playing == 0 and ga._adv_out != null)
+	# the title's list and back
+	load("res://ui/title_view.gd").logos_done = true
+	var boot = load("res://ui/boot.tscn").instantiate()
+	root.add_child(boot)
+	await frames(3)
+	ga.log.clear()
+	boot._advanced()
+	await frames(2)
+	for c in boot.title.holder.get_children():
+		for g in c.get_children():
+			if g.has_signal("chosen"):
+				g.chosen.emit(-2)
+	await frames(3)
+	check("the title's list: tune 1, and Plus Dash's 5 when left", ga.log == [["adv_music", 1], ["music", 5], ["adv_fade"]], ga.log)
+	boot.queue_free()
+	await frames(2)
+	# each part's plan and battle
+	for part in gd.adv_parts():
+		for m in ([1, 7] if part == 2 else [1]):
+			await _mission(gd, part, m)
+	check("every mission looked at", done == gd.adv_parts().size() + (1 if 2 in gd.adv_parts() else 0), done)
+	print("adv music: bad %d" % bad)
+	quit(1 if bad else 0)
+
+
+func _mission(gd, part: int, m: int) -> void:
+	var tag := "%d-%d" % [part, m]
+	var bw: Pd2World = gd.adv_brief3_world(part, m)
+	ProbeSortie.landed(bw)
+	ga.log.clear()
+	var b = load("res://ui/battle.tscn").instantiate()
+	b.campaign = "adv%d" % part
+	b.mission_index = m - 1
+	b.title_carry = {"adv_world": bw}
+	root.add_child(b)
+	await process_frame
+	check("%s's plan: tune %d" % [tag, part + 1], ga.log == [["adv_music", part + 1]], ga.log)
+	ga.log.clear()
+	b.auto_react = true
+	b.adv_chain = false
+	b._adv_to_tactics(0)
+	for i in 600:
+		if b.adv_waiting or b.adv_battle_end != -1 and not b.adv_loop_on:
+			break
+		await process_frame
+	var tune: int = 8 if part == 2 and m == 7 else 4 + part
+	check("%s's battle: tune %d" % [tag, tune], ga.cues("adv_music") == [["adv_music", tune]], ga.log)
+	# a load inside the battle, and the shop's list
+	var w: Pd2World = b.adv_tactics_w
+	check("%s's shop: tune %d put back" % [tag, tune], Action._shop_music(w, m, true) == tune, Action._shop_music(w, m, true))
+	var hk = b.AdvShopHooks.new()
+	hk.battle = b
+	ga.log.clear()
+	hk.music_stop()
+	hk.music(9)
+	await frames(2)
+	check("%s's shop plays" % tag, ga.log == [["adv_fade"], ["adv_music", 9]], ga.log)
+	var mh := LoadHooks.new()
+	var disk := {}
+	check("%s saved" % tag, await _menu(b, w, disk, mh, 0) != null and disk.size() > 0, disk.keys())
+	mh.tunes.clear()
+	var r: Variant = await _menu(b, w, disk, mh, 1)
+	check("%s's load: stopped, tune %d" % [tag, tune], mh.tunes == [0, tune], [r, mh.tunes])
+	# the attacks' sounds
+	ga.log.clear()
+	b._anim_step(0x420CD0, 10, 10, 0, 0, 0, [])
+	check("%s's explosion: sound 1" % tag, ga.log == [["adv_se", 1]], ga.log)
+	await create_timer(0.2).timeout
+	# the report's screens
+	ga.log.clear()
+	var dv = load("res://ui/debrief_view.gd").new()
+	dv.battle = b
+	dv.screens = [["music", 10], ["music", 11]]
+	b.add_child(dv)
+	await dv.play()
+	check("%s's report: its tunes" % tag, ga.log == [["adv_music", 10], ["adv_music", 11]], ga.log)
+	b.queue_free()
+	await frames(3)
+	done += 1
+
+
+func _menu(b, w: Pd2World, disk: Dictionary, mh, row: int) -> Variant:
+	mh.row = row
+	return Brief3.tactics_menu_pc98(w, b.adv_tactics_ds, disk, mh, 0, root.get_node("GameData").adv_mission_raw(b.campaign))
+
+
+class LoadHooks extends Brief3.MenuHooks:
+	var row := 0
+	var tunes := []
+
+	func menu() -> int:
+		return row
+
+	func list(_k: String, _r: Array) -> int:
+		return 0
+
+	func ask(_t: PackedByteArray) -> int:
+		return 1
+
+	func box(_m: int) -> int:
+		return 1
+
+	func music_stop() -> void:
+		tunes.append(0)
+
+	func music(n: int) -> void:
+		tunes.append(n)

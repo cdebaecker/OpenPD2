@@ -14,9 +14,13 @@ extends Node
 ##   mode is DS:0x50CE71: 1 (MIDI) when the CD is not there; with the CD the title asks
 ##   (list DS:0x518918: CD-DA 0, MIDI 1). Pd2.exe sets no volume and has no option that
 ##   turns the sound or the music off (DS:0x554902 is always 7).
+## - Advanced's (the PC-98 game's MIDI driver, notes/adv-music.md; user://import/adv/audio,
+##   music.json: the 11 tunes, each with its loop, its fade out and the sound effects at its
+##   tempo): adv_music(n), adv_fade(), adv_se(n).
 ## log: every cue in order, for the tests (they run headless, with no audio heard).
 
 const DIR := "user://import/audio"
+const ADV_DIR := "user://import/adv/audio"
 
 var meta := {}
 var mode := 1                   # DS:0x50CE71: 0 the CD's tracks, 1 the MIDI files
@@ -27,6 +31,13 @@ var playing := ""               # the MIDI window's name (+9) while it plays (+4
 var _music: AudioStreamPlayer
 var _wave: AudioStreamPlayer
 var _cache := {}
+var adv := {}                   # music.json
+var adv_playing := 0            # the PC-98 programs' current tune (1-11), 0 none
+var _adv: AudioStreamPlayer
+var _adv_level := 1.0           # the driver's volume (80h = 1)
+var _adv_out: Tween             # the fade out, and the tune waiting for its end
+var _adv_db := 0.0
+var _adv_last := 0              # the tune whose tempo the sound effects take
 
 
 func _ready() -> void:
@@ -36,6 +47,9 @@ func _ready() -> void:
 	_wave = AudioStreamPlayer.new()
 	_wave.name = "Wave"
 	add_child(_wave)
+	_adv = AudioStreamPlayer.new()
+	_adv.name = "AdvMusic"
+	add_child(_adv)
 	reload()
 
 
@@ -46,6 +60,12 @@ func reload() -> void:
 		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(p))
 		if d is Dictionary:
 			meta = d
+	adv = {}
+	var a := ADV_DIR + "/music.json"
+	if FileAccess.file_exists(a):
+		var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(a))
+		if j is Dictionary:
+			adv = j
 	mode = 1
 	_cache.clear()
 
@@ -54,6 +74,8 @@ func set_volumes(music: float, sfx: float) -> void:
 	## the Options' volumes (0-1; the port's own: the game has none)
 	_music.volume_db = linear_to_db(music) if music > 0.0 else -80.0
 	_wave.volume_db = linear_to_db(sfx) if sfx > 0.0 else -80.0
+	_adv_db = _music.volume_db
+	_adv_volume(_adv_level)
 
 
 func cd_present() -> bool:
@@ -66,17 +88,17 @@ func choices() -> Array:
 	return [GameData.exe_text("dash", 0x518920).strip_edges(), GameData.exe_text("dash", 0x51892C).strip_edges()]
 
 
-func _stream(rel: String) -> AudioStream:
-	if _cache.has(rel):
-		return _cache[rel]
-	var p := DIR + "/" + rel
+func _stream(rel: String, dir := DIR) -> AudioStream:
+	var p := dir + "/" + rel
+	if _cache.has(p):
+		return _cache[p]
 	var s: AudioStream = null
 	if FileAccess.file_exists(p):
 		if rel.ends_with(".ogg"):
 			s = AudioStreamOggVorbis.load_from_file(p)
 		else:
 			s = AudioStreamWAV.load_from_file(p, {})
-	_cache[rel] = s
+	_cache[p] = s
 	return s
 
 
@@ -99,6 +121,10 @@ func wave(name: String, sync := false) -> float:
 func _play_wave(name: String) -> void:
 	var e: Dictionary = meta.get("se", {}).get(name, {})
 	var s := _stream(str(e.get("file", ""))) if not e.is_empty() else null
+	_wave_start(s)
+
+
+func _wave_start(s: AudioStream) -> void:
 	if s == null:
 		return
 	_wave.stream = s                # (PlaySound: the sound playing stops)
@@ -116,6 +142,8 @@ func music_start(n: int) -> int:
 	var name := str(meta.get("tunes", {}).get(str(n), ""))
 	if name == "":
 		return 0x20000
+	if adv_playing:
+		adv_fade()
 	if playing == name:                 # 0xC03C: the same name while it plays
 		return 0x20000
 	_music.stop()
@@ -159,6 +187,73 @@ func mission_tune(chunk1: int) -> int:
 
 func mission_music(chunk1: int) -> int:
 	return music_start(mission_tune(chunk1))
+
+
+# --- Advanced's music (the PC-98 programs' module over their driver) ---------------------
+
+func adv_music(n: int) -> void:
+	## 51C:525(n), n 1-11 (MIDI.CFG's order): nothing when it is the current tune; else the
+	## current one fades out first, then n starts from its beginning and loops
+	log.append(["adv_music", n])
+	if n == adv_playing:
+		return
+	_music.stop()
+	playing = ""
+	adv_playing = n
+	if _adv.playing:
+		_adv_fade_out()
+	else:
+		_adv_start()
+
+
+func adv_fade() -> void:
+	## 51C:6D1: the current tune fades out and stops
+	log.append(["adv_fade"])
+	adv_playing = 0
+	if _adv.playing:
+		_adv_fade_out()
+
+
+func adv_se(n: int) -> void:
+	## 51C:769(n): the driver's sound effect 0-4, one at a time (the attacks' windows)
+	log.append(["adv_se", n])
+	var l: Array = adv.get("tunes", {}).get(str(_adv_last), {}).get("se", [])
+	_wave_start(_stream(str(l[n]), ADV_DIR) if n >= 0 and n < l.size() else null)
+
+
+func _adv_volume(f: float) -> void:
+	_adv_level = f
+	_adv.volume_db = _adv_db + (linear_to_db(f * f) if f > 0.001 else -80.0)
+
+
+func _adv_fade_out() -> void:
+	if _adv_out != null:                 # (fading already)
+		return
+	_adv_out = create_tween()
+	_adv_out.tween_method(_adv_volume, 1.0, 0.0, float(adv.tunes[str(_adv_last)].fade))
+	_adv_out.tween_callback(_adv_start)
+
+
+func _adv_start() -> void:
+	## the tune asked last (none: silence)
+	_adv_out = null
+	_adv.stop()
+	_adv_volume(1.0)
+	var e: Dictionary = adv.get("tunes", {}).get(str(adv_playing), {})
+	var s := _stream(str(e.file), ADV_DIR) if not e.is_empty() else null
+	if s == null:
+		return
+	_adv_last = adv_playing
+	if s is AudioStreamOggVorbis:
+		(s as AudioStreamOggVorbis).loop = e.loop != null
+		(s as AudioStreamOggVorbis).loop_offset = float(e.loop) if e.loop != null else 0.0
+	elif s is AudioStreamWAV and e.loop != null:
+		var wv := s as AudioStreamWAV
+		wv.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wv.loop_begin = int(float(e.loop) * wv.mix_rate)
+		wv.loop_end = int(float(e.seconds) * wv.mix_rate)
+	_adv.stream = s
+	_adv.play()
 
 
 func cues(kind := "") -> Array:

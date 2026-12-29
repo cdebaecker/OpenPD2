@@ -1801,7 +1801,8 @@ const SHOP_MUSIC_IDS := [1, 2, 3, 4, 5, 6, 7, 8, 0xB, 0xA, 9]     # DS:0x8BE8
 const P3_MACHINES := 0x48F6
 const P3_LAUNCHERS := 0x4CD6
 const P3_ROUNDS := 0x5336
-const SHOP_MUSIC := 0x879C
+const SHOP_MUSIC := 0x879C                                       # (TACTICS3's)
+const SHOP_MUSIC_PART := {1: 0x8832, 2: 0x8794}
 
 
 ## TACTICS3 DS:a as the world holds it (rules._p3_byte).
@@ -1869,7 +1870,7 @@ static func _shop_music(w: Pd2World, mission: int, restore: bool) -> int:
 	var q := int((Pd2World.s16(w.ds[0x8E] | w.ds[0x8F] << 8) - 1) / 7.0)
 	if mission & 0xFF == 7 and q == 1:
 		q = 3 if restore else 4
-	return AdvScripts.word(w, SHOP_MUSIC + 2 * q) & 0xFFFF
+	return AdvScripts.word(w, SHOP_MUSIC_PART.get(w.adv_part, SHOP_MUSIC) + 2 * q) & 0xFFFF
 
 
 ## TACTICS3 ovseg 7 0x249D (u), the secret shop (rules.shop_pc98). Returns the debug word.

@@ -867,6 +867,9 @@ func play() -> void:
 		match kind:
 			"music":
 				# music_start (0x40AFA0, RULES.md 5.26) where the debrief calls it
+				if battle.campaign.begins_with("adv"):
+					GameAudio.adv_music(int(data))      # (REPORTn's tunes 9-11)
+					continue
 				if op2_next and int(data) == 5:
 					# PD2's step 1 after its results: faded out, cleared, music 5, then op2.pac's
 					# scenes with RMES 0x20-0x25 (0x48FA40)
@@ -922,7 +925,7 @@ func play() -> void:
 					_clear_windows()
 				else:
 					await _fade(0.0)
-				if k + 1 < screens.size() and screens[k + 1][0] == "music":
+				if k + 1 < screens.size() and screens[k + 1][0] == "music" and not battle.campaign.begins_with("adv"):
 					GameAudio.music_start(int(screens[k + 1][1]))      # (0x40AFA0(11), then 0x468490)
 					tune_11 = true
 				await _cards()

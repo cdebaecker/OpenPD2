@@ -3610,7 +3610,7 @@ static func tactics_menu_pc98(w: Pd2World, ds: PackedByteArray, disk: Dictionary
 			hooks.mission_window()
 			hooks.date_window()
 			var k := 3 if ds[0x143] == 7 and q == 1 else q
-			hooks.music(_g16(ds, (TACTICS_MUSIC + 2 * k) & 0xFFFF))
+			hooks.music(_g16(ds, (Action.SHOP_MUSIC_PART.get(w.adv_part, TACTICS_MUSIC) + 2 * k) & 0xFFFF))
 			hooks.fade()
 			var u := Turn.first_player_unit_pc98(w)
 			if u >= 0:

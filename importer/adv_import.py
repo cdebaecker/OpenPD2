@@ -1,6 +1,6 @@
 """Import Advanced POWER DoLLS 2 (PC-98) from your own copy into the engine's data folder.
 
-    python -X utf8 adv_import.py SOURCE [--out DIR]
+    python -X utf8 adv_import.py SOURCE [--out DIR] [--fluidsynth EXE] [--soundfont FILE]
 
 SOURCE is a folder holding any of:
   - the nine floppy images (.fdd / .vfd, VFD1.00), zipped or not;
@@ -30,6 +30,10 @@ Written, next to the Plus Dash import:
   adv<n>/maps/tNN.png            its 256 tiles, 16 a row (the hexes the scripts change)
   adv<n>/messages.json           mes / wmes (MESn / WMESn.PCK entries), rmes (RMESn.SLD),
                                  mes0 (MES0.SLD), each a list of Shift-JIS strings decoded
+  adv/audio/                     the 11 tunes and the sound effects rendered with FluidSynth
+                                 (adv_music.py; --fluidsynth, or on PATH; --soundfont, default
+                                 Windows' gm.dls), music.json: each tune's file, length, loop
+                                 start, fade out and effects. Without FluidSynth: no sound
 Nothing from the game is in this repository: everything comes from SOURCE.
 The format readers are in formats/.
 """
@@ -46,6 +50,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'formats'))
+import adv_music  # noqa: E402
 import gcp       # noqa: E402
 import missions  # noqa: E402
 import pd2dt     # noqa: E402
@@ -690,6 +695,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('source')
     ap.add_argument('--out', default=default_out())
+    ap.add_argument('--fluidsynth', help='fluidsynth executable to render the music (default: on PATH)')
+    ap.add_argument('--soundfont', help="SoundFont for the music (default: Windows' gm.dls)")
     a = ap.parse_args()
     files = gather(a.source)
     found = {}
@@ -721,6 +728,7 @@ def main():
     export_save(files, by_name, a.out)
     export_shell(files, a.out)
     export_opening(by_name, a.out)
+    adv_music.export(by_name, a.out, a.fluidsynth, a.soundfont)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
                                        for p, (h, v) in found.items()}}
     json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)

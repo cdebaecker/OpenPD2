@@ -565,23 +565,25 @@ func _advanced() -> void:
 		rows.append(_adv_name("UI_ADV_CAMPAIGN_%d" % p, str(names[p - 1]).strip_edges() if p - 1 < names.size() else ""))
 	if AdvOpening.available():                  # (the shell's own menu has it)
 		rows.append(ui("UI_OPENING"))
+	GameAudio.adv_music(1)                      # (PD2SHELL's title: this list stands for it)
 	var pick: int = await list_window(0x120, 0xB0, 24, rows, true)
 	if pick == parts.size() and pick < rows.size():
 		await _advanced_opening(_adv_name("UI_ADV_OPENING", str(sh.get("opening", ""))))
 		return
 	if pick < 0 or pick >= parts.size():
-		_menu()
+		_adv_back()
 		return
 	var part: int = parts[pick]
 	var kind := _adv_name("UI_ADV_KIND_%d" % part, str(kinds[part - 1]) if part - 1 < kinds.size() else "")
 	var q := _adv_name("UI_ADV_START", str(sh.get("start", "%s %s")).replace("%s", "{}"))
 	if not await question(q.format([kind, rows[pick]], "{}"), 0):
-		_menu()
+		_adv_back()
 		return
 	var w := GameData.adv_brief3_world(part)
 	if w == null:
-		_show(ui("UI_TITLE_FAULT") % "adv_brief3_world", [[ui("UI_OK"), 0]], func(_a): _menu())
+		_show(ui("UI_TITLE_FAULT") % "adv_brief3_world", [[ui("UI_OK"), 0]], func(_a): _adv_back())
 		return
+	GameAudio.adv_fade()                        # (the shell's exit)
 	await title.fade(0)
 	var battle := (load(BATTLE) as PackedScene).instantiate()
 	battle.campaign = "adv%d" % part
@@ -592,10 +594,16 @@ func _advanced() -> void:
 	queue_free()
 
 
+func _adv_back() -> void:
+	GameAudio.music_start(5)
+	_menu()
+
+
 func _advanced_opening(q: String) -> void:
 	## PD2SHELL 0x4054: the question, then OPENING.EXE over the title, which is shown again
+	## (it plays nothing: the title's tune goes on)
 	if not await question(q, 0):
-		_menu()
+		_adv_back()
 		return
 	await title.fade(0)
 	var view := AdvOpening.new()
