@@ -467,7 +467,8 @@ func _ready_adv(carried: Dictionary) -> void:
 	## is not ported: the start ends at the title.
 	w = carried.adv_world
 	w.play_safe = true
-	set_choices(Settings.fix_bugs, Settings.rules)
+	var ch: Array = carried.get("adv_choices", [Settings.fix_bugs, Settings.rules])   # (the title's continue: the save's)
+	set_choices(ch[0], ch[1])
 	rng = Pd2Random.new(int(Time.get_ticks_usec()) & 0xFFFF, true)
 	script_no = 0
 	_battle_hooks()
@@ -907,6 +908,8 @@ func _adv_battle_ready() -> bool:
 	var doc := GameData.mission(campaign, m - 1)
 	tw.ds[0xF2] = 0
 	Turn.map_load_pc98(tw, doc.S, doc.M, doc.H)
+	tw.mode_663a = 1                              # DS:0x140 (the map load, 14A0:B0's main): in a battle,
+	adv_tactics_ds[0x140] = 1                     # so its saves are a battle's and the guests are not freed
 	# TACTICS3's random state is DS:0x4891, the block's +0x90: the save's, carried on
 	var trng := Pd2Random.new(tw.ds[0x90] | tw.ds[0x91] << 8, true)
 	var df := _adv_debug_files()
@@ -2610,17 +2613,17 @@ class AdvTacticsMenuHooks extends Brief3.MenuHooks:
 	func list(_kind: String, rows: Array) -> int:
 		var labels := []
 		for r in rows:
-			labels.append(battle._adv_save_text(r))
+			labels.append(GameData.adv_save_text(battle.campaign, r))
 		return battle.ask_select(0x78, 0x70, labels, 0x35)
 
 	func ask(text: PackedByteArray) -> int:
-		return 1 if battle.ask_box(battle._adv_save_text(text), true) else 0
+		return 1 if battle.ask_box(GameData.adv_save_text(battle.campaign, text), true) else 0
 
 	func _text(t: Variant) -> String:
 		if t is Array and t.size() > 1 and str(t[0]) == "mes":
 			return battle.mes(int(t[1]))
 		if t is PackedByteArray:
-			return battle._adv_save_text(t)
+			return GameData.adv_save_text(battle.campaign, t)
 		return str(t)
 
 	func note(t: Variant) -> void:
@@ -3198,39 +3201,6 @@ func _adv_hooks(world: Pd2World) -> AdvDriveHooks:
 var adv_now := [0, 0, 0, 1996, 1, 1]       # DOS's clock for this button's save (its key)
 
 
-func _adv_save_text(b: PackedByteArray) -> String:
-	## BRIEF3's save texts (Shift-JIS bytes, GameData.sjis_text); in English and French the
-	## program's Japanese words and mission names put in the translations, padded to the
-	## same width so the columns stay (Brief3.sjis_len)
-	var t := GameData.sjis_text(campaign, b)
-	if GameData.language == "ja":
-		return t
-	var pairs := []
-	for k in ["NEW", "OLD", "OTHER", "TMP", "FORMATION", "N_OLD", "N_OTHER", "N_TMP", "DONE", "OVERWRITE", "LOAD"]:
-		pairs.append([ADV_SAVE_JA[k], ui("UI_ADV_SAVE_" + k), k in ["NEW", "OLD", "OTHER", "TMP", "FORMATION"]])
-	var raw := GameData.adv_mission_raw(campaign)
-	for m in range(1, raw.size()):
-		pairs.append([GameData.sjis_text(campaign, raw[m]), GameData.adv_mission_name(campaign, m), true])
-	for pr in pairs:
-		var ja: String = pr[0]
-		if ja == "" or t.find(ja) < 0:
-			continue
-		var tr: String = pr[1]
-		if pr[2]:
-			var wd := Brief3.sjis_len(ja)
-			if Brief3.sjis_len(tr) < wd:
-				tr += " ".repeat(wd - Brief3.sjis_len(tr))
-		t = t.replace(ja, tr)
-	return t
-
-
-## BRIEF3's save texts as text (rules.ADV_SAVE_TEXTS), for _adv_save_text's translations
-const ADV_SAVE_JA := {"NEW": "新規セーブデータ", "OLD": "古いデータです", "OTHER": "別のキャンペーン",
-		"TMP": "非セーブデータ", "FORMATION": "編成", "N_OLD": "古いデータです",
-		"N_OTHER": "異なるキャンペーンのデータです", "N_TMP": "セーブされたデータではありません",
-		"DONE": "セーブ完了", "OVERWRITE": "を上書きします", "LOAD": "をロードします"}
-
-
 func _adv_state() -> Dictionary:
 	return {"sel": sortie_sel, "layout": sortie_page, "scroll": sortie_pool_first, "mscroll": sortie_member_first}
 
@@ -3266,9 +3236,9 @@ func _adv_advance() -> void:
 		elif e[1] is Array:
 			note_box(mes(int(e[1][1])))
 		elif e[0] == "note":
-			note_box(_adv_save_text(e[1]))
+			note_box(GameData.adv_save_text(campaign, e[1]))
 		else:
-			show_line(_adv_save_text(e[1]), true)
+			show_line(GameData.adv_save_text(campaign, e[1]), true)
 	if hk.exit or ret != null and int(ret) == 1:   # aborted, or a load's bad CRC: 0x81 to the shell
 		after_lines(_to_title)
 		return
@@ -3377,7 +3347,7 @@ func _adv_request_win(dx: int) -> void:
 		"save_rows":                    # 154B:812's rows: FDC:A86 at (0x78, 0x70), 0x35 columns
 			var rows := []
 			for r in data[1]:
-				rows.append(_adv_save_text(r))
+				rows.append(GameData.adv_save_text(campaign, r))
 			var gw := _sortie_list_win(0x78, 0x70, 0x35, rows, [], "", 0, true, "adv_save_rows")
 			gw.chosen.connect(func(v: int): _sortie_answer(v))
 		"roster":
@@ -5510,7 +5480,7 @@ func _sortie_request_win() -> void:
 		_adv_request_win(dx)
 		return
 	if sortie_request[0] == "save_ask":         # 154B:C24's FDC:4A7(text, 1)
-		_sortie_box(_adv_save_text(sortie_request[1]), 1, func(yes: bool): _sortie_answer(1 if yes else 0))
+		_sortie_box(GameData.adv_save_text(campaign, sortie_request[1]), 1, func(yes: bool): _sortie_answer(1 if yes else 0))
 		return
 	match sortie_request[0]:
 		"ask":

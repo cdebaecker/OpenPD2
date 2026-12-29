@@ -3723,6 +3723,7 @@ play‑safe switch (off in the emulation tests), so the engine copies them as sp
 | P24 | part 1's 1‑3, the column's places at the start (TACTICS1 ovseg 25 0x2717) | the road has 15 columns, 15 − (+0x1C / 10); a group waiting at (9, 5) with +0x1C 0–9 (or 160 and up, which the data never gives) reads a stack byte past the "taken" list, then hexes past the file | R (a squad still landing while the column waits at (9, 5)) | as a column already taken: its units at (69, 13) |
 | P25 | the plan editor's leaving in 1‑1 and 1‑3 (BRIEFING 3D5:537, 45B:3A9) | a pilot the group's drop does not find (a unit below 28 with another's crew) is met again for ever | U (in play the units below 27 carry their own crew) | the pilot stays, the scan goes on |
 | P26 | part 2's 2‑7, a charge taken out (TACTICS2 ovseg 29 0x368A) | a site without a charge: the search goes on past the 15 entries until some byte is the site's number, and the byte three before it becomes 0xFF | R (a bulkhead has two sites; blown up with a charge on one only) | nothing is taken out |
+| P27 | the shell's continue and scenario select (MAKEINIT 700:149, `exit(0x81)`) | a save whose CRC is wrong: CONTROL reads the code as "part 1, in a battle" and starts TACTICS1 on whatever hand‑over is left on the disk, a file of another part or none | R (a damaged save) | the title again |
 | P19 | the melee window's strike (TACTICS3 ovseg 8 0x4D6 → 0x24) | the 100 path (an enemy defender with order nibble 0xF) passes a local never written as the bar's "before": the erase runs from a stack leftover | R | the erase from the condition before the strike |
 
 Kept as guards for PC‑98 (unreachable): list answers outside the rows (the windows never
@@ -4964,6 +4965,34 @@ DS:0x618 + 13 × (+0xF) (crews with +0xF ≥ 0, signed): byte 0 = MAKEINIT's tab
 [+9] − byte 0, bytes 1–4 = table DS:0x5E1F [+0xA … +0xD] − the byte (signed indices, bytes
 wrap). The mission DS:0x121 = **3 for part 1**, 1 for parts 2 and 3 (part 1's campaign starts
 with INIT1's third chunk). DS:0x4873 = 0.
+
+**The scenario select** (PD2SHELL's fourth campaign entry: `MAKEINIT 2 3`, no question asked;
+34C:3BB … 698, `rules.adv_scenario_pc98`, `Brief3.scenario_select`; main run whole on a stand‑in
+disk, `verify_pc98_makeinit.py`, 2400 / 0). Part 3's missions one at a time (MAKEINIT's offsets):
+- The list: the slots 1–7 of DS:0x5DDF whose flag DS:0x5FBB is set: Fox Hunt, Stronghold, Hidden
+  Seek. Closed: back to the shell.
+- With saves of part 3, "default data" or "saved data" (closed: the list again); without, the
+  default. **The default is MAKEINIT's own copy of `SAVEDATA.ORG`'s bytes**: the file is not read,
+  and the crews' 13‑byte records are *not* recomputed as a new campaign's are.
+- Saved data is the load below. A save made in a battle is refused ("choose formation data").
+- Fox Hunt and Stronghold need one pilot of aircraft (DS:0x5FB3: 1, 1, 0): a crew with +2 = 0,
+  +4 ≤ the counter DS:0x47DF (signed) and +3 set. Fewer: two notes, the list again.
+- **The original's slip:** "default data" reads nothing, so after a refused save it goes on with
+  that save's data ("Fix bugs" D7 reads the default again).
+- The start: the header word 2 (One Shot); the campaign's mission 14 + the slot, DS:0x8F the
+  scenario; the crews i < 64 with +4 ≤ the slot and +2 ≤ 2 leave their groups (REPORTn's
+  b71:2C1; one the group does not have: a note), unit i's +9 = 0xFF and +0 bit 2 cleared.
+- After the battle REPORTn shows single / gameover and the result list, writes nothing and goes
+  back to the shell (6.7's main).
+
+**The continue** (the shell's button 1: a campaign's list, no question, `MAKEINIT 1 <part>`;
+`rules.adv_continue_pc98`, `Brief3.continue_game`, the same check): BRIEFn's load over the part's
+saves; the part goes on in BRIEFn, or in TACTICSn when the save was made in a battle (DS:0x8C). A
+save whose CRC is wrong ends MAKEINIT with 0x81: P27.
+
+**DS:0x140, "in a battle"** (TACTICS1 and 2 DS:0x1C0, BRIEFn DS:0x11E, MAKEINIT DS:0x8C): TACTICSn's main and its map load
+set it to 1 (3 while loading), BRIEFn's mission load to 0. It tells the two kinds of save apart in
+the lists and loads, and in a battle keeps the guests (crews above 27) from joining the free list.
 
 **The mission load** (BRIEF3 1950:20A … 2EF and 1950:48A, after the save is read;
 `rules.brief3_mission_load_pc98`, emulated 300 / 300, `verify_pc98_brief3.py load`). Only with

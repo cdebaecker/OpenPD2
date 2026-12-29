@@ -3378,6 +3378,124 @@ static func load(ds: PackedByteArray, disk: Dictionary, hooks: SaveHooks) -> Var
 	return 0
 
 
+# --- MAKEINIT "1" and "2": the shell's continue and scenario select ---------------------------
+
+## MAKEINIT's tables by slot (1-7) or scenario, and its notes' texts
+const MK_SLOT := 0x5DDF
+const MK_OPEN := 0x5FBB
+const MK_PILOTS := 0x5FB3
+const MK_BASE := 0x8A                 # the image in MAKEINIT's data segment (REPORTn's too)
+
+
+class ScenarioHooks extends SaveHooks:
+	## the lists at (0xF0, 0x70) "scenario" (the scenarios' numbers) and (0xD8, 0xB0) "data" (0
+	## default data, 1 saved data): the row, -2 closed. The notes ["mk", "battle" / "need", n /
+	## "have", n / "drop"] besides the load's
+	func pick(_kind: String, _items: Array) -> int:
+		return -2
+
+
+static func _mk_view(ds: PackedByteArray) -> PackedByteArray:
+	## MAKEINIT's image where BRIEFn keeps it
+	var b := PackedByteArray()
+	b.resize(SAVE_BASE)
+	b.append_array(ds.slice(MK_BASE, MK_BASE + SAVE_SIZE))
+	b.resize(0x10000)
+	return b
+
+
+static func _mk_load(ds: PackedByteArray, disk: Dictionary, hooks: SaveHooks) -> Variant:
+	var b := _mk_view(ds)
+	var r: Variant = Brief3.load(b, disk, hooks)
+	for i in SAVE_SIZE:
+		ds[MK_BASE + i] = b[SAVE_BASE + i]
+	return r
+
+
+## MAKEINIT "1" for part `part` (rules.adv_continue_pc98) on its data segment: 0 nothing chosen,
+## "exit" a save whose CRC is wrong, else the part, with 0x80 for a save made in a battle; the
+## caller writes SAVEDATA.TMP (save_write at MK_BASE). null on a fault (save_fault).
+static func continue_game(ds: PackedByteArray, disk: Dictionary, hooks: SaveHooks, part: int) -> Variant:
+	_p16(ds, 0x47DB, (part - 1) * 7 + 1)
+	var r: Variant = _mk_load(ds, disk, hooks)
+	if r == null or r is String or int(r) == 0:
+		return r
+	return part | 0x80 if ds[0x8C] else part
+
+
+## MAKEINIT "2", the scenario select (rules.adv_scenario_pc98) on its data segment (the image
+## its own: SAVEDATA.ORG's bytes): 0 given up, "exit" as above, else the part, the image set
+## for the One Shot; null on a fault. fix_bugs (D7): "default data" is the default again
+## after a save was loaded in the same visit (the original goes on with that save's data).
+static func scenario_select(ds: PackedByteArray, disk: Dictionary, hooks: ScenarioHooks, part: int,
+		fix_bugs := false) -> Variant:
+	_p16(ds, 0x47DB, (part - 1) * 7 + 1)
+	var own := ds.slice(MK_BASE, MK_BASE + SAVE_SIZE)
+	var lst := []
+	for i in range(1, 8):
+		if ds[MK_OPEN + ds[MK_SLOT + i]]:
+			lst.append(ds[MK_SLOT + i])
+	var ready := false
+	var a := 0
+	while not ready:
+		a = hooks.pick("scenario", lst.duplicate())
+		if a == -2:
+			return 0
+		if a < 0 or a >= lst.size():
+			save_fault = "a scenario past the list"
+			return null
+		save_fault = ""
+		var data := 0
+		var n := save_count(_mk_view(ds), disk)
+		if n < 0:
+			return null
+		if n:
+			data = hooks.pick("data", [0, 1])
+			if data < 0:
+				continue
+		ready = true
+		if data == 1:
+			var r: Variant = _mk_load(ds, disk, hooks)
+			if r == null or r is String:
+				return r
+			ready = int(r) != 0
+			if ready and ds[0x8C]:
+				ds[0x8C] = 0xFF
+				hooks.note(["mk", "battle"])
+				ready = false
+		elif fix_bugs:
+			for i in SAVE_SIZE:
+				ds[MK_BASE + i] = own[i]
+		if ready:
+			ds[0x47E1] = 0
+		var need: int = ds[MK_PILOTS + Flight.s8(lst[a])]
+		if need:
+			var lim := Flight.s16(_g16(ds, 0x47DF))
+			var have := 0
+			for c in 64:
+				if ds[0x188 + 16 * c] == 0 and ds[0x18A + 16 * c] <= lim and ds[0x189 + 16 * c]:
+					have += 1
+			if have < need:
+				ready = false
+				hooks.note(["mk", "need", ds[MK_PILOTS + ds[MK_SLOT + a + 1]]])
+				hooks.note(["mk", "have", have])
+	_p16(ds, 0x8A, 2)
+	var slot := 1
+	while slot < 8 and ds[MK_SLOT + slot] != lst[a]:
+		slot += 1
+	_p16(ds, 0x47DB, slot + (part - 1) * 7)
+	for i in 64:
+		var c := 0x186 + 16 * i
+		if ds[c + 4] <= slot and ds[c + 2] <= 2:
+			if ds[c + 5] != 0xFF and Report3.drop(ds, (0x3DAE + 0x23 * ds[c + 5]) & 0xFFFF, i):
+				hooks.note(["mk", "drop"])
+			ds[0x6EE + 0x37 * i] = 0xFF
+			ds[0x6E5 + 0x37 * i] &= 0xFB
+	ds[0x47E1] = 0
+	ds[0x8F] = lst[a]
+	return part
+
+
 ## BRIEFn's data segment from the world (DS_FIELDS, the head, DS:0x11E = mode_663a)
 static func ds_image(w: Pd2World) -> PackedByteArray:
 	var ds := PackedByteArray()

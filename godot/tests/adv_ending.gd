@@ -104,7 +104,7 @@ func _extras(gd) -> void:
 	for i in 3:
 		await process_frame
 	boot.title.fast = true
-	var n: int = gd.adv_parts().size() + 1
+	var n: int = gd.adv_parts().size() + 3    # (the scenario select, Continue, the opening)
 	boot.adv_clear = PackedByteArray()
 	boot._advanced()
 	var g = await _list(boot)

@@ -14,6 +14,7 @@ extends SceneTree
 ## out as type 7, the others landed there), AUTOPLAY_OUT (the saves' folder). Each turn is checked: units on the
 ## map where the occupancy says, condition 0-100, AP not below 0 for the squad. Then the
 ## autosave is resumed with the options turned back: they must be the battle's.
+## AUTOPLAY_ONESHOT=1 (part 3): the mission from the scenario select, REPORT3 after it.
 ## AUTOPLAY_SORTIE=1: a real start instead: crews and their transports put in the groups by the
 ## sortie's own code (Brief3, Campaign.group_join), its start check, its start; the flights and the
 ## script's opening are then the battle's. The squad plays the mission's goals (goals()): the places
@@ -72,7 +73,8 @@ func _init() -> void:
 	st.rules = OS.get_environment("AUTOPLAY_RULES")
 	var gd = root.get_node("GameData")
 	gd.language = "en"
-	var bw: Pd2World = gd.adv_brief3_world(part, mission)
+	oneshot = OS.get_environment("AUTOPLAY_ONESHOT") != "" and part == 3
+	var bw: Pd2World = scenario(gd, sf, mission) if oneshot else gd.adv_brief3_world(part, mission)
 	if bw == null:
 		print("adv autoplay: no import, or no mission %d-%d" % [part, mission])
 		quit(1)
@@ -117,6 +119,16 @@ func _init() -> void:
 			tw.fix_bugs if tw else null, tw.rules if tw else null, tw.adv if tw else null, end & 0xFFFF, turns, stats])
 	if tw != null and tw.fix_bugs != st.fix_bugs or tw != null and tw.rules != st.rules:
 		bad.append("the options are not the battle's")
+	if oneshot:                       # (CONTROL: REPORT3 on the hand-over; a One Shot ends at the title)
+		if tw.ds[0xF2] != 0xC0 and end & 0x80 and end != 0xC0:
+			var lines := []
+			b.log_hook = func(t): lines.append(str(t))
+			b._adv_report(end)
+			print("  the report: ", lines)
+			if not lines.has("adv report 0x%X -> 129" % end):
+				bad.append("the One Shot's report did not end at the title")
+		if b.w.static_mem[0x506638][0] != 2:
+			bad.append("not a One Shot at the end")
 	if tw != null and turns > 1:
 		await resume(part, sf, st)
 	for t in bad.slice(0, 12):
@@ -125,6 +137,27 @@ func _init() -> void:
 	quit(0 if bad.is_empty() else 1)
 
 
+class PickHooks extends Brief3.ScenarioHooks:
+	var row := 0
+
+	func pick(kind: String, _items: Array) -> int:
+		return row if kind == "scenario" else 0
+
+
+func scenario(gd, sf, mission: int) -> Pd2World:
+	## the title's scenario select on the default data (Brief3.scenario_select), its hand-over read
+	var ds: PackedByteArray = gd.adv_makeinit_ds()
+	var hk := PickHooks.new()
+	hk.row = mission - 1
+	if ds.is_empty() or Brief3.scenario_select(ds, {}, hk, 3) != 3:
+		return null
+	var disk := {}
+	Brief3.save_write(ds, disk, Brief3.HANDOVER, sf.dos_now(), Brief3.MK_BASE)
+	sf.adv_commit({}, disk)
+	return gd.adv_brief3_world_from_disk(3, disk)[0]
+
+
+var oneshot := false             # AUTOPLAY_ONESHOT=1: part 3's mission from the scenario select
 var pm := 0                      # part x 10 + mission
 var plays := false               # (the goals are played)
 var tries := {}                  # a goal's place -> times done

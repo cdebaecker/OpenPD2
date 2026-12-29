@@ -467,6 +467,7 @@ func note_window(text: String) -> int:
 	var tw := GameWindow.text_window(((80 - (n + 2)) / 2) * 8, 0xAA, n, rows, 1)
 	tw.pal16 = title.pal16()
 	tw.role = "title_note"
+	tw.set_meta("said", text)      # (tests)
 	tw.waits = not title.fast
 	var hold := _window_hold(tw)
 	hold.add_child(tw)
@@ -553,9 +554,10 @@ func _title_done(entry: String, res: Array, w: Pd2World) -> void:
 
 func _advanced(tune := true) -> void:
 	## The port's entry to Advanced POWER DoLLS 2 (PC-98): PD2SHELL's campaign list (DS:0x13B,
-	## the three campaigns; its scenario select is not offered yet), its question "%sキャンペーン：
+	## the three campaigns, then the scenario select: MAKEINIT "2"), its question "%sキャンペーン：
 	## %sを始めます" (kind, name), then the new game (MAKEINIT "0": GameData.adv_brief3_world)
-	## and BRIEFn's plan screen in the battle scene.
+	## and BRIEFn's plan screen in the battle scene. The shell's other menu entries follow:
+	## the continue (MAKEINIT "1"), the opening and the extras.
 	var sh := GameData.adv_shell()
 	var names: Array = sh.get("campaigns", [])
 	var kinds: Array = sh.get("kinds", [])
@@ -563,21 +565,45 @@ func _advanced(tune := true) -> void:
 	var rows := []
 	for p in parts:
 		rows.append(_adv_name("UI_ADV_CAMPAIGN_%d" % p, str(names[p - 1]).strip_edges() if p - 1 < names.size() else ""))
+	var entries := []                           # what the rows past the campaigns do
+	if parts.has(3) and not GameData.adv_save().is_empty():
+		entries.append("scenario")
+		rows.append(_adv_name("UI_ADV_SCENARIOS", str(names[3]).strip_edges() if names.size() > 3 else ""))
+	if not GameData.adv_save().is_empty():
+		entries.append("continue")
+		rows.append(ui("UI_TITLE_CONTINUE"))
 	if AdvOpening.available():                  # (the shell's own menu has it)
+		entries.append("opening")
 		rows.append(ui("UI_OPENING"))
 	var clear := _adv_clear()
 	if not clear.is_empty():                    # (the shell's sixth region)
+		entries.append("extras")
 		rows.append(ui("UI_ADV_EXTRAS"))
 	if tune:
 		GameAudio.adv_music(1)                  # (PD2SHELL's title: this list stands for it)
 	var pick: int = await list_window(0x120, 0xB0, 24, rows, true)
-	if not clear.is_empty() and pick == rows.size() - 1:
-		await _adv_extras(sh, clear)
-		_advanced(false)
-		return
-	if pick == parts.size() and pick < rows.size():
-		await _advanced_opening(_adv_name("UI_ADV_OPENING", str(sh.get("opening", ""))))
-		return
+	match entries[pick - parts.size()] if pick >= parts.size() and pick < rows.size() else "":
+		"scenario":                             # (the shell asks nothing for it)
+			_adv_makeinit("2", 3)
+			return
+		"continue":
+			# the shell's button 1: the three campaigns at (0x1C0, 0x60), no question
+			var cols := 18
+			for r in rows.slice(0, parts.size()):
+				cols = maxi(cols, GameWindow.text_cols(str(r)))
+			var c: int = await list_window(mini(0x1C0, TitleView.W - 16 - 8 * cols), 0x60, cols, rows.slice(0, parts.size()), true)
+			if c < 0 or c >= parts.size():
+				_adv_back()
+			else:
+				_adv_makeinit("1", parts[c])
+			return
+		"opening":
+			await _advanced_opening(_adv_name("UI_ADV_OPENING", str(sh.get("opening", ""))))
+			return
+		"extras":
+			await _adv_extras(sh, clear)
+			_advanced(false)
+			return
 	if pick < 0 or pick >= parts.size():
 		_adv_back()
 		return
@@ -591,15 +617,129 @@ func _advanced(tune := true) -> void:
 	if w == null:
 		_show(ui("UI_TITLE_FAULT") % "adv_brief3_world", [[ui("UI_OK"), 0]], func(_a): _adv_back())
 		return
-	GameAudio.adv_fade()                        # (the shell's exit)
+	await _adv_start(part, w, {})
+
+
+func _adv_start(part: int, w: Pd2World, more: Dictionary) -> void:
+	## the shell's exit, then part `part`'s programs: the battle scene on BRIEFn's world
+	GameAudio.adv_fade()
 	await title.fade(0)
 	var battle := (load(BATTLE) as PackedScene).instantiate()
 	battle.campaign = "adv%d" % part
 	battle.mission_index = w.mem8(0x50663D) - 1          # BRIEFn's DS:0x121
 	battle.title_carry = {"adv_world": w}
+	battle.title_carry.merge(more)
 	get_tree().root.add_child(battle)
 	get_tree().current_scene = battle
 	queue_free()
+
+
+# --- MAKEINIT "1" and "2" over the title (Brief3.continue_game / scenario_select) ------------------
+
+class AdvTitleHooks extends Brief3.ScenarioHooks:
+	var boot
+	var part := 3
+	var resumed := false                 # "1": the save's own "Fix bugs" and rules go on
+
+	func pick(kind: String, items: Array) -> int:
+		var labels := []
+		if kind == "scenario":           # 405:A7D at (0xF0, 0x70), 18 columns
+			for m in items:
+				labels.append(GameData.adv_mission_name("adv%d" % part, m))
+			return int(boot.on_main(boot.list_window.bind(0xF0, 0x70, _cols(0x12, labels), labels, true)))
+		for i in items:                  # at (0xD8, 0xB0), 24 columns
+			labels.append(boot.adv_mk_text("UI_ADV_DATA_%d" % (i + 1), 0x5FAF + 2 * i, true))
+		return int(boot.on_main(boot.list_window.bind(0xD8, 0xB0, _cols(0x18, labels), labels, true)))
+
+	func list(_kind: String, rows: Array) -> int:
+		var labels := []                 # at (0x78, 0x70), 53 columns
+		for r in rows:
+			labels.append(GameData.adv_save_text("adv%d" % part, r))
+		return int(boot.on_main(boot.list_window.bind(0x78, 0x70, _cols(0x35, labels), labels, true)))
+
+	func ask(text: PackedByteArray) -> int:
+		return 1 if boot.on_main(boot.question.bind(GameData.adv_save_text("adv%d" % part, text), 1)) else 0
+
+	func note(t: Variant) -> void:
+		var s := ""
+		if t is PackedByteArray:
+			s = GameData.adv_save_text("adv%d" % part, t)
+		elif str(t[0]) == "mes":
+			s = GameData.base_text("adv%d" % part, int(t[1]), [], 0)
+		else:
+			match str(t[1]):
+				"battle":
+					s = boot.adv_mk_text("UI_ADV_MK_BATTLE", 0x7FD4)
+				"need":
+					s = boot.adv_mk_text("UI_ADV_MK_NEED", 0x7FEF).replace("%d", str(t[2]))
+				"have":
+					s = boot.adv_mk_text("UI_ADV_MK_HAVE", 0x8018).replace("%d", str(t[2]))
+				"drop":
+					s = boot.adv_mk_text("UI_ADV_REPORT_NOTE", 0x8043)
+		boot.on_main(boot.note_window.bind(s))
+
+	func loaded(name: String) -> void:
+		if resumed:
+			SaveFiles.fix_bugs = SaveFiles.adv_marked(name)
+			SaveFiles.rules = SaveFiles.adv_rules_of(name)
+
+	func _cols(n: int, labels: Array) -> int:
+		for l in labels:
+			n = maxi(n, GameWindow.text_cols(str(l)))
+		return n
+
+
+func adv_mk_text(key: String, at: int, pointer := false) -> String:
+	## one of MAKEINIT's own texts (its data segment's address, or a pointer's), translated
+	var ds: PackedByteArray = GameData.adv_save().get("makeinit_ds", PackedByteArray())
+	if pointer:
+		at = ds[at] | ds[at + 1] << 8
+	return _adv_name(key, GameData.sjis_text("adv3", ds.slice(at, at + 80)))
+
+
+func _adv_makeinit(entry: String, part: int) -> void:
+	## MAKEINIT.EXE `entry` with part `part`, on the worker thread, over the title
+	if worker != null:
+		return
+	busy = true
+	var ds := GameData.adv_makeinit_ds()
+	var before := SaveFiles.adv_disk()
+	var disk := before.duplicate(true)
+	var hk := AdvTitleHooks.new()
+	hk.boot = self
+	hk.part = part
+	hk.resumed = entry == "1"
+	SaveFiles.fix_bugs = Settings.fix_bugs          # (applied at the next mission: a new one)
+	SaveFiles.rules = Settings.rules
+	var fix: bool = Settings.fix_bugs
+	worker = Thread.new()
+	worker.start(func():
+		var r: Variant = Brief3.continue_game(ds, disk, hk, part) if entry == "1" \
+				else Brief3.scenario_select(ds, disk, hk, part, fix)
+		call_deferred("_adv_makeinit_done", r, part, ds, before, disk))
+
+
+func _adv_makeinit_done(r: Variant, part: int, ds: PackedByteArray, before: Dictionary, disk: Dictionary) -> void:
+	## the shell after MAKEINIT: 0 its title again; else CONTROL runs the part's BRIEFn, or
+	## TACTICSn (0x80), on the SAVEDATA.TMP written. "exit" (a save whose CRC is wrong): the
+	## original's CONTROL starts TACTICS1 on whatever hand-over is left; here the title (P27)
+	worker.wait_to_finish()
+	worker = null
+	busy = false
+	if r == null:
+		_show(ui("UI_TITLE_FAULT") % Brief3.save_fault, [[ui("UI_OK"), 0]], func(_a): _adv_back())
+		return
+	if r is String or int(r) == 0:
+		_adv_back()
+		return
+	Brief3.save_write(ds, disk, Brief3.HANDOVER, SaveFiles.dos_now(), Brief3.MK_BASE)
+	SaveFiles.adv_commit(before, disk)
+	var got := GameData.adv_brief3_world_from_disk(part, disk)
+	if got[0] == null:
+		_show(ui("UI_TITLE_FAULT") % ("adv_brief3_world_from_disk " + str(got[1])), [[ui("UI_OK"), 0]], func(_a): _adv_back())
+		return
+	await _adv_start(part, got[0], {"adv_tactics": int(r) & 0x80 != 0 or got[1] == "tactics",
+			"adv_choices": [SaveFiles.fix_bugs, SaveFiles.rules]})
 
 
 func _adv_back() -> void:

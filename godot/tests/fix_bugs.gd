@@ -823,6 +823,39 @@ func _adv_part2() -> void:
 		return h.said[0]
 	r = both(d6)
 	check("D6", r[0], [0xA9, [["sign", 2]]], r[1], [0xA9, [["sign", 1]]])
+	# D7: the scenario select's default data is the default after a save was read
+	var d7 := func(fix: bool) -> int:
+		var ds: PackedByteArray = root.get_node("GameData").adv_makeinit_ds()
+		var disk := {}
+		var sv := ds.duplicate()
+		sv[0x47DF] = 9
+		sv[0x8A] = 1
+		sv[0x47DB] = 15                            # (part 3)
+		for c in 64:
+			sv[0x189 + 16 * c] = 0                 # (a save without pilots: refused)
+		Brief3.save_write(sv, disk, "PD2REC3A.BIN", [1, 2, 3, 1996, 4, 5], Brief3.MK_BASE)
+		var hk := Scenarios.new()
+		hk.picks = [0, 1, 2, 0]                   # Fox Hunt, the save; Hidden Seek, the default
+		Brief3.scenario_select(ds, disk, hk, 3, fix)
+		return ds[0x47DF]
+	r = both(d7)
+	check("D7", r[0], 9, r[1], 1)
+
+
+class Scenarios extends Brief3.ScenarioHooks:
+	var picks := []
+
+	func pick(_k: String, _i: Array) -> int:
+		return picks.pop_front() if not picks.is_empty() else -2
+
+	var lists := 0
+
+	func list(_k: String, _r: Array) -> int:
+		lists += 1
+		return 0 if lists < 5 else -2
+
+	func ask(_t: PackedByteArray) -> int:
+		return 1
 
 
 func _ai() -> void:

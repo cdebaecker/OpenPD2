@@ -388,6 +388,19 @@ func adv_save() -> Dictionary:
 			"makeinit_ds": Marshalls.base64_to_raw(doc.makeinit_ds)}
 
 
+## MAKEINIT's data segment as its main leaves it before "1" / "2": its own image (SAVEDATA.ORG's
+## bytes), DS:0x8C = 0xFF, DS:0x8F = 0; empty without the import.
+func adv_makeinit_ds() -> PackedByteArray:
+	var sv := adv_save()
+	if sv.is_empty():
+		return PackedByteArray()
+	var ds: PackedByteArray = sv.makeinit_ds
+	ds.resize(0x10000)
+	ds[0x8C] = 0xFF
+	ds[0x8F] = 0
+	return ds
+
+
 ## A new campaign for part `part` as the PC-98 programs build it: MAKEINIT "0" on
 ## SAVEDATA.ORG (Brief3.new_game), the SAVEDATA.TMP it writes (Brief3.save_image) read back
 ## by BRIEFn, then BRIEFn's mission load (Brief3.mission_load: INITq / NPCq, chunk DS:0x121 -
@@ -688,6 +701,39 @@ func base_raw(campaign: String, id: int, entry := 0) -> String:
 	if t == "":
 		t = ja
 	return t
+
+
+func adv_save_text(campaign: String, b: PackedByteArray) -> String:
+	## BRIEF3's save texts (Shift-JIS bytes, sjis_text); in English and French the
+	## program's Japanese words and mission names put in the translations, padded to the
+	## same width so the columns stay (Brief3.sjis_len)
+	var t := sjis_text(campaign, b)
+	if language == "ja":
+		return t
+	var pairs := []
+	for k in ["NEW", "OLD", "OTHER", "TMP", "FORMATION", "N_OLD", "N_OTHER", "N_TMP", "DONE", "OVERWRITE", "LOAD"]:
+		pairs.append([ADV_SAVE_JA[k], ui_text("UI_ADV_SAVE_" + k), k in ["NEW", "OLD", "OTHER", "TMP", "FORMATION"]])
+	var raw := adv_mission_raw(campaign)
+	for m in range(1, raw.size()):
+		pairs.append([sjis_text(campaign, raw[m]), adv_mission_name(campaign, m), true])
+	for pr in pairs:
+		var ja: String = pr[0]
+		if ja == "" or t.find(ja) < 0:
+			continue
+		var tr: String = pr[1]
+		if pr[2]:
+			var wd := Brief3.sjis_len(ja)
+			if Brief3.sjis_len(tr) < wd:
+				tr += " ".repeat(wd - Brief3.sjis_len(tr))
+		t = t.replace(ja, tr)
+	return t
+
+
+## BRIEF3's save texts as text (rules.ADV_SAVE_TEXTS), for adv_save_text's translations
+const ADV_SAVE_JA := {"NEW": "新規セーブデータ", "OLD": "古いデータです", "OTHER": "別のキャンペーン",
+		"TMP": "非セーブデータ", "FORMATION": "編成", "N_OLD": "古いデータです",
+		"N_OTHER": "異なるキャンペーンのデータです", "N_TMP": "セーブされたデータではありません",
+		"DONE": "セーブ完了", "OVERWRITE": "を上書きします", "LOAD": "をロードします"}
 
 
 ## An engine UI string (translations/ui.csv): the language's column, else English, else the key.
