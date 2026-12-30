@@ -465,7 +465,7 @@ static func timed_explosives_pc98(w: Pd2World, rng: Pd2Random, m: int, hooks: Ho
 			if w.fault != "":
 				return 0
 		if b[4 * i + 3] != 0xFF and hooks.blast(i) == null:
-			if m < 1 or m > 3:
+			if m < 1 or m > (7 if w.adv_part in [1, 2] else 3):
 				w.fault = "mission %d: the blast table read past its entries" % m
 				return 0
 			run(w, rng, m, "blast", hooks, i)

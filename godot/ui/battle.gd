@@ -1185,6 +1185,9 @@ func _adv_report(code: int) -> void:
 	SaveFiles.adv_commit(before, disk)
 	if log_hook.is_valid():
 		log_hook.call("adv report 0x%X -> %d" % [code, r])
+		for e in hk.screens:
+			if str(e[0]) == "adv_ending":
+				log_hook.call("the ending, %d steps" % e[1].size())
 		for e in hk.safe_log:
 			log_hook.call("play safe %s" % str(e))
 	if not hk.screens.is_empty() and not auto_react and not _headless():
@@ -2462,6 +2465,16 @@ func adv_show() -> void:
 func _adv_shown(c: Pd2World) -> void:
 	if adv_loop_on and busy:
 		view_w = c
+	if not _adv_due:                          # (several in one frame: the last one's screen, drawn once)
+		_adv_due = true
+		_adv_shown_once.call_deferred()
+
+
+var _adv_due := false
+
+
+func _adv_shown_once() -> void:
+	_adv_due = false
 	_adv_redraw()
 
 

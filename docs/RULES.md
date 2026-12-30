@@ -2893,7 +2893,11 @@ with these differences:
   own record: a refresh, the window, 0xA80) on the hex, the mine cleared, then a unit in play
   of class below 2 takes the damage again, the kill at the record's last target, applied even
   at 0;
-- the blast hook is DS:0xFA by DS:0x143 (part 3's missions 1–3), then x = 0xFF.
+- the blast hook is DS:0xFA by DS:0x143 (part 3's missions 1–3), then x = 0xFF. Parts 1 and 2
+  have the same routine (TACTICS1 res 7DC:2FD3, TACTICS2 res 7E4:2FD4) with **seven** entries,
+  DS:0x16A by DS:0x1C3 (`p1bombs` / `p2bombs` in `tools/verify_pc98_p12.py`: 293 / 293 and
+  292 / 292). Until 2026-12-30 the port stopped at three: a charge in 1‑4 to 1‑7 or 2‑4 to 2‑7
+  exploded without its script (2‑4's big valves never closed, 1‑5's tunnel never shut).
 
 In the battle scene the windows are Plus Dash's frames: the bomb's (0x417410) for ovseg 14
 0x278 and 0 0x194B, the kill's (0x420CD0) at the record's target for 12 0xA43; none with

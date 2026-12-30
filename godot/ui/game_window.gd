@@ -373,6 +373,45 @@ static func _under(layers: Array, x: int, y: int) -> int:
 	return 10
 
 
+static var _planes := {}         # path -> bmp's pixels as the window's two buffers have them
+
+
+func _blit_rows(path: String, x: int, y: int) -> void:
+	## blit's copy as whole rows (the same bytes; a picture's pixels one at a time cost 4 ms and more)
+	var b := bmp(path)
+	var bw: int = b[0]
+	if not _planes.has(path):
+		var own: PackedByteArray = b[2].duplicate()
+		var dib: PackedByteArray = b[2].duplicate()
+		for i in own.size():
+			var v := own[i]
+			if v >= 10 and v <= 25:
+				own[i] = v - 10
+				dib[i] = 0
+			else:
+				own[i] = 0
+		_planes[path] = [own, dib]
+	var from := maxi(0, -x)
+	var to := mini(bw, _w - x)
+	var y0 := maxi(0, y)
+	var y1 := mini(_h, y + int(b[1]))
+	if from >= to or y0 >= y1:
+		return
+	var out := []
+	for i in 2:
+		var old := _buf if i == 0 else _raw
+		var pic: PackedByteArray = _planes[path][i]
+		var n := old.slice(0, y0 * _w)
+		for yy in range(y0, y1):
+			n.append_array(old.slice(yy * _w, yy * _w + x + from))
+			n.append_array(pic.slice((yy - y) * bw + from, (yy - y) * bw + to))
+			n.append_array(old.slice(yy * _w + x + to, (yy + 1) * _w))
+		n.append_array(old.slice(y1 * _w))
+		out.append(n)
+	_buf = out[0]
+	_raw = out[1]
+
+
 func blit(path: String, x: int, y: int, mirror := false) -> Vector2i:
 	## 0x40E410 / 0x40DFE0: a picture's pixels copied as they are into the window's DIB (its
 	## indices 10-25 are the window's colours 0-15); mirrored (0x40DFE0 with 1) each row is
@@ -380,6 +419,11 @@ func blit(path: String, x: int, y: int, mirror := false) -> Vector2i:
 	var b := bmp(path)
 	if b.is_empty():
 		return Vector2i.ZERO
+	if not mirror:
+		_blit_rows(path, x, y)
+		_dirty = true
+		queue_redraw()
+		return Vector2i(b[0], b[1])
 	var px: PackedByteArray = b[2]
 	var bw: int = b[0]
 	var left := x + bw if mirror else x       # the column of the row's first pixel, and the step
