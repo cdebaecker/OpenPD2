@@ -19,6 +19,10 @@ extends SceneTree
 ## sortie's own code (Brief3, Campaign.group_join), its start check, its start; the flights and the
 ## script's opening are then the battle's. The squad plays the mission's goals (goals()): the places
 ## to search or to charge, the trailers, the way out; without one it goes for the nearest enemy.
+## AUTOPLAY_CAMPAIGN=n (with AUTOPLAY_SORTIE): on from there, n battles at most, as the game goes: REPORTn, BRIEFn's next
+## mission, a sortie, the battle; until the campaign ends. Between two: the pilots' records are the battle's, the
+## battle's its gains (campaign()), a save made at the briefing is continued from the title the same.
+## AUTOPLAY_CLEAR=1: a failed battle, or one left at the turn limit, is reported as cleared (0x80): the campaign goes on.
 ## Prints "adv autoplay: ok" or the failures; exit code 1 with any.
 
 var b
@@ -31,6 +35,7 @@ var turns := 0
 var seen := {}                   # unit -> hexes stood on
 var stats := {}
 var held := false
+var landing := {}
 var fresh := true                # (the next order opens a turn; parts 1-2 have no script to count them)
 
 
@@ -113,6 +118,14 @@ func _init() -> void:
 				bw.setb(k, 9, 0xFF)
 	b = await scene(part, bw)
 	b._adv_to_tactics(0)
+	var left := int(OS.get_environment("AUTOPLAY_CAMPAIGN"))
+	if left > 0:
+		await campaign(part, mission, max_turns, left, gd, sf)
+		for t in bad.slice(0, 40):
+			print("BAD ", t)
+		print("adv autoplay: %s" % ("ok" if bad.is_empty() else "FAILED (%d)" % bad.size()))
+		quit(0 if bad.is_empty() else 1)
+		return
 	await play(max_turns)
 	var end: int = b.adv_battle_end
 	print("adv autoplay %d-%d: fix %s, rules '%s' (adv %s): end 0x%X after %d turns, orders %s" % [part, mission,
@@ -141,6 +154,158 @@ func _init() -> void:
 		print("BAD ", t)
 	print("adv autoplay: %s" % ("ok" if bad.is_empty() else "FAILED (%d)" % bad.size()))
 	quit(0 if bad.is_empty() else 1)
+
+
+## the pilots' records: crew number -> its 16 bytes and its five counters. Crews 0-26: 27-36 are the mission's guests,
+## another NPC chunk each time (part 1's 27 and 28 have records past the table, unit 0's bytes)
+const PILOTS := 27
+
+
+func records(w: Pd2World) -> Dictionary:
+	var out := {}
+	for c in PILOTS:
+		var rec := Pd2World.s8(w.cb(c, 15))
+		out[c] = [Array(w.crew.slice(16 * c, 16 * c + 16)),
+				range(5).map(func(k): return w.mem8(Debrief.EXP_ADDR + 13 * rec + k)) if rec >= 0 else []]
+	return out
+
+
+## what differs between two sets of records, as "crew c byte f: a > b"; keep: the bytes not looked at
+func differ(a: Dictionary, z: Dictionary, keep: Array) -> Array:
+	var out := []
+	for c in PILOTS:
+		for f in 16:
+			if a[c][0][f] != z[c][0][f] and not f in keep:
+				out.append("crew %d byte %d: %d > %d" % [c, f, a[c][0][f], z[c][0][f]])
+		if a[c][1] != z[c][1]:
+			out.append("crew %d counters: %s > %s" % [c, a[c][1], z[c][1]])
+	return out
+
+
+class ContinueHooks extends Brief3.SaveHooks:
+	func list(_kind: String, _rows: Array) -> int:
+		return 0
+
+	func ask(_text: PackedByteArray) -> int:
+		return 1
+
+
+## the briefing's state saved in slot 0 and continued from the title: BRIEFn's world is the same
+func continued(gd, sf, part: int, w: Pd2World) -> void:
+	var ds := Brief3.ds_image(w)
+	var disk := {}
+	var nm := Brief3.save_name(ds, 0)
+	Brief3.save_write(ds, disk, nm, sf.dos_now())
+	var mk: PackedByteArray = gd.adv_makeinit_ds()
+	var got: Variant = Brief3.continue_game(mk, disk, ContinueHooks.new(), part)
+	if not got is int or got != part:
+		bad.append("the save %s is not continued: %s, %s" % [nm, got, Brief3.save_fault])
+		return
+	Brief3.save_write(mk, disk, Brief3.HANDOVER, sf.dos_now(), Brief3.MK_BASE)
+	var bw: Variant = gd.adv_brief3_world_from_disk(part, disk)[0]
+	if bw == null:
+		bad.append("the save %s: no world" % nm)
+		return
+	var there := Brief3.ds_image(bw)
+	var n := []
+	ds[0x11D] |= 0x80                       # (the hand-over's mark; DS:0x48D2 the check sum)
+	for i in there.size():
+		if there[i] != ds[i] and not i in [0x48D2, 0x48D3]:
+			n.append("%X: %d > %d" % [i, ds[i], there[i]])
+	print("  saved as %s and continued: %d bytes differ %s" % [nm, n.size(), n.slice(0, 12)])
+
+
+## AUTOPLAY_CAMPAIGN: battle after battle, through REPORTn and BRIEFn
+func campaign(part: int, mission: int, max_turns: int, left: int, gd, sf) -> void:
+	while true:
+		while b.adv_tactics_w == null:
+			await process_frame
+		var from := records(b.adv_tactics_w)
+		var twin: Pd2World = b.adv_tactics_w.duplicate_world()
+		var was: int = b.adv_tactics_w.events.size()
+		await play(max_turns)
+		var end: int = b.adv_battle_end & 0xFFFF
+		if tw == null or not bad.is_empty() and str(bad[-1]).begins_with("fault"):
+			return
+		var after := records(tw)
+		# the battle's own gains, given again to the pilots it began with, make its last records
+		var n := 0
+		var pilots := {}
+		for e in tw.events.slice(was):
+			if str(e[0]) == "grow":
+				Debrief.grow_exp(twin, tw.sb(e[1], 0xB), ["AP", "ATTACK", "AA", "CC", "DEF"].find(e[2]), e[3])
+				if Pd2World.s8(tw.ucrew(e[1], 15)) >= 0:
+					n += int(e[3])
+					pilots[tw.sb(e[1], 0xB)] = true
+		for t in differ(records(twin), after, [5, 6, 7]):
+			bad.append("%d-%d, the gains do not make the record: %s" % [part, mission, t])
+		var levels := differ(from, after, [0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15]).filter(func(t): return t.contains("byte"))
+		print("campaign %d-%d: end 0x%X after %d turns, orders %s" % [part, mission, end, turns, stats])
+		print("  %d experience to %d pilots; levels %s; lost or wounded %s" % [n, pilots.size(), levels,
+				range(PILOTS).filter(func(c): return after[c][0][6] & 3).map(func(c): return [c, after[c][0][6] & 3])])
+		left -= 1
+		if left <= 0:
+			return
+		var code := end
+		if OS.get_environment("AUTOPLAY_CLEAR") != "" and not end in [0x80, 0x83]:
+			code = 0x80
+		elif not end in [0x80, 0x82, 0x83]:
+			print("  left at the turn limit: the campaign stops here")
+			return
+		var stock: PackedByteArray = tw.stock.duplicate()
+		var old = b
+		var lines := []
+		b.log_hook = func(t): lines.append(str(t))
+		b._adv_report(code)
+		for i in 600:
+			await process_frame
+			if current_scene != null and current_scene != old and current_scene.get("campaign") != null or lines.is_empty():
+				break
+			if is_instance_valid(old):
+				for g in windows():
+					if g._waiting:
+						g._go.emit()
+			if not lines[0].ends_with("128") and not lines[0].ends_with("224"):
+				break
+		print("  the report on 0x%X: %s" % [code, lines])
+		if lines.is_empty() or lines[0].ends_with("129"):
+			print("  the campaign is over")
+			return
+		if current_scene == null or current_scene == old:
+			bad.append("%d-%d: no next mission after the report" % [part, mission])
+			return
+		b = current_scene
+		b.adv_chain = false
+		b.auto_react = false
+		b.log_hook = func(t): print("[%6.1f]    | " % (Time.get_ticks_msec() / 1000.0), t)
+		mission = b.mission_index + 1
+		pm = part * 10 + mission
+		turns = 0
+		stats = {}
+		tries = {}
+		fields = {}
+		seen = {}
+		acted = {}
+		intent = {}
+		fresh = true
+		# +5 the group, +6 / +7 lost or wounded and its count: the report's own
+		for t in differ(after, records(b.w), [5, 6, 7]):
+			bad.append("before %d-%d, a record changed: %s" % [part, mission, t])
+		print("  next %d-%d; lost or wounded %s; stock %d items, then %d" % [part, mission,
+				range(PILOTS).filter(func(c): return b.w.cb(c, 6) & 3).map(func(c): return [c, b.w.cb(c, 6) & 3, b.w.cb(c, 7)]),
+				Array(stock).reduce(func(x, y): return x + y), Array(b.w.stock).reduce(func(x, y): return x + y)])
+		print("  no machine %s, not free %s" % [range(PILOTS).filter(func(c): return b.w.ub(c, 0xC) == 0xFF),
+				range(PILOTS).filter(func(c): return b.w.cb(c, 2) or b.w.cb(c, 5) != 0xFF).map(func(c): return [c, b.w.cb(c, 2), b.w.cb(c, 4), b.w.cb(c, 5)])])
+		if pm == 27:                          # (REPORT2's 0xE0: the battle at once)
+			continue
+		continued(gd, sf, part, b.w)
+		rearm(b.w)
+		if not sortie(b.w, mission):
+			print("  the sortie of %d-%d: %s" % [part, mission, bad[-1]])
+			return
+		for t in differ(after, records(b.w), [5, 6, 7]):
+			bad.append("the sortie of %d-%d changed a record: %s" % [part, mission, t])
+		b._adv_to_tactics(0)
 
 
 class PickHooks extends Brief3.ScenarioHooks:
@@ -173,6 +338,51 @@ var fields := {}                 # [place, category, turn] -> the way's length f
 const CHARGES := [13, 15, 17]    # (the missions whose goals lay explosives: two a DoLL)
 
 
+## the armament screen (Brief3.equipment_screen) for a pilot whose machine was lost: a machine and weapons the
+## stock has
+class Rearm extends Brief3.ArmHooks:
+	var w: Pd2World
+	var rows := []
+	var kind := ""
+
+	func showing(k: String, data: Array) -> void:
+		kind = k
+		rows = data[0] if k in ["machine", "slot"] else []
+
+	func ask(_msg: int, _default: int) -> int:
+		return 1
+
+	func list(_n: int, headers: int) -> int:
+		var best := -2
+		var most := 0
+		for i in rows.size():
+			var e: Variant = rows[i]
+			if e is String:
+				continue
+			var n: int = w.mem8(Brief3.STOCK_MACH + e) if kind == "machine" else mini(w.mem8(Brief3.STOCK_LAUN + e[0]), w.mem8(Brief3.STOCK_AMMO + e[1]))
+			if kind == "machine" and (int(e) == 10 or Flight._machine_class(w, e) == 0):   # (carriers, DoLLS first)
+				n *= 100
+			if n > most:
+				most = n
+				best = headers + i
+		return best
+
+
+func rearm(w: Pd2World) -> void:
+	var done := []
+	for c in PILOTS:
+		if w.ub(c, 0xC) != 0xFF or w.cb(c, 2) or w.cb(c, 4) > w.ds16(0x50AD92) or w.cb(c, 6) & 3:
+			continue
+		var hk := Rearm.new()
+		hk.w = w
+		Brief3.equipment_screen(w, c, hk, [2, 6, 7, 8, 9, 4])
+		done.append([c, w.sb(c, 0xC), range(4).map(func(i): return w.sb(c, 0xF + 2 * i))])
+		if w.fault != "":
+			bad.append("the armament screen of crew %d: %s" % [c, w.fault])
+			return
+	print("  armed again [pilot, machine, weapons]: ", done)
+
+
 func sortie(w: Pd2World, mission: int) -> bool:
 	## the plan as the briefing gives it, the squad's groups filled: a group on foot with eight
 	## DoLLS, a flown one with a transport and as many as it lifts; a helicopter in each rescue group
@@ -186,7 +396,7 @@ func sortie(w: Pd2World, mission: int) -> bool:
 				if w.ub(c, 0xC) in [7, 12] and Campaign.group_join(w, g, c) == 0:
 					break
 	for g in [0, 2, 4]:
-		if not Flight.gb(w, g, 2) & 1:
+		if not Flight.gb(w, g, 2) & 1 or not pool.call(0).any(func(c: int) -> bool: return w.ub(c, 0xC) != 0xFF):
 			continue
 		# (what the plan's type asks for, as sortie_check reads it)
 		var needs := range(3).map(func(i: int) -> int: return Flight.s8(Brief3._rec(w, 7 + (Flight.gb(w, g, 0x21) & 15) * 0x1C + 7 * i)))
@@ -802,12 +1012,18 @@ func move_hex() -> Variant:
 
 func check() -> void:
 	## the world's own consistency at the player's turn
+	for u in tw.n_units:                          # (a passenger to jump holds its landing hex)
+		if not tw.ub(u, 0) & 9 and tw.on_map(tw.sb(u, 9), tw.sb(u, 10)) and tw.sb(u, 0x36) == 0:
+			landing[tw.pos(u)] = true
 	for u in tw.n_units:
 		if not AdvScripts.in_play(tw, u):
 			continue
 		var g := tw.sb(u, 9) + 72 * tw.sb(u, 10)
 		if tw.O[g] != u + 1 and tw.ub(u, 0x34) == 0xFF and AdvScripts.unit_class(tw, u) < 2:
 			var o := tw.O[g] - 1
+			if o < 0 and landing.has(tw.pos(u)):  # a passenger lost as it lands empties it (the original's: RULES 5.17)
+				print("  turn %d: unit %d at %s, its hex emptied by a passenger lost" % [turns, u, tw.pos(u)])
+				continue
 			if o < 0 or tw.pos(o) != tw.pos(u):
 				bad.append("turn %d: unit %d at %s, the map says %d there" % [turns, u, tw.pos(u), o])
 		if tw.ub(u, 0xD) > 100:

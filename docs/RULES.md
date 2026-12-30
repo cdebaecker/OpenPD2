@@ -3028,7 +3028,11 @@ takes the called point and +2 high nibble 0xA.
 **Advanced** (TACTICSn ovseg 19 0x1353, the same code in the three programs; `rules.airdrop`
 pc98): the same rules, read whole and emulated (`verify_pc98.py airdrop`: 280 / 280 random
 states, the clicks, lists, questions, melee and reaction fire scripted; the entry 0x10C6, flight
-0xE97, step 0x598, line 0xDE1, menu 0x9FB, list 0x804, drops 0x86 / 0x4B6 real). What differs:
+0xE97, step 0x598, line 0xDE1, menu 0x9FB, list 0x804, drops 0x86 / 0x4B6 real). *Kept slip:* until
+it lands a passenger's x and y are the called hex. When it is lost before that (its landing melee, or no
+hex free), its removal empties the called hex on the occupancy map, even when another unit stands there:
+that unit is still in the battle, but its hex counts as free until it moves (emulated:
+`verify_pc98.py airdrop_lost`; seen in the campaign games, 1‑1). What differs:
 - the facing is in the word at +4 (bits 6–8), the AP cost unsigned (R18), the line PC-98's
   (7DC:388B), units 0–253 may react, the destruction PC-98's;
 - the hexes to click are the move entry's (ovseg 0 0x751): F bit 1 on them and on the
@@ -4695,7 +4699,8 @@ hooks that do more (`rules.brief_start_hook_pc98`, `sortie_hook_pc98`, `plan_ord
   0x5E are out of reach but in 1‑4 and 1‑5 (launcher 0x15 brought up to 20 held, one launcher 0x11 for
   who has none) and in 1‑7 with the block's +0x4C 0; round 0x4A: five in 1‑1, none after. Machines 4 and
   6 and launchers 0x11 and 0x4B are kept to one: with more held, the stock becomes 1 when nobody carries
-  any, else 0 (1‑3: always 0, launcher 0x4B 1). 1‑7 also takes two launchers 0 from the stock. Part 2: launcher
+  any, else 0 (1‑3: always 0, launcher 0x4B 1). 1‑7 also takes two launchers 0 from the stock, at each start:
+a briefing saved and continued takes two more. Part 2: launcher
   0x15 to 6 held, rounds 0x5E and 0 to 24, round 0xA to 6, more cut and less filled; before that 2‑1 gives
   a stock of arms to a player with exactly one machine 6, 2‑2 takes every round 0xC away, 2‑3 fills it to 15.
 - **The start check**: 1‑1 a squad in vehicles among the groups 0, 2 and 4 (not all empty or on foot,
