@@ -190,11 +190,14 @@ static func p2m1_alarm(w: Pd2World) -> void:
 
 
 ## 0x13CB: ten trailers destroyed and one of the player's gone by the west edge: 0x80; else 0x82
+## (M37: 0x160D has the losses of a 0x82 too, 75 in 100, its call jumped over)
 static func p2m1_grade(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> int:
 	var n := 0
 	for k in range(40, 60):
 		n += int(not w.ub(k, 0xD) or w.ub(k, 0) & 1 != 0)
 	if n <= 9 or not w.ds8(A + 0x8A) & 0x40:
+		if w.fix_bugs:
+			_p2m1_losses(w, rng)
 		return 0x82
 	hooks.message(0xB2, [["num", 3 * n + 2 * five(w, 0x80)]])
 	for k in 254:                                  # 0x160D
@@ -353,6 +356,14 @@ static func p2m1_turn(w: Pd2World, rng: Pd2Random, stage: int, hooks: AdvScripts
 		return 0
 	_p2m1_start(w, rng, hooks)
 	return 0
+
+
+## the player's on duty destroyed or on the map: lost 75 times in 100
+static func _p2m1_losses(w: Pd2World, rng: Pd2Random) -> void:
+	for k in 254:
+		if not w.ub(k, 0x36) and w.ub(k, 0) & 0xC == 0xC \
+				and (not w.ub(k, 0xD) and w.ub(k, 0) & 1 or w.ub(k, 9) != 0xFF) and rng.r16(100) < 0x4B:
+			lost(w, k)
 
 
 ## 0x107A: 0x82; the crews of every other unit lost 3 times in 4, the player's on duty kept (M24: the

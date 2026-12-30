@@ -839,12 +839,15 @@ static func _p1m1_main_map(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks)
 
 
 ## the enemy's way out: its units on the edge leave, a group with nobody in play goes home
+## (M34: types 3-5 on their way were to be spared, the high nibble is compared with 3, 4 and 5)
 static func _p1m1_leave(w: Pd2World, edge: Callable, tx: int, ty: int) -> void:
 	for k in range(0x40, 0xFC):
 		if AdvScripts.in_play(w, k) and edge.call(w.sb(k, 9), w.sb(k, 0xA)):
 			Action.take_off_map_pc98(w, k)
 	for g in range(0x17, 0x2C):
 		if not G(w, g, 5) or st45(w, g) == 3:
+			continue
+		if w.fix_bugs and G(w, g, 0x21) >> 4 in [3, 4, 5] and st45(w, g) == 2 and st67(w, g):
 			continue
 		if not members(w, g).any(func(m: int) -> bool: return AdvScripts.in_play(w, m)):
 			Ai.group_retarget(w, g, tx, ty, true)
@@ -1932,7 +1935,10 @@ static func _p1m3_cleared(w: Pd2World, rng: Pd2Random, s: Array, hooks: AdvScrip
 	hooks.text(0xBB if _p1m3_general(w) else 0xBA, 0x2B)
 	hooks.text(0xAD, 0xA, [v[1]])
 	hooks.wait()
-	w.set_ds8(A + 0xF2, p1m3_grade(w, rng, false))
+	var code := p1m3_grade(w, rng, false)
+	if w.fix_bugs:                    # (M36: 0x82 with 13 or so through, its groups counted twice)
+		code = 0x80 if _p1m3_general(w) else 0x83
+	w.set_ds8(A + 0xF2, code)
 
 
 ## 25 units through: the call, the end
@@ -2644,14 +2650,17 @@ static func _p1m4_end(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks, won:
 
 ## the first enemy of each group on the north bank lays a charge, on the first bridge, then the second:
 ## four turns; reported once, unless the player's own is on a bridge
+## (M35: the second bridge's asks for the first one's bank again; its own is x 48-67, y from 48)
 static func _p1m4_charges(w: Pd2World, rng: Pd2Random, hooks: AdvScripts.Hooks) -> void:
 	var done := {}
 	_p1m4_each(w, true, func(g: int, _j: int, k: int) -> void:
 		var p := pos(w, k)
-		if g in done or p.x < 0x37 or p.y < 0x22 or p.y > 0x2E:
+		var first := p.x >= 0x37 and p.y >= 0x22 and p.y <= 0x2E
+		var second := p.x >= 0x30 and p.x <= 0x43 and p.y >= 0x30 if w.fix_bugs else first
+		if g in done:
 			return
 		for a in [A + 0x5C, A + 0x5E]:
-			if not w.ds8(a) & 0x40:
+			if (first if a == A + 0x5C else second) and not w.ds8(a) & 0x40:
 				w.set_ds8(a, w.ds8(a) & 1 | 0xC8)
 				done[g] = true
 				return)

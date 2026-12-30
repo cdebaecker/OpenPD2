@@ -708,6 +708,54 @@ func _adv_part1() -> void:
 		return out
 	r = both(m33)
 	check("M33", r[0], [2], r[1], [1])
+	# M34: a group of types 3-5 sent out (+2 = 0x60) is not called home; type 2's, or one not sent (0x20), is
+	var m34 := func(fix: bool) -> Array:
+		var out := []
+		for c in [[0x30, 0x60], [0x50, 0x60], [0x20, 0x60], [0x60, 0x60], [0x40, 0x20], [0x40, 0x50]]:
+			var w := world(fix, true)
+			AdvPart1.setG(w, 30, 5, 1)
+			AdvPart1.setG(w, 30, 6, 100)
+			AdvPart1.setG(w, 30, 0x21, c[0])
+			AdvPart1.setG(w, 30, 2, c[1])
+			AdvPart1._p1m1_leave(w, func(_x: int, _y: int) -> bool: return false, 5, 6)
+			out.append(AdvPart1.st45(w, 30) == 3)
+		return out
+	r = both(m34)
+	check("M34", r[0], [true, true, true, true, true, true], r[1], [false, false, true, true, true, true])
+	# M35: each bridge has its own bank: [first charged, second charged] by one or two groups at a place
+	var m35 := func(fix: bool) -> Array:
+		var out := []
+		for ps in [[Vector2i(56, 36), Vector2i(57, 36)], [Vector2i(50, 50)], [Vector2i(67, 48)], [Vector2i(68, 50)],
+				[Vector2i(47, 50)], [Vector2i(56, 47)], [Vector2i(56, 36), Vector2i(50, 50)]]:
+			var w := world(fix, true)
+			w.play_safe = true
+			w.set_ds8(BLOCK + 0x64, 1)
+			for i in ps.size():
+				in_play(w, 100 + i, ps[i].x, ps[i].y, 3)
+				join(w, 23 + i, [100 + i])
+			AdvPart1._p1m4_charges(w, Pd2Random.new(1, true), AdvScripts.Hooks.new())
+			out.append([w.ds8(BLOCK + 0x5C) >> 6 & 1, w.ds8(BLOCK + 0x5E) >> 6 & 1])
+		return out
+	r = both(m35)
+	check("M35", r[0], [[1, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [1, 0]],
+			r[1], [[1, 0], [0, 1], [0, 1], [0, 0], [0, 0], [0, 0], [1, 1]])
+	# M36: the way cleared is a success, 13 through or not; without the general 0x83
+	var m36 := func(fix: bool) -> Array:
+		var out := []
+		for c in [[12, 1], [13, 1], [13, 0]]:
+			var w := world(fix, true)
+			w.play_safe = true
+			for i in 4:
+				in_play(w, i, 20 + i, 20)
+			join(w, 0, [0, 1, 2, 3])
+			w.fire_point = Vector2i(5, 5)
+			AdvPart1.setG(w, 33, 5, c[0])
+			w.set_ds8(BLOCK + 0x8A, c[1])
+			AdvPart1._p1m3_cleared(w, Pd2Random.new(1, true), AdvPart1._p1m3_squad(w, Pd2Random.new(1, true)), AdvScripts.Hooks.new())
+			out.append(w.ds8(BLOCK + 0xF2))
+		return out
+	r = both(m36)
+	check("M36", r[0], [0x80, 0x82, 0x82], r[1], [0x80, 0x80, 0x83])
 
 
 func _adv_part2() -> void:
@@ -726,6 +774,20 @@ func _adv_part2() -> void:
 			return [lost_of(w, range(10)) > 0, lost_of(w, range(40, 50)) > 0]
 		var q := both(m24)
 		check("M24." + str(m), q[0], [false, true], q[1], [true, false])
+	# M37: 2-1 failed costs crews too: the player's destroyed ones, not those off the map unhurt, nor the enemy's
+	var m37 := func(fix: bool) -> Array:
+		var w := world(fix, true)
+		for i in 10:
+			in_play(w, i, 10 + i, 10)
+			w.setb(i, 0xD, 0)
+			w.setb(i, 0, w.ub(i, 0) | 1)
+			in_play(w, 10 + i, 10 + i, 12)
+			w.setb(10 + i, 9, 0xFF)
+			in_play(w, 80 + i, 10 + i, 20, 3)
+		var code := AdvPart2.p2m1_grade(w, Pd2Random.new(1, true), AdvScripts.Hooks.new())
+		return [code, lost_of(w, range(10)) > 0, lost_of(w, range(10, 20)), lost_of(w, range(80, 90))]
+	var r = both(m37)
+	check("M37", r[0], [0x82, false, 0, 0], r[1], [0x82, true, 0, 0])
 	# M25: a dam's charges: the entry going off is left to the turn, the others all go (entry 1 blows site 3's,
 	# entry 4 holds site 1's)
 	var m25 := func(fix: bool) -> Array:
@@ -739,7 +801,7 @@ func _adv_part2() -> void:
 		var h := AdvLog.new()
 		AdvPart2.p2m2_blast(w, 1, h)
 		return h.blasts
-	var r := both(m25)
+	r = both(m25)
 	check("M25", r[0], [Vector2i(20, 14)], r[1], [Vector2i(24, 14)])
 	# M26: with seven of the ten controls closed the enemy falls back
 	var m26 := func(fix: bool) -> bool:
