@@ -64,6 +64,16 @@ func join(w: Pd2World, g: int, ks: Array) -> void:
 	w.groups[35 * g + 5] = ks.size()
 
 
+## B9's landing melee, always the same end
+class LostDrop extends Drop.Hooks:
+	var res := 2
+	var fights := 0
+
+	func melee(_a: int, _b: int) -> int:
+		fights += 1
+		return res
+
+
 ## run fn(fix) for both settings: [off, on]
 func both(fn: Callable) -> Array:
 	return [fn.call(false), fn.call(true)]
@@ -249,6 +259,31 @@ func _combat() -> void:
 		return ds[u + 0x1C + 2 * 7] if ds[u + 0x1B + 2 * 7] == 5 else -1
 	r = both(b8)
 	check("B8", r[0], 1, r[1], 9)
+	# B9: a passenger lost as it lands: another unit on the called hex keeps its place on the map; with nobody there, or
+	# itself, the hex is emptied; the defender lost too, on that hex, leaves it
+	for pc in [false, true]:
+		var b9 := func(fix: bool) -> Array:
+			var out := []
+			for c in [[2, 100, 30, 31], [3, 100, 30, 31], [2, -1, 30, 31], [2, 10, 30, 31], [3, 100, 30, 30]]:
+				var w := world(fix, pc)
+				w.crew[16 * 10 + 5] = 0xFF
+				w.T.resize(MAP * MAP)
+				for i in range(500, 1200):                # (all ground passable)
+					w.terrain[i] = 1
+				put(w, 101, 30, c[3])
+				if c[1] == 100 and c[3] != 30:
+					put(w, 100, 30, 30)
+				put(w, 10, 30, 30)
+				w.setb(10, 0, 4)
+				w.O[30 + MAP * 30] = c[1] + 1 if c[3] != 30 else 102
+				var hk := LostDrop.new()
+				hk.res = c[0]
+				Drop.drop_unit(w, Pd2Random.new(1), 10, 30, c[3], 2, hk)
+				out.append([hk.fights, w.ub(10, 0) & 1, w.O[30 + MAP * 30], w.O[30 + MAP * 31]])
+			return out
+		r = both(b9)
+		check("B9" + ("a" if pc else ""), r[0], [[1, 1, 0, 102], [1, 1, 0, 0], [1, 1, 0, 102], [1, 1, 0, 102], [1, 1, 0, 0]],
+				r[1], [[1, 1, 101, 102], [1, 1, 101, 0], [1, 1, 0, 102], [1, 1, 0, 102], [1, 1, 0, 0]])
 
 
 class Yes extends Brief3.ArmHooks:

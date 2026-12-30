@@ -174,6 +174,17 @@ static func _ok(w: Pd2World, k: int, x: int, y: int, side: int) -> bool:
 	return o == -1 or (_side(w, o) != side and w.unit_class(o) < 2)
 
 
+## k is lost before it has landed: its x and y are still the called hex, which its removal empties whoever stands
+## there (fix B9: another unit's place on the map stays).
+static func _lost(w: Pd2World, k: int) -> void:
+	var p := w.pos(k)
+	var o := Strike._occupant(w, p.x, p.y) if w.on_map(p.x, p.y) else -1
+	var keep := w.fix_bugs and o != -1 and o != k and w.pos(o) == p
+	Action.destroy(w, k)
+	if keep:
+		w.O[p.x + MAP * p.y] = (o + 1) & 0xFF
+
+
 ## 0x44B300: k jumps or is set down on (x, y) (mode 0 jump, 1 auto, 2 set down).
 static func drop_unit(w: Pd2World, rng: Pd2Random, k: int, x: int, y: int, mode: int, hooks: Hooks) -> int:
 	var side := _side(w, k)
@@ -195,7 +206,7 @@ static func drop_unit(w: Pd2World, rng: Pd2Random, k: int, x: int, y: int, mode:
 		if not found:
 			if mode != 2:
 				hooks.line(0x1F1)
-			Action.destroy(w, k)
+			_lost(w, k)
 			return 0
 	o = Strike._occupant(w, x, y)
 	if o != -1 and _side(w, o) != side:
@@ -208,10 +219,10 @@ static func drop_unit(w: Pd2World, rng: Pd2Random, k: int, x: int, y: int, mode:
 		if res == 0:
 			Action.destroy(w, o)
 		elif res == 2:
-			Action.destroy(w, k)
+			_lost(w, k)
 			return 0
 		elif res == 3:
-			Action.destroy(w, k)
+			_lost(w, k)
 			Action.destroy(w, o)
 			return 0
 	w.O[x + MAP * y] = (k + 1) & 0xFF

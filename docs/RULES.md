@@ -3032,7 +3032,7 @@ states, the clicks, lists, questions, melee and reaction fire scripted; the entr
 it lands a passenger's x and y are the called hex. When it is lost before that (its landing melee, or no
 hex free), its removal empties the called hex on the occupancy map, even when another unit stands there:
 that unit is still in the battle, but its hex counts as free until it moves (emulated:
-`verify_pc98.py airdrop_lost`; seen in the campaign games, 1‑1). What differs:
+`verify_pc98.py airdrop_lost`; seen in the campaign games, 1‑1; Plus Dash the same, 0x47FEE0; "Fix bugs" B9). What differs:
 - the facing is in the word at +4 (bits 6–8), the AP cost unsigned (R18), the line PC-98's
   (7DC:388B), units 0–253 may react, the destruction PC-98's;
 - the hexes to click are the move entry's (ovseg 0 0x751): F bit 1 on them and on the

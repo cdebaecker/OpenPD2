@@ -1021,7 +1021,7 @@ func check() -> void:
 		var g := tw.sb(u, 9) + 72 * tw.sb(u, 10)
 		if tw.O[g] != u + 1 and tw.ub(u, 0x34) == 0xFF and AdvScripts.unit_class(tw, u) < 2:
 			var o := tw.O[g] - 1
-			if o < 0 and landing.has(tw.pos(u)):  # a passenger lost as it lands empties it (the original's: RULES 5.17)
+			if o < 0 and landing.has(tw.pos(u)) and not tw.fix_bugs:  # a passenger lost as it lands empties it (the original's: RULES 5.17; fix B9)
 				print("  turn %d: unit %d at %s, its hex emptied by a passenger lost" % [turns, u, tw.pos(u)])
 				continue
 			if o < 0 or tw.pos(o) != tw.pos(u):
