@@ -11,6 +11,10 @@ func _init() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(st.path))
 	st.pace = 0
 	st.music = 10
+	st.fix_bugs = false
+	st.rules = ""
+	st.adv_music = "midi"
+	st.strike_event = false
 	var ga = root.get_node("GameAudio")
 	ga.mode_asked = true
 	var boot = load("res://ui/boot.tscn").instantiate()
@@ -51,7 +55,7 @@ func _init() -> void:
 		l = _find(boot.title.holder, "title_list")
 	var rows: Array = l.items if l.items.size() > 0 else []
 	print("rows %d: %s" % [rows.size(), rows])
-	ok = ok and rows.size() == 14
+	ok = ok and rows.size() == 15
 	l.answer(2)
 	await process_frame
 	await process_frame
@@ -117,7 +121,20 @@ func _init() -> void:
 	ga.adv["win"] = had
 	print("the versions in turn %s" % [turns])
 	ok = ok and turns.map(func(t): return t[0]) == ["cd", "win", "midi", "fm", "cd", "midi"] and turns[0][1] == "CD (Power DoLLS 2)"
-	l.answer(13)                                 # Back
+	# "Strike event": off at first, on once stepped, and saved
+	var strike0: bool = st.strike_event
+	l.answer(13)
+	l = null
+	while l == null:
+		await process_frame
+		l = _find(boot.title.holder, "title_list")
+	c.load(st.path)
+	print("strike event %s -> %s, saved %s: %s" % [strike0, st.strike_event, c.get_value("options", "strike_event", "-"), l.items[13]])
+	ok = ok and not strike0 and st.strike_event and bool(c.get_value("options", "strike_event", false))
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("user://options_menu.png")
+	l.answer(14)                                 # Back
 	var back := false
 	for i in 60:
 		await process_frame

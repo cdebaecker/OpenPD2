@@ -266,6 +266,7 @@ const OPTIONS := [
 	["UI_OPT_MAP_ZOOM", "map_zoom", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
 	["UI_OPT_FIX_BUGS", "fix_bugs", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
 	["UI_OPT_RULES", "rules", ["", "dash", "adv"], ["UI_OPT_RULES_OWN", "UI_OPT_RULES_DASH", "UI_OPT_RULES_ADV"]],
+	["UI_OPT_STRIKE", "strike_event", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
 ]
 const OPTIONS_COLS := 38
 

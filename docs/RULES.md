@@ -4245,7 +4245,8 @@ emulated 9,000 cases, `verify_pc98_p12.py p1m2`; read in `notes/p1m2-reading.md`
 
 **The strike event** (part 1, missions 1 and 2, every turn right after the flight turn; TACTICS1 ovseg 2 0x214D;
 `rules.strike_event_pc98`, `AdvPart1.strike_event`; emulated `verify_pc98_p12.py p1strike`, 3,640 cases agree, 180
-skipped). It is off in a normal game: a hidden switch, the debug word's bit 3 (§6.4: the file ｼﾙﾊﾞｰﾅｲﾂ on the disk).
+skipped). It is off in a normal game: a hidden switch, the debug word's bit 3 (§6.4: the file ｼﾙﾊﾞｰﾅｲﾂ on the disk; in
+the port also the Options' "Strike event (Adv.)").
 - *When:* the first group 0-22 held (+2 bits 4-5 = 2, 6-7 = 2) at the fire point. Then each group 0-22 of type 3
   waiting (2, 0) with, at its own point, a group 23-63 on the move (1) or in contact (2, 1), type byte & 0x50 = 0x50, that has a
   member of class 0 or 1; and with a member that can strike before any member with an order 1 or 2 (+6).

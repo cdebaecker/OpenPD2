@@ -53,8 +53,14 @@ func begin(gd, mission: int) -> Pd2World:
 	lines.clear()
 	b.log_hook = func(t): lines.append(t)
 	b.adv_loop = false
+	var st = root.get_node("Settings")
+	var strike: bool = st.strike_event
+	st.strike_event = mission == 2        # (the Options' "Strike event": the battle's switch, at its start)
 	b._adv_to_tactics(0)
+	st.strike_event = strike
 	var tw: Pd2World = b.adv_tactics_w
+	want(tw.adv_debug & 8 == (8 if mission == 2 else 0), "1-%d: the strike event's bit, word %d" % [mission, tw.adv_debug])
+	tw.adv_debug &= ~8
 	b.auto_react = true
 	b.w = tw
 	b.mission_index = mission - 1

@@ -18,6 +18,8 @@ extends Node
 ##   starts: a battle keeps the rules it began with, its saves too;
 ## - rules: the AI and combat rules (Pd2World.rules), "" each game's own, "dash", "adv"; read
 ##   and kept as fix_bugs;
+## - strike_event: Advanced 1-1 and 1-2's hidden strike event, as the PC-98 game's file on its disk turns it on
+##   (battle._adv_debug_files): read when a battle begins or is taken up again;
 
 var path := "user://settings.cfg"   # (tests point it elsewhere)
 const LANGUAGES := ["auto", "en", "fr", "ja"]
@@ -43,6 +45,7 @@ var map_window := "full"
 var map_zoom := false               # the port's: the battle map zoomed with the wheel, dragged
 var fix_bugs := false
 var rules := ""
+var strike_event := false
 var geometry := Rect2i()               # the window's last place and size (x1-x3 only)
 
 var _headless := false
@@ -76,6 +79,7 @@ func load_file() -> void:
 	map_zoom = bool(c.get_value("options", "map_zoom", map_zoom))
 	fix_bugs = bool(c.get_value("options", "fix_bugs", fix_bugs))
 	rules = _pick(str(c.get_value("options", "rules", rules)), RULES, rules)
+	strike_event = bool(c.get_value("options", "strike_event", strike_event))
 	var g: Variant = c.get_value("window", "geometry", null)
 	if g is Rect2i:
 		geometry = g
@@ -96,6 +100,7 @@ func save_file() -> void:
 	c.set_value("options", "map_zoom", map_zoom)
 	c.set_value("options", "fix_bugs", fix_bugs)
 	c.set_value("options", "rules", rules)
+	c.set_value("options", "strike_event", strike_event)
 	if geometry.size != Vector2i.ZERO:
 		c.set_value("window", "geometry", geometry)
 	c.save(path)

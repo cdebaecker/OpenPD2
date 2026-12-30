@@ -1941,7 +1941,8 @@ func _adv_debug_files() -> Array:
 		var b: PackedByteArray = disk[Brief3.TAC_SYS].data
 		ts = (b[0] if b.size() > 0 else 0) | ((b[1] if b.size() > 1 else 0) << 8)
 	var mark := disk.has(ADV_SHOP_FILE)
-	return [Turn.tactics_debug(ts, disk.has(ADV_KANA_FILE), mark), 0x9700 if mark else 0]
+	# (the Options' "Strike event" stands for the kana file)
+	return [Turn.tactics_debug(ts, disk.has(ADV_KANA_FILE) or Settings.strike_event, mark), 0x9700 if mark else 0]
 
 
 func adv_cmd_hooks() -> AdvCmdHooks:
