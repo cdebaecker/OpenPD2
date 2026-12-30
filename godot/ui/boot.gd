@@ -260,7 +260,7 @@ const OPTIONS := [
 	["UI_OPT_MUSIC", "music", [0, 2, 4, 6, 8, 10], ["0", "2", "4", "6", "8", "10"]],
 	["UI_OPT_SFX", "sfx", [0, 2, 4, 6, 8, 10], ["0", "2", "4", "6", "8", "10"]],
 	["UI_OPT_SOURCE", "music_source", ["ask", "cd", "midi"], ["UI_OPT_ASK", "CD", "MIDI"]],
-	["UI_OPT_ADV_MUSIC", "adv_music", ["midi", "fm"], ["MIDI", "FM"]],
+	["UI_OPT_ADV_MUSIC", "adv_music", ["midi", "fm", "cd", "win"], ["MIDI", "FM", "CD (Power DoLLS 2)", "UI_OPT_ADV_WIN"]],
 	["UI_OPT_LOGOS", "skip_logos", [false, true], ["UI_OPT_PLAY", "UI_OPT_SKIP"]],
 	["UI_OPT_MAP_WINDOW", "map_window", ["full", "game"], ["UI_OPT_MAP_FULL", "UI_OPT_MAP_GAME"]],
 	["UI_OPT_MAP_ZOOM", "map_zoom", [false, true], ["UI_OPT_OFF", "UI_OPT_ON"]],
@@ -306,7 +306,12 @@ func option_step(i: int) -> void:
 	var o: Array = OPTIONS[i]
 	var vals: Array = o[2]
 	var k := vals.find(Settings.get(o[1]))
-	Settings.set(o[1], vals[(k + 1) % vals.size()])
+	k = (k + 1) % vals.size()
+	if o[1] == "adv_music":                        # (only the versions imported)
+		var there: Array = GameAudio.adv_sources()
+		while not there.is_empty() and not vals[k] in there:
+			k = (k + 1) % vals.size()
+	Settings.set(o[1], vals[k])
 	match o[1]:
 		"language":
 			Settings.apply_language()

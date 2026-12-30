@@ -9,7 +9,8 @@ extends Node
 ## - auto_text: a click wait goes on by itself after 3 s;
 ## - music / sfx: volumes 0-10;
 ## - music_source: "ask" (the title's list, as the game), "cd", "midi";
-## - adv_music: Advanced's music driver, "midi" or "fm" (the PC-98 game's STARTUP.EXE asked);
+## - adv_music: Advanced's music: "midi", "fm", "cd" (the PC-98 game's STARTUP.EXE asked) or "win"
+##   (the Windows edition's recordings);
 ## - skip_logos: the logos not played at start;
 ## - map_window: the battle's map window, "full" (the screen left of the panel: 9 x 14
 ##   cells) or "game" (the game's default without userinf.dat: 0x180 x 0x168, 8 x 10 cells);
@@ -23,7 +24,7 @@ const LANGUAGES := ["auto", "en", "fr", "ja"]
 const WINDOWS := ["x1", "x2", "x3", "full"]
 const RULES := ["", "dash", "adv"]
 const SOURCES := ["ask", "cd", "midi"]
-const ADV_SOURCES := ["midi", "fm"]
+const ADV_SOURCES := ["midi", "fm", "cd", "win"]
 const STEP_MS := [0x21, 12, 0]          # a unit's hex step (the game: 0x21 ms)
 const ANIM_SCALE := [1.0, 0.5, 0.25]    # the anime's frame waits
 const FLIGHT_STEPS := [2, 5, 12]        # the missiles' flight steps a frame

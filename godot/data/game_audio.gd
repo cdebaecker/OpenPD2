@@ -17,7 +17,9 @@ extends Node
 ## - Advanced's (the PC-98 game's MIDI or FM driver, notes/adv-music.md; user://import/adv/audio,
 ##   music.json: the 11 tunes of each, with their loop, their fade out and the sound effects at
 ##   their tempo): adv_music(n), adv_fade(), adv_se(n). The FM tunes play as the board's parts:
-##   the sound effects take square waves from them.
+##   the sound effects take square waves from them. Two recorded versions besides (_adv_tune): the
+##   PC-98 CD driver's (CDP.COM: the POWER DoLLS 2 CD's tracks by CDDA.CFG, no sound effect) and
+##   Advanced's Windows edition's (its own tunes recorded, Plus Dash's sound effects): no fade out.
 ## log: every cue in order, for the tests (they run headless, with no audio heard).
 
 const DIR := "user://import/audio"
@@ -39,7 +41,7 @@ var _adv_level := 1.0           # the driver's volume (80h = 1)
 var _adv_out: Tween             # the fade out, and the tune waiting for its end
 var _adv_db := 0.0
 var _adv_last := 0              # the tune whose tempo the sound effects take
-var adv_source := "midi"        # the driver chosen: "midi", "fm"
+var adv_source := "midi"        # the version chosen: "midi", "fm", "cd", "win"
 var _adv_fm: AudioStreamSynchronized   # the FM tune playing: its FM parts, its square waves
 var _adv_fx := []               # the FM effect playing: [its priority, the waves it has]
 var _adv_fx_end: Tween
@@ -222,7 +224,11 @@ func adv_fade() -> void:
 func adv_se(n: int) -> void:
 	## 51C:769(n): the driver's sound effect 0-4, one at a time (the attacks' windows)
 	log.append(["adv_se", n])
-	var l: Array = _adv_tune(_adv_last).get("se", [])
+	var e := _adv_tune(_adv_last)
+	if e.has("waves"):                   # (the Windows edition: PD2_SE1-5.WAV, as Plus Dash)
+		_play_wave("pd2_se%d" % (n + 1))
+		return
+	var l: Array = e.get("se", [])
 	if n < 0 or n >= l.size():
 		return
 	if l[n] is Dictionary:
@@ -249,7 +255,7 @@ func _fm_se(e: Dictionary) -> void:
 
 func adv_sources() -> Array:
 	## the drivers whose tunes were imported
-	return [["midi", "tunes"], ["fm", "fm"]].filter(func(s): return not adv.get(s[1], {}).is_empty()).map(func(s): return s[0])
+	return ["midi", "fm", "cd", "win"].filter(func(s): return not _adv_entry(s, 1).is_empty())
 
 
 func set_adv_source(s: String) -> void:
@@ -262,13 +268,25 @@ func set_adv_source(s: String) -> void:
 
 
 func _adv_tune(n: int) -> Dictionary:
-	## tune n from the chosen driver, or the other when it alone was imported
-	var a: Array = ["tunes", "fm"] if adv_source == "midi" else ["fm", "tunes"]
-	for k in a:
-		var e: Dictionary = adv.get(k, {}).get(str(n), {})
+	## tune n in the chosen version, or the first one imported
+	for s in [adv_source, "midi", "fm", "win", "cd"]:
+		var e := _adv_entry(s, n)
 		if not e.is_empty():
 			return e
 	return {}
+
+
+func _adv_entry(source: String, n: int) -> Dictionary:
+	match source:
+		"midi":
+			return adv.get("tunes", {}).get(str(n), {})
+		"cd":
+			## CDP.COM: the whole track of CDDA.CFG's line n, again from its start once passed
+			## (function 8, called by the programs' loops). The CD is the PC-98 POWER DoLLS 2's;
+			## Plus Dash's has its tracks
+			var t: Dictionary = meta.get("cd", {}).get(str(int(adv.get("cd", {}).get(str(n), 0))), {})
+			return {} if t.is_empty() else {"file": t.file, "dir": DIR, "seconds": t.seconds, "loop": 0.0}
+	return adv.get(source, {}).get(str(n), {})
 
 
 func _adv_volume(f: float) -> void:
@@ -302,6 +320,9 @@ func _fm_step(k: int) -> void:
 func _adv_fade_out() -> void:
 	if _adv_out != null:                 # (fading already)
 		return
+	if _adv_fm == null and not _adv_tune(_adv_last).has("fade"):   # (the recordings stop at once)
+		_adv_start()
+		return
 	_adv_out = create_tween()
 	if _adv_fm != null:                  # speed 8: a step every 9 ticks, stopped at the 12th
 		_adv_out.tween_method(func(x: float): _fm_step(mini(int(x) + 1, 11)), 0.0, 11.0, 99 * float(_adv_tune(_adv_last).tick))
@@ -332,7 +353,7 @@ func _adv_start() -> void:
 		_fm_mix()
 		s = y
 	else:
-		s = _adv_loop(_stream(str(e.file), ADV_DIR), e)
+		s = _adv_loop(_stream(str(e.file), e.get("dir", ADV_DIR)), e)
 	if s == null:
 		return
 	_adv_last = adv_playing

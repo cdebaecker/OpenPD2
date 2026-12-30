@@ -92,7 +92,7 @@ func _init() -> void:
 			l = _find(boot.title.holder, "title_list")
 	print("rules %s, last row %s" % [seen, str(l.items[12])])
 	ok = ok and seen == ["", "dash", "adv", ""]
-	# "Advanced's music": MIDI, FM, saved
+	# "Advanced's music": MIDI, FM (saved), the CD, the Windows recordings, MIDI again
 	l.answer(7)
 	await process_frame
 	await process_frame
@@ -103,6 +103,20 @@ func _init() -> void:
 	while l == null:
 		await process_frame
 		l = _find(boot.title.holder, "title_list")
+	var had: Dictionary = ga.adv.get("win", {})
+	var turns := []
+	for k in 6:                                  # (the last turn round without the Windows recordings)
+		if k == 3:
+			ga.adv["win"] = {}
+		l.answer(7)
+		l = null
+		while l == null:
+			await process_frame
+			l = _find(boot.title.holder, "title_list")
+		turns.append([st.adv_music, str(l.items[7]).substr(20)])
+	ga.adv["win"] = had
+	print("the versions in turn %s" % [turns])
+	ok = ok and turns.map(func(t): return t[0]) == ["cd", "win", "midi", "fm", "cd", "midi"] and turns[0][1] == "CD (Power DoLLS 2)"
 	l.answer(13)                                 # Back
 	var back := false
 	for i in 60:

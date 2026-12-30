@@ -1,6 +1,7 @@
 """Import Advanced POWER DoLLS 2 (PC-98) from your own copy into the engine's data folder.
 
     python -X utf8 adv_import.py SOURCE [--out DIR] [--fluidsynth EXE] [--soundfont FILE]
+                                     [--windows CD]
 
 SOURCE is a folder holding any of:
   - the nine floppy images (.fdd / .vfd, VFD1.00), zipped or not;
@@ -35,7 +36,10 @@ Written, next to the Plus Dash import:
                                  (adv_music.py; --fluidsynth, or on PATH; --soundfont, default
                                  Windows' gm.dls), music.json: each tune's file, length, loop
                                  start, fade out and effects. Without FluidSynth: no MIDI.
-                                 The FM version too (adv_fm.py, ym2203.py; numpy, EMI.COM)
+                                 The FM version too (adv_fm.py, ym2203.py; numpy, EMI.COM);
+                                 the CD version's track numbers (CDDA.CFG: Plus Dash's import
+                                 holds the tracks); with --windows, the recorded tunes of
+                                 Advanced's Windows edition (its CD image, or its files)
 Nothing from the game is in this repository: everything comes from SOURCE.
 The format readers are in formats/.
 """
@@ -707,6 +711,7 @@ def main():
     ap.add_argument('--out', default=default_out())
     ap.add_argument('--fluidsynth', help='fluidsynth executable to render the music (default: on PATH)')
     ap.add_argument('--soundfont', help="SoundFont for the music (default: Windows' gm.dls)")
+    ap.add_argument('--windows', help="Advanced's Windows CD (image, or a folder with its files) for its recorded tunes")
     a = ap.parse_args()
     files = gather(a.source)
     found = {}
@@ -738,7 +743,8 @@ def main():
     export_save(files, by_name, a.out)
     export_shell(files, by_name, a.out)
     export_opening(by_name, a.out)
-    adv_music.export({**by_name, **{n: files[n] for n in ('EMI.COM',) if n in files}}, a.out, a.fluidsynth, a.soundfont)
+    adv_music.export({**by_name, **{n: files[n] for n in ('EMI.COM',) if n in files}}, a.out, a.fluidsynth, a.soundfont,
+                     a.windows)
     manifest = {'format': 1, 'parts': {p: {'tactics_sha256': h, 'version': v, 'missions': PARTS[p]}
                                        for p, (h, v) in found.items()}}
     json.dump(manifest, open(os.path.join(a.out, 'adv', 'manifest.json'), 'w'), indent=1)

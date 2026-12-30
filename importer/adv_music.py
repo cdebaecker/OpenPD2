@@ -6,6 +6,7 @@ transposition; +13 16 words, the tracks' starts (from +33). An event is [note, w
 velocity] below 80, else a command [code, wait, a, b]. Player gives, tick by tick, the bytes the
 driver sends; smf() writes them as a Standard MIDI File, with the loop's bounds.
 """
+import hashlib
 import struct
 
 CLOCK = 2457600                 # the PC-98 timer's (5 MHz machines; the others' tunes differ by < 0.1 %)
@@ -345,26 +346,90 @@ def tempo_count(data, banks=None):
     return max(held, key=held.get)
 
 
+def cd_tracks(cfg):
+    """{tune: CD track} of CDDA.CFG: the programs play its line's number + 1 (51C:5C5) of the
+    PC-98 POWER DoLLS 2 CD (STARTUP.EXE looks for its \\KOGADO\\PD2), a data track first"""
+    lines = [int(x) for x in cfg.split(b'\x1a')[0].split()]
+    return {str(n): lines[n] + 1 for n in range(1, len(lines))}
+
+
+WIN_TUNES, WIN_LOOPS = 0x51EA1C, 0x51E94C      # pd2_3.exe: tune n's file name, its loop's start (+ 4n)
+
+
+def export_windows(source, root):
+    """adv/audio/win_NN.ogg: the 11 tunes of Advanced's Windows edition (BGM\\SoundNNN.wav), from its
+    CD image or a folder with pd2_3.exe and BGM. {tune: {file, seconds, loop, waves}}: the program
+    (0x40AC00) plays tune n's file and DSPlayer.dll goes back to a byte of its sound at the end"""
+    import io
+    import os
+    import wave
+    from concurrent.futures import ThreadPoolExecutor
+    import pd2_import
+    if os.path.isdir(source):
+        there = {}
+        for d, _, names in os.walk(source):
+            for n in names:
+                there.setdefault(n.upper(), os.path.join(d, n))
+
+        def read(name):
+            with open(there[name], 'rb') as f:
+                return f.read()
+    else:
+        iso = pd2_import.data_track(pd2_import.find_image(source))
+        there = {p.split('/')[-1]: v for p, v in pd2_import.iso_files(iso).items()}
+
+        def read(name):
+            return iso[there[name][0]:sum(there[name])]
+    if 'PD2_3.EXE' not in there:
+        raise SystemExit("no pd2_3.exe in %s: not Advanced's Windows edition" % source)
+    exe = read('PD2_3.EXE')
+    if hashlib.sha256(exe).hexdigest() not in pd2_import.KNOWN['adv_windows']:
+        raise SystemExit('unknown pd2_3.exe: only the version in versions.json is supported')
+    os.makedirs(root, exist_ok=True)
+
+    def u32(va):
+        return struct.unpack('<I', pd2_import.exe_va(exe, va, 4))[0]
+
+    def tune(n):
+        loop = u32(WIN_LOOPS + 4 * n)
+        with wave.open(io.BytesIO(read(pd2_import._exe_str(exe, u32(WIN_TUNES + 4 * n)).upper()))) as w:
+            ch, rate, frame = w.getnchannels(), w.getframerate(), w.getnchannels() * w.getsampwidth()
+            pcm = w.readframes(w.getnframes())
+        return str(n), {'file': pd2_import._write_pcm(os.path.join(root, 'win_%02d' % n), pcm, rate, ch),
+                        'seconds': len(pcm) / frame / rate, 'loop': loop / frame / rate, 'waves': True}
+    with ThreadPoolExecutor(4) as ex:
+        tunes = dict(ex.map(tune, range(1, 12)))
+    print("  music: %d tunes of the Windows edition" % len(tunes))
+    return tunes
+
+
 FADE = 127                      # ticks: speed 2, 80h to 0 by 2 every other tick
 
 
-def export(banks, out, fluidsynth, soundfont):
+def export(banks, out, fluidsynth, soundfont, windows=None):
     """adv/audio: the tunes and the sound effects rendered (<name>.ogg), and music.json:
     tunes {n: {file, seconds, loop: where it goes back to, fade: seconds, se: [a file each]}}
-    (the MIDI ones), fm (adv_fm.export's)"""
+    (the MIDI ones), fm (adv_fm.export's), cd {n: the CD's track}, win (export_windows', kept
+    from an earlier import when windows is not given)"""
     import json
     import os
     import adv_fm
     import pd2_import
     root = os.path.join(out, 'adv', 'audio')
     os.makedirs(root, exist_ok=True)
-    out = {'soundfont': '', 'tunes': {}, 'fm': adv_fm.export(banks, root)}
+    win, meta = {}, os.path.join(root, 'music.json')
+    if windows:
+        win = export_windows(windows, root)
+    elif os.path.exists(meta):
+        with open(meta, encoding='utf-8') as f:
+            win = json.load(f).get('win', {})
+    out = {'soundfont': '', 'tunes': {}, 'fm': adv_fm.export(banks, root), 'cd': cd_tracks(banks['CDDA.CFG']), 'win': win}
     fs, sf = pd2_import.find_fluidsynth(fluidsynth), soundfont or pd2_import.default_soundfont()
     if fs and sf:
         out['soundfont'], out['tunes'] = os.path.basename(sf), _export_midi(banks, root, fs, sf)
     else:
         print('  music: MIDI not rendered (no %s)' % ('FluidSynth' if not fs else 'SoundFont'))
-    with open(os.path.join(root, 'music.json'), 'w', encoding='utf-8') as f:
+    with open(meta, 'w', encoding='utf-8') as f:
         json.dump(out, f, indent=1)
 
 

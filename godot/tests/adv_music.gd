@@ -63,6 +63,7 @@ func _init() -> void:
 	await create_timer(float(tunes["3"].fade) + 0.2).timeout
 	ga.music_stop()
 	await _fm(p)
+	await _recorded(p)
 	# the title's list and back
 	load("res://ui/title_view.gd").logos_done = true
 	var boot = load("res://ui/boot.tscn").instantiate()
@@ -101,7 +102,7 @@ func _fm(p: AudioStreamPlayer) -> void:
 			var s: AudioStream = ga._stream(str(f), ga.ADV_DIR)
 			whole = whole and s != null and absf(s.get_length() - float(e.seconds)) < 0.05
 	check("FM: the 11 tunes, their streams, their 5 sounds", whole)
-	check("both drivers' tunes", ga.adv_sources() == ["midi", "fm"], ga.adv_sources())
+	check("the four versions", ga.adv_sources() == ["midi", "fm", "cd", "win"], ga.adv_sources())
 	ga.adv_music(6)
 	ga.set_adv_source("fm")
 	check("FM chosen: its streams", p.stream is AudioStreamSynchronized)
@@ -137,6 +138,9 @@ func _fm(p: AudioStreamPlayer) -> void:
 	ga.adv_fade()
 	await create_timer(99 * float(fm["1"].tick) + 0.1).timeout
 	var kept: Dictionary = ga.adv.tunes
+	var rec: Array = [ga.adv.cd, ga.adv.win]
+	ga.adv.cd = {}
+	ga.adv.win = {}
 	ga.adv.tunes = {}
 	ga.adv_source = "midi"
 	check("only FM imported: it plays", ga._adv_tune(1).has("files") and ga.adv_sources() == ["fm"])
@@ -145,8 +149,60 @@ func _fm(p: AudioStreamPlayer) -> void:
 	ga.adv_source = "fm"
 	check("only MIDI imported: it plays", ga._adv_tune(1).has("file") and ga.adv_sources() == ["midi"])
 	ga.adv.fm = fm
+	ga.adv.cd = rec[0]
+	ga.adv.win = rec[1]
 	ga.adv_source = "midi"
 	check("MIDI again", not ga._adv_tune(1).has("files"))
+
+
+func _recorded(p: AudioStreamPlayer) -> void:
+	## the recordings: the PC-98 CD driver's (tools/verify_pc98_cd.py) and the Windows edition's
+	var win: Dictionary = ga.adv.win
+	var whole := win.size() == 11
+	for n in win:
+		var e: Dictionary = win[n]
+		var s: AudioStream = ga._stream(str(e.file), ga.ADV_DIR)
+		whole = whole and s != null and absf(s.get_length() - float(e.seconds)) < 0.05 and float(e.loop) < float(e.seconds)
+	check("Windows: the 11 tunes", whole)
+	ga.adv_music(5)
+	await frames(2)
+	ga.set_adv_source("cd")
+	check("CD chosen: tune 5 is track 6, from its start", p.playing and p.stream == ga._stream("cd/track06.ogg") and p.stream.loop and p.stream.loop_offset == 0.0)
+	var tracks := []
+	for n in range(1, 12):
+		ga.adv_music(n)
+		tracks.append(range(2, 14).filter(func(t): return p.playing and p.stream == ga._stream("cd/track%02d.ogg" % t)))
+	check("each tune's track, at once", tracks == [[2], [3], [4], [8], [6], [5], [7], [6], [11], [9], [10]], tracks)
+	ga._wave.stream = null
+	ga.adv_se(1)
+	check("the CD: no sound effect", ga._wave.stream == null)
+	ga.adv_fade()
+	check("the CD stops at once", not p.playing and ga._adv_out == null)
+	ga.adv_music(9)
+	ga.set_adv_source("win")
+	check("Windows chosen: tune 9, its loop", p.playing and p.stream == ga._stream("win_09.ogg", ga.ADV_DIR) and p.stream.loop \
+			and absf(p.stream.loop_offset - 3079112 / 176400.0) < 0.001, p.stream.loop_offset)
+	ga.adv_se(3)
+	check("its sound 3: PD2_SE4", ga._wave.stream != null and ga._wave.stream == ga._stream("se/pd2_se4.wav"))
+	ga.adv_music(11)
+	check("Windows: the next at once", p.playing and ga._adv_out == null and p.stream == ga._stream("win_11.ogg", ga.ADV_DIR) and p.stream.loop_offset == 0.0)
+	await create_timer(0.2).timeout
+	var at := p.get_playback_position()
+	ga.adv_music(11)
+	check("the same tune goes on", p.playing and at > 0.0 and p.get_playback_position() >= at)
+	p.seek(float(win["11"].seconds) - 0.1)
+	await create_timer(0.5).timeout
+	check("the end goes back to the loop's start", p.playing and p.get_playback_position() < 1.0, p.get_playback_position())
+	var cd: Dictionary = ga.meta.cd
+	ga.meta.cd = {}
+	ga.adv_source = "cd"
+	check("no CD imported: MIDI", ga._adv_tune(1).has("fade") and ga.adv_sources() == ["midi", "fm", "win"])
+	ga.meta.cd = cd
+	ga.set_adv_source("win")
+	ga.set_adv_source("midi")
+	check("back to MIDI", p.stream == ga._stream("adpd_60m.ogg", ga.ADV_DIR))
+	ga.adv_fade()
+	await create_timer(float(ga.adv.tunes["11"].fade) + 0.2).timeout
 
 
 func _mission(gd, part: int, m: int) -> void:
