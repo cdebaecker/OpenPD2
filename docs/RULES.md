@@ -3688,6 +3688,7 @@ guard). Every division by zero takes **a zero divisor as 1**:
 | D4 | AP per turn (0x450690) | round capacity 0 | U | taken as 1 |
 | D5 | the hand‑over AP (0x4507C0) | an emptied pocket reads ammo −1, capacity 0 | N | taken as 1 |
 | D6 | melee damage (0x424290) | the defender's melee value 0 (machines 29–31 in DASH, 30 in PD2, all in mission data; a PLD loaded down to 0) | N | taken as 1 |
+| D7 | mission 13's theft (0x4B22B0) | groups 21 / 22 are copied to two locals while the radar flashes; a member lost leaves a hole, the copy packs the rest and never writes the slots past them: stack leftovers become members of groups 17 / 18, and the units they name are taken off the map | R (every game: the theft comes once a group is under seven) | empty slots |
 | H1 | the new campaign (0x421B90) | too few ground pilots to draw: it draws forever; an empty list divides by 0 | U | the rest are drafted / drafting ends |
 | H3 | reinforcements (0x44F2E0) | a member that stays in its slot (destroyed but not dropped): the slot runs forever | U | next slot |
 | H4 | transport control (0x44BAC0) | AP left and nowhere to go: it loops | R | the move ends |
@@ -3707,8 +3708,8 @@ hooks, a sensor without a round); crew numbers whose group (+5) is 64–254 (sor
 debrief, title, mission 10's init); records and windows the shipped files never produce
 (a short SCN_MIS read, mission 0, the plan's list answers, the equipment list, the
 pocket picker's state 3); `occupant_at` / `target_mark_at` / 0x46ECB0 / `height_at` / a
-mine outside the layer (units at (−1, −1) or y off the layer); mission 13's stack copies
-and rescue crews, mission 8's landing table by a +0x1F outside 0–2, mission 7's opening
+mine outside the layer (units at (−1, −1) or y off the layer); mission 13's rescue
+crews, mission 8's landing table by a +0x1F outside 0–2, mission 7's opening
 without groups 0 / 2 / 4, mission 1's speech past its landing table, mission 21's
 explosive entry −1 (its count never exceeds the free entries), the title's unset locals
 and DASH's new‑campaign draw (the list of crews 2–21 always gives 11 ground pilots).

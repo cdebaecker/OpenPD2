@@ -9497,6 +9497,12 @@ static func m13_escape(w: Pd2World, rng: Pd2Random, hooks: Hooks, st: Dictionary
 	var s22 := m13_group_get(w, 0x16)
 	m13_group_copy(tA, s21)
 	m13_group_copy(tB, s22)
+	for t in [[tA, 0x15], [tB, 0x16]]:                # (a member lost leaves a hole: the copy packs
+		if null in t[0].slice(6, 22):                  # the rest and never writes the slots past them)
+			if w.safe_hit("D7", "mission 13 escape: group %d has holes, the copy's last slots are never written (the game reads its stack): empty" % t[1]):
+				for i in range(6, 22):
+					if t[0][i] == null:
+						t[0][i] = 0xFF
 	m13_group_put(w, 0x15, s21)
 	m13_group_put(w, 0x16, s22)
 	for it in 10:

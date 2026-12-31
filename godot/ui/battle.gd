@@ -5063,6 +5063,23 @@ func _auto_upgrade(dry: Pd2World, k: int) -> Array:
 		_auto_slot(dry, k, s, pick)
 		if Flight.s8(dry.mem8(base + 0xF + 2 * s)) == int(pick[0]):
 			acts.append(["equip", "slot", k, s, pick])
+	if dry.campaign != 0 and script_no == 5:
+		# (PD2 5 counts the helicopters too: its last slot a doll can fire (0-3) given the
+		# strongest launcher against aircraft in stock (+5 accuracy, +6 and the round's +2))
+		var air := func(e: Array) -> int:
+			var lb := Equipment.LAUNS + 17 * int(e[0])
+			return dry.mem8(lb + 5) * (dry.mem8(lb + 6) + dry.mem8(Equipment.AMMOS + 12 * int(e[1]) + 2))
+		var aa: Array = []
+		var at := -1
+		for s in [3, 2, 1, 0]:
+			for e in Equipment.slot_list(dry, k, s):
+				if dry.mem8(Equipment.STOCK_LAUN + int(e[0])) > 0 and dry.mem8(Equipment.STOCK_AMMO + int(e[1])) > 0 \
+						and air.call(e) > (0 if aa.is_empty() else air.call(aa)):
+					aa = e
+					at = s
+		if at != -1:
+			_auto_slot(dry, k, at, aa)
+			acts.append(["equip", "slot", k, at, aa])
 	var mags := []
 	for s in 6:
 		var l := dry.mem8(base + 0xF + 2 * s)
@@ -5070,6 +5087,11 @@ func _auto_upgrade(dry: Pd2World, k: int) -> Array:
 			mags.append(l)
 	if mags.is_empty():
 		return acts
+	if dry.campaign != 0 and script_no == 5:
+		# (every spare magazine against aircraft: the ground units can be met in melee)
+		var up := mags.filter(func(l): return dry.mem8(Equipment.LAUNS + 17 * Flight.s8(l) + 5) > 0)
+		if not up.is_empty():
+			mags = up
 	for p in dry.mem8(Equipment.MACHS + 31 * best + 0x17):
 		var l: int = mags[p % mags.size()]
 		var a := -1
@@ -5264,6 +5286,10 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool, full :
 			var want := 10 if 7 in kinds else (3 if 1 in kinds else (1 if 4 in kinds else 0))
 			if arm4 and formed == 1:
 				want = maxi(want, 4)
+			if want and dry.campaign == 0 and script_no == 17:
+				want = 6                        # (three sites, a spare each)
+			if want and dry.campaign != 0 and script_no == 2:
+				want = 8                        # (two bridges, three charges each)
 			if want:
 				var left := 0
 				for i in Flight.gb(dry, g, 5):
@@ -12311,16 +12337,20 @@ func talk_print(h: int, t: String) -> void:
 
 func talk_close(h: int) -> void:
 	## 0x48C2B0: talk window h closed (-2: all); the escape's data window with them
+	for i in (range(5) if h == -2 else [h]):
+		if i >= 0 and i < 5:
+			talk_used[i] = false
 	if OS.get_thread_caller_id() != OS.get_main_thread_id():
-		for i in (range(5) if h == -2 else [h]):
-			if i >= 0 and i < 5:
-				talk_used[i] = false
-		call_deferred("talk_close", h)
+		call_deferred("_talk_free", h)
 		return
+	_talk_free(h)
+
+
+func _talk_free(h: int) -> void:
+	## (the windows only: by now the script may have given the slot to its next speaker)
 	for i in (range(5) if h == -2 else [h]):
 		if i < 0 or i >= 5:
 			continue
-		talk_used[i] = false
 		if _talk_holds[i] != null and is_instance_valid(_talk_holds[i]):
 			_talk_holds[i].queue_free()
 		_talk_holds[i] = null
