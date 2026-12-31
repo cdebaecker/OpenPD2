@@ -25,7 +25,9 @@ extends SceneTree
 ## and the campaign goes on with the failure: PD2 to its next step, DASH as its table says);
 ## AUTOPLAY_PLAN "g:type:time:site;..." (the plan's groups set directly when the plan
 ## screen shows: harness, logged; PLAN_DEFAULT otherwise); AUTOPLAY_D15_GATES "1,0" (DASH
-## 15's gates opened before the call).
+## 15's gates opened before the call); AUTOPLAY_FAST=1 (the system menu's アニメ off: no shot
+## animations); AUTOPLAY_SEED=n (the RNG's seed at each battle's start).
+## It also runs without a screen (--headless --fixed-fps 60: no screenshots, much faster).
 
 var OUT := OS.get_environment("AUTOPLAY_OUT") if OS.get_environment("AUTOPLAY_OUT") != "" else "user://autoplay"
 var MAX_TURNS := 12
@@ -144,6 +146,8 @@ func say(t: String) -> void:
 
 func shot(tag: String) -> void:
 	await process_frame
+	if DisplayServer.get_name() == "headless":
+		return                                  # (no picture without a screen)
 	var img := root.get_texture().get_image()
 	shots += 1
 	var p := "%s/%04d_%s.png" % [OUT, shots, tag]
@@ -490,6 +494,8 @@ func step() -> bool:
 		say("  TOUGH: the player's side takes no damage (Pd2World.tough, tests only)")
 	if b0 != null and b0.w != null and b0.get_instance_id() != choices_battle and int(b0.script_no) > 0:
 		choices_battle = b0.get_instance_id()
+		if OS.get_environment("AUTOPLAY_FAST") != "":
+			b0.options = b0.options | 0x10
 		say("  options: fix bugs %s, rules '%s' (Advanced's %s)" % [b0.w.fix_bugs, b0.w.rules, b0.w.adv])
 	if b0 != null and b0.mission_over and b0.get_instance_id() != ended_battle:
 		ended_battle = b0.get_instance_id()
@@ -497,6 +503,8 @@ func step() -> bool:
 			load("res://core/debrief.gd").campaign_mode(b0.w) if b0.w != null else -1])
 	if b0 != null and b0._fade_blocker != null and is_instance_valid(b0._fade_blocker) and b0._fade_blocker.visible:
 		return false                                   # (a fade: no input reaches anything)
+	if await skip_melee():
+		return true
 	var rvp = radar_view()
 	if rvp != null and str(rvp.pick) != "":
 		# the flight window asks for orders (ask_radar): the area map's close button (region
@@ -597,6 +605,9 @@ func step() -> bool:
 			await click_region(tv, tv.regions[0])          # START
 			await frames(10)
 			return true
+		if started:
+			await frames(10)                               # (between its lists: a click would
+			return true                                    # land on a row of the next one)
 		await click_centre(tv)                             # (the logos, the opening)
 		await frames(10)
 		return true
@@ -852,10 +863,26 @@ func battle_ready(b) -> bool:
 	return false
 
 
+func skip_melee() -> bool:
+	## the melee window's timed waits, ended by a click on it as a player would (they count
+	## the clock's time, this driver frames: --fixed-fps runs them much faster)
+	var b = battle()
+	if b == null or b.melee_win == null or not is_instance_valid(b.melee_win) or not b.melee_win.is_visible_in_tree() or b.melee_skip:
+		return false
+	await click_centre(b.melee_win)
+	return true
+
+
 func until(cond: Callable, max_frames := 600) -> bool:
-	for i in max_frames:
+	# (and at least a quarter of those frames' time at 60 a second: the workers' own waits
+	# count the clock, and --fixed-fps runs the frames faster)
+	var t0 := Time.get_ticks_msec()
+	var i := 0
+	while i < max_frames or Time.get_ticks_msec() - t0 < max_frames * 4:
+		i += 1
 		if cond.call():
 			return true
+		await skip_melee()
 		# (a line or a note waiting for its click meanwhile)
 		for gw in windows():
 			if gw._waiting:
@@ -920,18 +947,47 @@ func spotted_enemies(b) -> Array:
 	return out
 
 
+func hunted(b, o: int) -> bool:
+	## a computer unit whose loss the mission counts (RULES.md 5.8): the others are fired at
+	## when seen, never walked to
+	var p: Vector2i = b.w.pos(o)
+	match int(b.script_no):
+		5:
+			return p.y >= 15 and p.y <= 51     # (rows 15-51 cleared: 0x80)
+		8:
+			return o >= 40 and o < 46
+	return true
+
+
+var prey_turn := -1
+var prey_of := {}                      # computer unit: the doll that went for it this turn
+
 func nearest_enemy(b, u: int, skip: Array = []) -> Vector2i:
+	## the nearest the mission counts: on the ground by the way's cost (one no way leads to
+	## last); when few are left, one no other doll went for this turn
 	var w = b.w
 	var p: Vector2i = w.pos(u)
+	var way: PackedInt32Array = path_field(b, u, p) if w.unit_class(u) == 0 else PackedInt32Array()
 	var best := Vector2i(-1, -1)
-	var bd := 1 << 30
+	var pick := -1
+	var bd := 1 << 40
+	if prey_turn != turns:
+		prey_turn = turns
+		prey_of = {}
 	for o in 254:
-		if w.active(o) and w.sb(o, 0x36) >= 3 and not o in skip:
+		if w.active(o) and w.sb(o, 0x36) >= 3 and not o in skip and w.sb(o, 9) > 0 and hunted(b, o):
 			var q: Vector2i = w.pos(o)
-			var d: int = w.hexdist(p.x, p.y, q.x, q.y)
+			var d: int = 5 * w.hexdist(p.x, p.y, q.x, q.y)
+			if not way.is_empty():
+				d = way[q.x + 72 * q.y] if way[q.x + 72 * q.y] < (1 << 29) else (1 << 29) + d
+			if prey_of.has(o) and prey_of[o] != u:
+				d += 60
 			if d < bd:
 				bd = d
 				best = q
+				pick = o
+	if pick != -1:
+		prey_of[pick] = u
 	return best
 
 
@@ -964,6 +1020,7 @@ func forced_mission(b) -> bool:
 func forced_end(code: int, b) -> int:
 	## (the battle's end_code_hook) a forced mission's failure (0x82), also one before any
 	## player phase (its transports shot down, a sortie with no rescue unit), cleared: 0x80
+	say("END %s %d: 0x%X at turn %d" % [b.campaign, b.script_no, code, b.w.mission_turn])
 	if code != 0x82 or not forced_mission(b) or OS.get_environment("AUTOPLAY_KEEP_LOSSES") != "":
 		return code
 	forced += 1
@@ -1014,6 +1071,10 @@ func player_phase(b) -> void:
 		d11_status(b)
 	elif b.campaign == "dash":
 		dash_status(b)
+	else:
+		var prey := range(40, 254).filter(func(o): return b.w.active(o) and b.w.is_enemy(o) and b.w.sb(o, 9) > 0 and hunted(b, o))
+		say("  status: dolls %s; %d enemies to hunt: %s" % [" ".join(own_units(b).map(func(u): return "%d(%d,%d)" % [u, b.w.pos(u).x, b.w.pos(u).y])),
+			prey.size(), " ".join(prey.slice(0, 12).map(func(o): return "%d(%d,%d)c%d" % [o, b.w.pos(o).x, b.w.pos(o).y, b.w.unit_class(o)]))])
 	var plan := obj_plan(b)
 	if not force and (plan.withdraw or turns > MAX_TURNS):
 		say("  %s: 撤退 (the withdraw)" % ("the objective is done" if plan.withdraw else "%d turns played" % (turns - 1)))
@@ -1246,12 +1307,22 @@ var shot_why := {}               # best_shot's refusals (logged)
 
 func best_shot(b, u: int, targets: Array) -> Array:
 	## [slot, target, value] of the best shot from where the doll stands, or [-1, -1, 0]
-	var w = b.w
-	var mode: int = b.FIRE_MODES["fire"]
-	var ok: Array = Action.weapon_choices(w, u, mode, 0)
-	var best := [-1, -1, 0.0]
+	var air := targets.filter(func(o): return b.w.unit_class(o) >= 2)
 	shot_why = {}
-	var back := return_fire(b, u)
+	var best := _best_shot(b, u, targets, "fire")
+	if not air.is_empty():
+		var up := _best_shot(b, u, air, "aa")
+		if up[2] > best[2]:
+			best = up
+	return best
+
+
+func _best_shot(b, u: int, targets: Array, how: String) -> Array:
+	var w = b.w
+	var mode: int = b.FIRE_MODES[how]
+	var ok: Array = Action.weapon_choices(w, u, mode, 0)
+	var best := [-1, -1, 0.0, how]
+	var back := 0.0 if TOUGH else return_fire(b, u)
 	for k in ok:
 		var slot := int(k)
 		if slot >= 4 or Move.fire_ap(w, u, slot, mode) > w.sb(u, 0xE):
@@ -1267,7 +1338,7 @@ func best_shot(b, u: int, targets: Array) -> Array:
 				continue
 			# (an area weapon (launcher +9 & 7, Action.player_fire) hits every unit in its
 			# blast, the shooter too: none of the squad in it; each other enemy in it adds)
-			var r: int = w.launcher(w.launcher_id(u, slot), 9) & 7
+			var r: int = 0 if how == "aa" else w.launcher(w.launcher_id(u, slot), 9) & 7
 			var v := shot_value(w, u, slot, o, mode)
 			var own_hit := false
 			if r > 0:
@@ -1297,7 +1368,7 @@ func best_shot(b, u: int, targets: Array) -> Array:
 			# (per AP: the shots the doll can afford)
 			v *= mini(4, w.sb(u, 0xE) / ap)
 			if v > best[2]:
-				best = [slot, o, v]
+				best = [slot, o, v, how]
 	return best
 
 
@@ -1374,6 +1445,67 @@ func doll_spread(b, u: int, h: Vector2i) -> int:
 	return 0 if nd == 99 else maxi(0, nd - 4)
 
 
+func shot_from(b, u: int, h: Vector2i, ap: int, foes: Array) -> float:
+	## best_shot's value with the doll on h and ap left: the real sight lines and ranges
+	## (its place and AP set for the look, then put back; the player's phase, nothing else runs)
+	var w = b.w
+	var keep := [w.ub(u, 9), w.ub(u, 10), w.ub(u, 0xE)]
+	w.setb(u, 9, h.x)
+	w.setb(u, 10, h.y)
+	w.setb(u, 0xE, ap)
+	var v: float = best_shot(b, u, foes)[2]
+	w.setb(u, 9, keep[0])
+	w.setb(u, 10, keep[1])
+	w.setb(u, 0xE, keep[2])
+	return v
+
+
+func pick_tough(b, u: int, foes: Array, goal: Vector2i) -> Vector2i:
+	## AUTOPLAY_TOUGH's hex: nothing hurts the doll, so the one with the best real shot, the
+	## way to the goal as the second thought; no shot anywhere: the way alone
+	var w = b.w
+	var at: Vector2i = w.pos(u)
+	if b.mm == null:
+		return at
+	var ap: int = w.sb(u, 0xE)
+	var way: PackedInt32Array = path_field(b, u, goal) if goal.x >= 0 and w.unit_class(u) == 0 else PackedInt32Array()
+	var go := func(h: Vector2i, cost: int) -> float:
+		var v := -0.05 * cost
+		if goal.x < 0:
+			return v
+		if not way.is_empty() and way[h.x + 72 * h.y] < (1 << 29):
+			return v - 0.7 * way[h.x + 72 * h.y]
+		return v - 2.0 * w.hexdist(h.x, h.y, goal.x, goal.y)
+	var near := []                          # [rough score, hex, cost]
+	var best := at
+	var bs: float = go.call(at, 0)
+	for d in [at] + Array(b.move_dests):
+		var h: Vector2i = d
+		var c: int = 0 if h == at else b.mm.cell(h.x, h.y)
+		if c < 0 or c == 0xFF:
+			continue
+		var g: float = go.call(h, c)
+		if g > bs + 0.01:
+			bs = g
+			best = h
+		var r := reach_value(b, u, h, ap - c, foes)
+		if r > 0.0 or foes.any(func(o): return w.unit_class(o) >= 2):
+			near.append([60.0 * r + g, h, c])
+	near.sort_custom(func(a, z): return a[0] > z[0])
+	# (the hexes the nearest ground foes see, tried first: a sight line mostly goes both ways)
+	var ground := foes.filter(func(o): return w.unit_class(o) < 2)
+	ground.sort_custom(func(a, z): return w.hexdist(at.x, at.y, w.pos(a).x, w.pos(a).y) < w.hexdist(at.x, at.y, w.pos(z).x, w.pos(z).y))
+	var maps := ground.slice(0, 5).map(func(o): return Sight.search_map(w, w.pos(o).x, w.pos(o).y, 16, 1))
+	var seen := near.filter(func(e): return maps.any(func(m): return m != null and m.cell(e[1].x, e[1].y) == 1))
+	var fs := -INF
+	for e in (seen.slice(0, 8) + near.slice(0, 4)):
+		var v := shot_from(b, u, e[1], ap - e[2], foes)
+		if v > 0.0 and 60.0 * v + go.call(e[1], e[2]) > fs:
+			fs = 60.0 * v + go.call(e[1], e[2])
+			best = e[1]
+	return best
+
+
 func pick_hex(b, u: int, foes: Array, retreat: bool, goal: Vector2i) -> Vector2i:
 	## the destination with the best score among the move map's (the doll's own hex
 	## included): a shot to take from there, little threat, good cover, the squad close,
@@ -1381,6 +1513,8 @@ func pick_hex(b, u: int, foes: Array, retreat: bool, goal: Vector2i) -> Vector2i
 	var w = b.w
 	var at: Vector2i = w.pos(u)
 	var ap: int = w.sb(u, 0xE)
+	if TOUGH:
+		return pick_tough(b, u, foes, goal)
 	var score := func(h: Vector2i, cost: int) -> float:
 		var thr := threat_at(b, h, foes)
 		var cov := cover_at(w, u, h)
@@ -1408,7 +1542,7 @@ func pick_hex(b, u: int, foes: Array, retreat: bool, goal: Vector2i) -> Vector2i
 
 func conceal(b, u: int, why: String) -> bool:
 	var w = b.w
-	if w.ub(u, 0) & 0x20 or w.sb(u, 0xE) < 6:
+	if w.ub(u, 0) & 0x20 or w.sb(u, 0xE) < 6 or TOUGH:
 		return false
 	if not await open_menu(b, u):
 		return false
@@ -1475,7 +1609,12 @@ func strike_hex(b, only_units: bool) -> Vector2i:
 
 func gone(gw) -> bool:
 	## the window answered (closed): its choice blinks first
-	return await until(func(): return not is_instance_valid(gw) or not gw.is_inside_tree() or not gw.is_visible_in_tree(), 120)
+	if not is_instance_valid(gw):
+		return true
+	var id: int = gw.get_instance_id()          # (the window may be freed while this waits)
+	return await until(func():
+		var g = instance_from_id(id)
+		return g == null or not g.is_inside_tree() or not g.is_visible_in_tree(), 120)
 
 
 func call_support(b, u: int) -> bool:
@@ -1604,7 +1743,7 @@ func act(b, u: int, hold := false) -> void:
 			say("  unit %d: no shot worth taking at %d spotted (%s)" % [u, targets.size(), str(shot_why)])
 			no_shot = true
 		if bs[0] >= 0:
-			if await try_fire(b, u, [bs[1]], bs[0]):
+			if await try_fire(b, u, [bs[1]], bs[0], bs[3]):
 				return
 			await to_idle(b)
 	if not targets.is_empty() and not hold:
@@ -1636,7 +1775,7 @@ func act(b, u: int, hold := false) -> void:
 		await click(await map_point(b, h))
 		await frames(6)
 		await answer_question(b, "move")
-		await until(func(): return not b.busy, 3000)
+		await settle_action(b, u)
 		return
 	if hold:
 		# (holding: concealed (entry 9, 6 AP, 3 with the skill), which doubles its cover and
@@ -1675,16 +1814,16 @@ func marked_hex(b, u: int) -> Vector2i:
 	return best
 
 
-func try_fire(b, u: int, targets: Array, want_slot := -1) -> bool:
+func try_fire(b, u: int, targets: Array, want_slot := -1, how := "fire") -> bool:
 	if not await open_menu(b, u):
 		return false
-	await click_item(command_window(), 3)             # 射撃 (normal fire)
+	await click_item(command_window(), 5 if how == "aa" else 3)     # 射撃 (normal fire), 対空 (at aircraft)
 	await until(func(): return command_window() == null, 60)
 	# the weapon picker: its first row
-	var got := await until(func(): return b.mode == "fire" or windows().any(func(g): return g.role == "weapon"), 120)
+	var got := await until(func(): return b.mode == how or windows().any(func(g): return g.role == "weapon"), 120)
 	if not got:
 		return false
-	var ok: Array = Action.weapon_choices(b.w, u, b.FIRE_MODES["fire"], 0)
+	var ok: Array = Action.weapon_choices(b.w, u, b.FIRE_MODES[how], 0)
 	var slot := -1
 	# (a slot the game would not refuse on a target: an aircraft takes no direct fire in
 	# this mode, Action.fire_check's 0x1AA)
@@ -1696,7 +1835,7 @@ func try_fire(b, u: int, targets: Array, want_slot := -1) -> bool:
 		var fits := false
 		for o in targets:
 			var h0: Vector2i = b.w.pos(o)
-			if Action.fire_check(b.w, u, int(k), b.FIRE_MODES["fire"], h0.x, h0.y)[0] != Action.FIRE_REFUSED:
+			if Action.fire_check(b.w, u, int(k), b.FIRE_MODES[how], h0.x, h0.y)[0] != Action.FIRE_REFUSED:
 				fits = true
 				break
 		if fits:
@@ -1713,18 +1852,18 @@ func try_fire(b, u: int, targets: Array, want_slot := -1) -> bool:
 			say("  unit %d: weapon slot %d" % [u, slot])
 			await click_region(gw, gw._all_regions[slot])
 			break
-	await until(func(): return b.mode == "fire" and b.fire_map != null, 120)
+	await until(func(): return b.mode == how and b.fire_map != null, 120)
 	if b.fire_map == null:
 		return false
 	for o in targets:
 		var h: Vector2i = b.w.pos(o)
-		if b.fire_map.cell(h.x, h.y) == 1 and Action.fire_check(b.w, u, slot, b.FIRE_MODES["fire"], h.x, h.y)[0] != Action.FIRE_REFUSED:
+		if b.fire_map.cell(h.x, h.y) == 1 and Action.fire_check(b.w, u, slot, b.FIRE_MODES[how], h.x, h.y)[0] != Action.FIRE_REFUSED:
 			say("  unit %d fires at %d (%d, %d)" % [u, o, h.x, h.y])
 			await click(await map_point(b, h))
 			await frames(6)
 			# its question (0x1AD / 0x1AC): execute
 			await answer_question(b, "fire")
-			await until(func(): return not b.busy, 3000)
+			await settle_action(b, u)
 			return true
 	say("  unit %d: no spotted enemy in its target map" % u)
 	return false
@@ -1769,7 +1908,8 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 		var pd: int = field[at.x + 72 * at.y]
 		for dd in b.move_dests:
 			var hh: Vector2i = dd
-			var v: int = 0 if keep_at > 0 and w.hexdist(hh.x, hh.y, goal.x, goal.y) == keep_at else field[hh.x + 72 * hh.y]
+			# (next to it: the one with the least AP spent)
+			var v: int = b.mm.cell(hh.x, hh.y) - 1000 if keep_at > 0 and w.hexdist(hh.x, hh.y, goal.x, goal.y) == keep_at else field[hh.x + 72 * hh.y]
 			if v < pd:
 				pd = v
 				pick = hh
@@ -1779,7 +1919,7 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 			await click(await map_point(b, pick))
 			await frames(6)
 			await answer_question(b, "move")
-			await until(func(): return not b.busy, 3000)
+			await settle_action(b, u)
 			say("  unit %d now at (%d, %d), AP %d" % [u, w.pos(u).x, w.pos(u).y, w.sb(u, 0xE)])
 			return
 		if field[at.x + 72 * at.y] >= (1 << 29):
@@ -1795,6 +1935,7 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 				Pd2World.s8(w.H[gi]), w.T[gi], str(near)])
 		else:
 			say("  unit %d: no reachable hex nearer (%d, %d) this turn" % [u, goal.x, goal.y])
+			way_shut[u] = turns
 			await to_idle(b)
 			return
 	# (towards an enemy: to about three hexes from it, not into it; one not spotted, to the
@@ -1803,10 +1944,19 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 	var keep := keep_at if keep_at >= 0 else (0 if not enemy_goal else
 			(3 if spotted_enemies(b).any(func(o): return w.pos(o) == goal) else 1))
 	var best: Vector2i = w.pos(u)
-	var bd: int = absi(w.hexdist(best.x, best.y, goal.x, goal.y) - keep)
+	# (by the way's cost where the ground has one: the straight line stops at cliffs and water)
+	var way: PackedInt32Array = path_field(b, u, goal) if w.unit_class(u) == 0 else PackedInt32Array()
+	if not way.is_empty() and way[best.x + 72 * best.y] >= (1 << 29):
+		way = PackedInt32Array()
+	var left := func(h: Vector2i) -> int:
+		var hd: int = w.hexdist(h.x, h.y, goal.x, goal.y)
+		if way.is_empty() or hd <= keep:
+			return absi(hd - keep)
+		return way[h.x + 72 * h.y]
+	var bd: int = left.call(best)
 	for d in b.move_dests:
 		var h: Vector2i = d
-		var dd: int = absi(w.hexdist(h.x, h.y, goal.x, goal.y) - keep)
+		var dd: int = left.call(h)
 		if dd < bd:
 			bd = dd
 			best = h
@@ -1820,7 +1970,7 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 	await click(await map_point(b, best))
 	await frames(6)
 	await answer_question(b, "move")                  # 移動 (move)
-	await until(func(): return not b.busy, 3000)
+	await settle_action(b, u)
 	say("  unit %d now at (%d, %d), AP %d" % [u, w.pos(u).x, w.pos(u).y, w.sb(u, 0xE)])
 
 
@@ -1835,6 +1985,9 @@ func _init() -> void:
 	var start_at := args[2] if args.size() > 2 else ""      # "dash:0": that chunk's battle, no title
 	rng.seed = 1
 	await process_frame
+	load("res://ui/battle.gd").windows_headless = true
+	if OS.get_environment("AUTOPLAY_SEED") != "":
+		load("res://ui/battle.gd").test_seed = int(OS.get_environment("AUTOPLAY_SEED"))
 	DirAccess.make_dir_recursive_absolute(OUT)
 	for f in DirAccess.get_files_at(OUT):
 		if f.ends_with(".png"):
@@ -1844,6 +1997,7 @@ func _init() -> void:
 	var save_files = load("res://ui/save_files.gd")
 	save_files.DIR = OUT + "/saves"
 	save_files.ADV_DIR = OUT + "/adv"
+	save_files.all_scenarios = ROUTE.begins_with("scenario:")
 	DirAccess.make_dir_recursive_absolute(OUT + "/saves")
 	for f in DirAccess.get_files_at(OUT + "/saves"):
 		DirAccess.remove_absolute(OUT + "/saves/" + f)
@@ -2059,6 +2213,38 @@ func aboard(b) -> bool:
 	return false
 
 
+func m06_pairs(b, dolls: Array, left: Array) -> Dictionary:
+	## doll -> trailer, as many as can be inspected with this turn's AP
+	var w = b.w
+	var can := []                           # per doll: its trailers
+	for u in dolls:
+		var up: Vector2i = w.pos(u)
+		var way := path_field(b, u, up)
+		var l := []
+		for o in left:
+			var q: Vector2i = w.pos(o)
+			for d in 6:
+				var a: Vector2i = MissionScripts.hex_step(q.x, q.y, d)
+				if w.on_map(a.x, a.y) and (a == up or (w.O[a.x + 72 * a.y] == 0 and way[a.x + 72 * a.y] + 20 <= w.sb(u, 0xE))):
+					l.append(o)
+					break
+		can.append(l)
+	var best := [{}]
+	var go := func(self_: Callable, i: int, cur: Dictionary) -> void:
+		if cur.size() > best[0].size():
+			best[0] = cur.duplicate()
+		if i >= dolls.size() or cur.size() + dolls.size() - i <= best[0].size():
+			return
+		for o in can[i]:
+			if not o in cur.values():
+				cur[dolls[i]] = o
+				self_.call(self_, i + 1, cur)
+				cur.erase(dolls[i])
+		self_.call(self_, i + 1, cur)
+	go.call(go, 0, {})
+	return best[0]
+
+
 func obj_plan(b) -> Dictionary:
 	## {"tasks": [[kind, hex], ..] still to do, "withdraw": the objective done, "hold": the
 	## dolls hold their ground (they fire, they do not advance)}
@@ -2125,7 +2311,14 @@ func obj_plan(b) -> Dictionary:
 						m06_step[o] = q - m06_last[o]
 					m06_last[o] = q
 			var dolls: Array = own_units(b).filter(func(u): return w.unit_class(u) <= 1)
-			left.sort_custom(func(a, c): return w.pos(a).x < w.pos(c).x)   # (the leading ones first)
+			# (this turn's inspections: the pairing of dolls and trailers within their AP (the
+			# way next to it, then the 20) that inspects the most; the other dolls wait ahead)
+			var pairs := m06_pairs(b, dolls, left)
+			for u in pairs:
+				tasks.append(["cmd_near", w.pos(pairs[u]), u])
+			left = left.filter(func(o): return not o in pairs.values())
+			dolls = dolls.filter(func(u): return not pairs.has(u))
+			left.sort_custom(func(a, c): return w.pos(a).x > w.pos(c).x)   # (the last ones first: the way ahead is longer)
 			for i in dolls.size():
 				if left.is_empty():
 					break
@@ -2133,9 +2326,6 @@ func obj_plan(b) -> Dictionary:
 				var o: int = left[i % left.size()]
 				var q: Vector2i = w.pos(o)
 				var up: Vector2i = w.pos(u)
-				if w.hexdist(up.x, up.y, q.x, q.y) == 1:
-					tasks.append(["cmd_near", q, u])
-					continue
 				var v: Vector2i = m06_step.get(o, Vector2i(-6, 0))
 				var at := q + v
 				for n in range(1, 8):
@@ -2505,6 +2695,7 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 			say("  objective: unit %d -> %s at (%d, %d)" % [best, t[0], t[1].x, t[1].y])
 
 
+var way_shut := {}                     # unit: the turn its way was found shut
 func obj_act(b, u: int) -> bool:
 	## the unit's task: done when on its hex (next to it for cmd_near), else a move to it;
 	## false without a task
@@ -2520,6 +2711,10 @@ func obj_act(b, u: int) -> bool:
 		near_r = 1
 	var there: bool = (d == 1 if t[0] == "cmd_near" else (d <= near_r if t[0] in ["near", "intercept"] else d == 0))
 	adv_goal.erase(u)
+	if not there and way_shut.get(u, -1) == turns and not spotted_enemies(b).is_empty():
+		# (its way is shut by a unit on it: it fires at what it sees with the AP left)
+		adv_goal[u] = h
+		return false
 	if not there and t[0] == "near" and not spotted_enemies(b).is_empty():
 		# (enemies in sight: it fights its way, its combat moves scored toward the hex)
 		adv_goal[u] = h
@@ -2527,13 +2722,14 @@ func obj_act(b, u: int) -> bool:
 	if not there:
 		enemy_goal = false
 		say("  unit %d (AP %d) heads for its %s at (%d, %d)" % [u, w.sb(u, 0xE), t[0], h.x, h.y])
+		var from := p
 		await try_move(b, u, h, 1 if t[0] == "cmd_near" else (near_r if t[0] in ["near", "intercept"] else 0))
 		await to_idle(b)
 		p = w.pos(u)
 		d = w.hexdist(p.x, p.y, h.x, h.y)
 		there = (d == 1 if t[0] == "cmd_near" else (d <= near_r if t[0] in ["near", "intercept"] else d == 0))
 		if not there:
-			return true
+			return p != from or way_shut.get(u, -1) != turns
 	match t[0]:
 		"cmd", "cmd_near":
 			if int(b.script_no) in [1, 3, 7, 9, 10, 15, 16, 19, 21, 22]:
@@ -2738,6 +2934,7 @@ func settle_action(b, u: int, status_rows := -1) -> void:
 		await frames(2)
 		if b.mission_over:
 			return
+		await skip_melee()
 		var ws := windows()
 		var acted := false
 		for j in range(ws.size() - 1, -1, -1):
@@ -2804,10 +3001,17 @@ func path_field(b, u: int, goal: Vector2i) -> PackedInt32Array:
 	var w = b.w
 	var cat: int = w.umachine(u, 0) & 15
 	var mtype: int = Move.move_type(w, u)
-	var key := "%d %d %d %d %d" % [b.get_instance_id(), goal.x, goal.y, cat, mtype]
+	# (a hex a computer unit stands on costs 40 more: a way round it where there is one; kept
+	# for the turn. Without it PD2 7's squad stood 30 turns behind six tanks on a causeway)
+	var key := "%d %d %d %d %d %d" % [b.get_instance_id(), goal.x, goal.y, cat, mtype, turns]
 	if _fields.has(key):
 		return _fields[key]
 	var inf := 1 << 29
+	var held := {}
+	for o in 254:
+		if o != u and w.active(o) and w.is_enemy(o) and w.unit_class(o) <= 1:
+			var hp: Vector2i = w.pos(o)
+			held[hp.x + 72 * hp.y] = 40
 	var dist := PackedInt32Array()
 	dist.resize(72 * 72)
 	dist.fill(inf)
@@ -2830,6 +3034,7 @@ func path_field(b, u: int, goal: Vector2i) -> PackedInt32Array:
 				continue
 			if mtype == 0 and w.F[g] & 1:
 				cost *= 2
+			cost += held.get(g, 0)
 			for d in 6:
 				var a: Vector2i = MissionScripts.hex_step(n.x, n.y, d)
 				if not w.on_map(a.x, a.y):

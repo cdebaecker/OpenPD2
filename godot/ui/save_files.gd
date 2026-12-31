@@ -84,6 +84,9 @@ static func adv_rules_of(name: String) -> String:
 
 ## The world the title runs on (0x46D780): the exe's data and the memory as DASH's
 ## SAVEDATA.ORG leaves it (what the title does not load stays as it is).
+static var all_scenarios := false   # (tests/autoplay.gd: the scenario select lists every mission)
+
+
 static func title_world() -> Pd2World:
 	var tables := GameData.tables("dash")
 	var w := Pd2World.new(tables.machines, tables.launchers, tables.ammo, PackedByteArray(), 255)
@@ -95,6 +98,12 @@ static func title_world() -> Pd2World:
 	if sv.size() == 2:
 		Debrief.load_image(w, sv[1])
 	w.title_list = Title.saved_list
+	if all_scenarios and img.size() == 2:
+		var bytes: PackedByteArray = img[1].duplicate()
+		for m in range(1, 0x17):
+			bytes[Title.SCENARIO_OK + m - int(img[0])] = 1
+		w.static_mem = w.static_mem.duplicate()
+		w.static_mem[img[0]] = bytes
 	return w
 
 

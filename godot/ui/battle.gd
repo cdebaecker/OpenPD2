@@ -63,6 +63,8 @@ var auto_sortie_plan: Array = []  # tests: auto_form's ways tried and the check'
 var auto_react := false
 var react_policy := Callable()     # auto_react's answers (tests); default: strongest weapon
 var ai_thread: Thread = null
+var end_thread: Thread = null    # the withdraw's hook, the debrief
+
 var ai_running := false
 var react_sem := Semaphore.new()
 var react_answer: Variant = 1
@@ -5263,11 +5265,16 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool, full :
 			if arm4 and formed == 1:
 				want = maxi(want, 4)
 			if want:
+				var left := 0
+				for i in Flight.gb(dry, g, 5):
+					left += int(dry.cb(Flight.gb(dry, g, 6 + i), 3) == 0)
 				for i in Flight.gb(dry, g, 5):
 					var m: int = Flight.gb(dry, g, 6 + i)
 					if want <= 0 or dry.cb(m, 3) != 0:
 						continue
-					var n := mini(want, mrec.call(mach.call(m), 0x17))
+					# (shared out: two dolls with PD2 10's ten charges walked 45 turns)
+					var n := mini(ceili(float(want) / maxi(1, left)), mrec.call(mach.call(m), 0x17))
+					left -= 1
 					if n > 0:
 						_auto_arm(dry, m, n)
 						acts.append(["equip", "pockets", m, n])
@@ -9402,8 +9409,12 @@ var waiting_on := "":            # (tests: the main-thread window a worker waits
 		waiting_on = v
 		if v != "" and adv_loop_on and OS.get_thread_caller_id() != OS.get_main_thread_id():
 			adv_show()                      # (Advanced: the map under the question as it is now)
+		elif v != "" and (ai_thread != null or end_thread != null) and not ai_running and OS.get_thread_caller_id() != OS.get_main_thread_id():
+			# (the mission's start, the withdraw, the debrief: the same, their worker waits here)
+			set_deferred("view_w", w.duplicate_world())
 var dialog_msg := -1            # (tests: the message id of the script's question last asked)
-var start_seed := -1              # tests: the RNG's seed at the battle's start (-1: the clock's)
+static var test_seed := -1        # tests: start_seed of every battle made after (a campaign's)
+var start_seed := test_seed              # tests: the RNG's seed at the battle's start (-1: the clock's)
 
 
 const FIRE_MODES := {"fire": 0, "aimed": 1, "aa": 6}
@@ -9916,9 +9927,15 @@ func _step_shown(u: int) -> void:
 	view_sem.post()
 
 
+func rules_on_worker() -> bool:
+	## the rules run on a worker thread (the mission's start, a move, the computer's phase, the
+	## withdraw, the debrief): the map is drawn from view_w, never from the live world
+	return ai_running or ai_thread != null or move_thread != null or end_thread != null
+
+
 func _park_view() -> void:
 	## main thread, while the worker waits on it: the overlay's copy of the world
-	if ai_running or move_thread != null:
+	if rules_on_worker():
 		view_w = w.duplicate_world()
 		overlay.queue_redraw()
 		if info_panel and is_instance_valid(info_panel):
@@ -10122,6 +10139,8 @@ func _split_frozen(half: String) -> void:
 			sub.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	else:
 		split_live = "target"
+		if windows_headless:
+			return                              # (no picture to hold without a screen)
 		var img := get_viewport().get_texture().get_image()
 		var top := split_band.position.y if split_band else 0.0
 		var f := get_viewport().get_final_transform().x.x
@@ -10300,8 +10319,12 @@ func _process(_delta: float) -> void:
 		hooks.follow = options & 8 != 0        # (bit 3: ai_turn scrolls to each unit in an alert)
 
 
+# (tests/autoplay.gd only: a game without a screen plays its windows as one with a screen)
+static var windows_headless := false
+
+
 func _headless() -> bool:
-	return DisplayServer.get_name() == "headless"
+	return DisplayServer.get_name() == "headless" and not windows_headless
 
 
 func show_line(text: String, red := false) -> void:
@@ -12003,11 +12026,14 @@ func _withdraw() -> void:
 		# (its scenario hook's windows, e.g. DASH script 13's talks, wait for the player:
 		# the hook runs on a worker thread meanwhile)
 		busy = true
-		var th := Thread.new()
-		th.start(func(): return Debrief.scenario_command(w, script_no, rng, mission_hooks))
-		while th.is_alive():
+		view_w = w.duplicate_world()
+		end_thread = Thread.new()
+		end_thread.start(func(): return Debrief.scenario_command(w, script_no, rng, mission_hooks))
+		while end_thread.is_alive():
 			await get_tree().process_frame
-		code = th.wait_to_finish()
+		code = end_thread.wait_to_finish()
+		end_thread = null
+		view_w = null
 		busy = false
 	if code == -1:
 		say(uif("UI_NOT_PORTED_HOOK", ["0x51F038", script_no]))
@@ -12041,11 +12067,14 @@ func _end_mission(code: int, exited := false) -> void:
 		# PD2's hand-over to DASH runs the new campaign's pilot choice (0x421B90), whose
 		# windows wait for the player: the debrief runs on a worker thread meanwhile
 		dh.interactive = true
-		var th := Thread.new()
-		th.start(func(): return Debrief.debrief(w, code, rng, crt, dh))
-		while th.is_alive():
+		view_w = w.duplicate_world()
+		end_thread = Thread.new()
+		end_thread.start(func(): return Debrief.debrief(w, code, rng, crt, dh))
+		while end_thread.is_alive():
 			await get_tree().process_frame
-		debrief_result = th.wait_to_finish()
+		debrief_result = end_thread.wait_to_finish()
+		end_thread = null
+		view_w = null
 		_pick_close()
 	else:
 		debrief_result = Debrief.debrief(w, code, rng, crt, dh)
@@ -13499,6 +13528,17 @@ func _check_end() -> void:
 
 # --- drawing ---------------------------------------------------------------------
 
+func drawn_w() -> Pd2World:
+	## the world the map is drawn from (null: nothing to draw yet)
+	if adv_loop_on and busy:
+		return shown_w()                    # (Advanced's loop on its thread: its last redraw or question)
+	if rules_on_worker() and react_panel == null:
+		# the rules run on a worker thread: draw the world as it was when the worker last
+		# stopped for the display (a step, an animation's frame, a question)
+		return view_w
+	return w
+
+
 func _draw_overlay() -> void:
 	## redraw_hex's layers over the map (ui/map_pieces.gd): out of view striped, the marks
 	## (the F layer's and the engine's sets the game marks the same way: the move, fire,
@@ -13507,15 +13547,9 @@ func _draw_overlay() -> void:
 	if w == null:
 		return
 	MapPieces.use(campaign)                 # (Advanced: its own 16 colours)
-	var dw := w
-	if adv_loop_on and busy:
-		dw = shown_w()                      # (Advanced's loop on its thread: its last redraw or question)
-	elif (ai_running or move_thread != null) and react_panel == null:
-		# the rules run on a worker thread: draw the world as it was when the worker last
-		# stopped for the display (a step, an animation's frame, a question)
-		if view_w == null:
-			return
-		dw = view_w
+	var dw := drawn_w()
+	if dw == null:
+		return
 	var inv := overlay.get_viewport().get_canvas_transform().affine_inverse()
 	var vr: Rect2 = inv * Rect2(Vector2.ZERO, overlay.get_viewport().get_visible_rect().size)
 	var rects := [vr]
