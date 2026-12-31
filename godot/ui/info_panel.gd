@@ -175,11 +175,12 @@ func minimap() -> void:
 		return
 	_view_rect = []
 	var sees := w.F
+	var occ := w.O
 	for y in 72:
 		var y0 := 0xE4 + 2 * y
 		for x in 72:
 			var c := w.terrain[256 + w.layer(w.T, x, y)] & 15
-			var o := w.O[x + 72 * y] - 1 if w.O.size() > x + 72 * y else -1
+			var o := occ[x + 72 * y] - 1 if occ.size() > x + 72 * y else -1
 			if o != -1:
 				if not w.is_enemy(o):
 					c = 7

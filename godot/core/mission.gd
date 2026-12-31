@@ -69,18 +69,22 @@ static func build(tables: Dictionary, doc: Dictionary, campaign: String, save: A
 
 ## 0x483030: the occupancy layer emptied, then every active unit (0-253, in order) written.
 static func rebuild_occupancy(w: Pd2World) -> void:
-	w.O = PackedByteArray()
-	w.O.resize(72 * 72)
+	# (engine-side: filled first, then put in the world whole, as the main thread may be drawing
+	# the small map from it while a worker is here)
+	var occ := PackedByteArray()
+	occ.resize(72 * 72)
 	for u in mini(w.units.size() / 55, 254):
 		if w.active(u):
 			var p := w.pos(u)
-			w.O[p.x + 72 * p.y] = (u + 1) & 0xFF
+			occ[p.x + 72 * p.y] = (u + 1) & 0xFF
+	w.O = occ
 
 
 ## The end of the mission loader 0x482910: occupancy emptied, F layer cleared but bit 5.
 static func layers_reset(w: Pd2World) -> void:
-	w.O = PackedByteArray()
-	w.O.resize(72 * 72)
+	var occ := PackedByteArray()
+	occ.resize(72 * 72)
+	w.O = occ
 	for i in 72 * 72:
 		w.F[i] &= 0x20
 

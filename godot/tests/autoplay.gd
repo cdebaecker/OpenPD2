@@ -990,6 +990,8 @@ func nearest_enemy(b, u: int, skip: Array = []) -> Vector2i:
 				d += 60
 			if int(b.script_no) in [4, 18]:
 				d -= 2 * q.y                    # (past the south edge they count against us)
+			elif int(b.script_no) == 12:
+				d -= 2 * (q.x + q.y)            # (five past (0x3D, 0x37) lose it)
 			if d < bd:
 				bd = d
 				best = q
@@ -1045,6 +1047,19 @@ func begin_mission(b) -> bool:
 	mission_battle = b.get_instance_id()
 	obj_assign = {}
 	obj_done = {}
+	# (PD2 2's "goto" clear of its bridges sent two dolls the same way in the campaign's PD2 6)
+	obj_extra = []
+	m06_last = {}
+	m06_step = {}
+	m06_still = false
+	m06_seen_turn = -1
+	stranded = {}
+	way_shut = {}
+	adv_goal = {}
+	prey_of = {}
+	prey_turn = -1
+	reload_tried = {}
+	charge_wait = {}
 	_ranges = {}
 	mission_key = "%s %d" % [b.campaign, b.script_no]
 	turns = 0
@@ -1760,6 +1775,10 @@ func act(b, u: int, hold := false) -> void:
 		# (mission 6: the trailers (units 42-49) are to be inspected, not shot)
 		targets = targets.filter(func(o): return not spared(b, o))
 		by = targets.filter(func(o): return o >= 0x2A and o < 0x32 and w.hexdist(w.pos(u).x, w.pos(u).y, w.pos(o).x, w.pos(o).y) <= 2)
+		if m06_still and by.is_empty() and out_of_rounds(w, u):
+			# (the campaign's three dolls ran out of rounds and stood 110 turns before an escort
+			# on the bridge: what is next to it is cleared in melee)
+			by = targets.filter(func(o): return w.hexdist(w.pos(u).x, w.pos(u).y, w.pos(o).x, w.pos(o).y) == 1)
 		if m06_still and not by.is_empty():
 			targets = by                        # (an inspected one next to it: out of the way)
 	if int(b.script_no) == 13 and not w.ds8(0x50AD6E) & 1:
@@ -2097,6 +2116,7 @@ func _init() -> void:
 	save_files.ADV_DIR = OUT + "/adv"
 	save_files.all_scenarios = ROUTE.begins_with("scenario:")
 	DirAccess.make_dir_recursive_absolute(OUT + "/saves")
+	load("res://ui/battle.gd").clear_path = OUT + "/clearinf.bin"
 	for f in DirAccess.get_files_at(OUT + "/saves"):
 		DirAccess.remove_absolute(OUT + "/saves/" + f)
 	var from := OS.get_environment("AUTOPLAY_SAVES")      # (saves to start with, e.g. a rescue's)
@@ -2281,16 +2301,23 @@ func standable(w, hexes: Array) -> Vector2i:
 
 
 func edge_hex(b, u: int, col: int) -> Vector2i:
-	## the hex of column col with the cheapest way from u (a ground machine standing there)
+	## the hex of column col with the cheapest way from u (a ground machine standing there);
+	## one its terrain keeps u's machine off is no exit (DASH 15's last trailer stood 40 turns
+	## before (1, 40), which its wheels cannot enter, (1, 41) beside it open)
 	var w = b.w
 	var at: Vector2i = w.pos(u)
 	var best := Vector2i(col, clampi(at.y, 1, 70))
 	var bd := 1 << 30
+	var air: bool = w.unit_class(u) != 0
+	var way := PackedInt32Array() if air else path_field(b, u, at)
+	var row: int = Move.S_MOVE_ROWS + 16 * (w.umachine(u, 0) & 15)
 	for y in range(1, 71):
 		var h := Vector2i(col, y)
 		if not is_standable(w, h):
 			continue
 		var d: int = w.hexdist(at.x, at.y, col, y)
+		if not air:
+			d = (1 << 29) + d if w.terrain[row + w.terrain[w.T[col + 72 * y]]] == 0 else mini(way[col + 72 * y], (1 << 29) + d)
 		if d < bd:
 			bd = d
 			best = h
@@ -2407,6 +2434,7 @@ func obj_plan(b) -> Dictionary:
 				# side is gone (m06_turn): the withdraw alone gives 0x82. Four inspected: 0x83)
 				withdraw = not TOUGH or (w.ds8(0x50AD6F) & 15) < 4
 				if not withdraw:
+					m06_still = false       # (they fight their way out: two stood shut in for 80 turns)
 					for u in own_units(b):
 						tasks.append(["exit", Vector2i(70, 35), u])
 					return {"tasks": tasks, "withdraw": false, "hold": false}
@@ -2727,6 +2755,7 @@ func obj_plan(b) -> Dictionary:
 			# destroys every unit on a hex of height 0x1E, so the dolls on one move off first.
 			hold = true
 			if w.ds8(0x50AD60) & 1:
+				hold = not TOUGH        # (out of rounds, the last ones cut their way out in melee)
 				for u in own_units(b):
 					tasks.append(["exit", edge_hex(b, u, 1)])
 			else:
@@ -2794,7 +2823,9 @@ func obj_plan(b) -> Dictionary:
 			# (DASH 14: the enemy retreats once under 25 of its units are left, and six turns
 			# into the retreat it is won (RULES.md, DASH mission 3): a tough squad goes at them;
 			# holding, 31 stayed off to the 90th turn)
-			hold = not (TOUGH and int(b.script_no) == 14)
+			# (DASH 12: over 49 lost, the same retreat; the thirteen of the scenario select do it
+			# from the gate, the campaign's six let five past the last line)
+			hold = not (TOUGH and (int(b.script_no) == 14 or own_units(b).size() < 10))
 		4:   # (RULES.md, mission 4) the enemy retreats once under 50 of its units are left,
 			# and six turns into the retreat the operation succeeds: holding waits for ever
 			# (41 turns, 0x82); the dolls go at the enemy (act's moves; no hold)
@@ -2919,6 +2950,7 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 			say("  objective: unit %d -> %s at (%d, %d)" % [best, t[0], t[1].x, t[1].y])
 
 
+var charge_wait := {}                  # unit: [turn, AP] it last waited with on a bridge's charge
 var stranded := {}                     # unit: the turn it had no hex to go to
 var way_shut := {}                     # unit: the turn its way was found shut
 func obj_act(b, u: int) -> bool:
@@ -2978,6 +3010,11 @@ func obj_act(b, u: int) -> bool:
 				# when it had no AP left to step off (tm11a: Hardy lost on bridge A, the
 				# other charges with him): the AP to move 2 hexes clear on top)
 				need += 12
+				var was: Array = charge_wait.get(u, [-1, -1])
+				if was[0] < turns and was[1] == w.sb(u, 0xE):
+					need -= 12              # (its AP are full: a doll of 25 never had the 32)
+				elif was[0] != turns:
+					charge_wait[u] = [turns, w.sb(u, 0xE)]
 			if w.sb(u, 0xE) < need:
 				say("  unit %d waits on its charge at (%d, %d): %d AP, %d needed" % [u, h.x, h.y, w.sb(u, 0xE), need])
 				return TOUGH                    # (a tough one stays on it; else it fights)

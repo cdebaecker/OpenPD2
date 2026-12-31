@@ -4882,16 +4882,26 @@ func _auto_sortie_actions() -> Array:
 	ways = [[6, true, true, true, true], [1, true, true, true, true], [6, true, false, true, true],
 			[6, false, true, true, true], [3, true, true, false, true]] + ways
 	for way in ways:
-		var dry := w.duplicate_world()
-		Campaign.sortie_open(dry)
-		var plan := _auto_plan(dry, int(way[0]), bool(way[1]), bool(way[2]), way.size() > 3 and way[3], way.size() > 4 and way[4])
-		var dh := AutoSortieHooks.new()
-		dh.dw = dry
-		dh.battle = self
-		var r: Array = Campaign.sortie_check(dry, dh)
-		auto_sortie_plan.append([way, r])
-		if r[0] == "start" or way == ways[-1]:
-			return plan.acts + [["start"]]
+		auto_skip = {}
+		while true:
+			var dry := w.duplicate_world()
+			Campaign.sortie_open(dry)
+			var plan := _auto_plan(dry, int(way[0]), bool(way[1]), bool(way[2]), way.size() > 3 and way[3], way.size() > 4 and way[4])
+			var dh := AutoSortieHooks.new()
+			dh.dw = dry
+			dh.battle = self
+			var r: Array = Campaign.sortie_check(dry, dh)
+			auto_sortie_plan.append([way + ["without %s" % str(auto_skip.keys())] if auto_skip else way, r])
+			if r[0] == "start":
+				return plan.acts + [["start"]]
+			# (a group the check names is left out and the way tried again: one drop group
+			# short of a transport took the campaign's whole squad down to three dolls)
+			var bad: int = int(r[1]) if r[0] == "need" else (int(r[2]) if r[0] == "refused" and int(r[1]) in [2, 4] else -1)
+			if bad == -1 or auto_skip.has(bad):
+				if way == ways[-1]:
+					return plan.acts + [["start"]]
+				break
+			auto_skip[bad] = true
 	return [["start"]]
 
 
@@ -5159,6 +5169,9 @@ func _auto_arm(wd: Pd2World, k: int, pockets: int) -> void:
 		Equipment.screen(wd, k, hk, [["pocket", p], "close"])
 
 
+var auto_skip := {}                # (tests) the groups _auto_plan leaves empty
+
+
 func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool, full := false, upgrade := false) -> Dictionary:
 	var st := Campaign.sortie_state()
 	var log := []
@@ -5203,7 +5216,7 @@ func _auto_plan(dry: Pd2World, ground_groups: int, air: bool, arm4: bool, full :
 		return n
 	var formed := 0
 	for g in 20:
-		if not (Flight.gb(dry, g, 2) & 1):
+		if not (Flight.gb(dry, g, 2) & 1) or auto_skip.has(g):
 			continue
 		var typ := Flight.gb(dry, g, 0x21) & 0xF
 		var kinds := []
@@ -10347,6 +10360,7 @@ func _process(_delta: float) -> void:
 
 # (tests/autoplay.gd only: a game without a screen plays its windows as one with a screen)
 static var windows_headless := false
+static var clear_path := "user://clearinf.bin"      # (tests: a file of their own, not the player's)
 
 
 func _headless() -> bool:
@@ -12186,7 +12200,7 @@ class BattleDebriefHooks extends Debrief.Hooks:
 		w.records = Pd2World.new(t.machines, t.launchers, t.ammo, PackedByteArray(), 1).records
 
 	func clear_flag(i: int) -> void:
-		var path := "user://clearinf.bin"
+		var path: String = battle.clear_path
 		var buf := PackedByteArray()
 		if FileAccess.file_exists(path):
 			buf = FileAccess.get_file_as_bytes(path)
