@@ -3039,7 +3039,8 @@ func obj_act(b, u: int) -> bool:
 			return false            # (there: it fights from where it stands; kept while its gate is shut)
 		"exit":
 			say("  unit %d waits on its exit (%d, %d)" % [u, h.x, h.y])
-			return false
+			# (DASH 11: a doll on column 1 stepped off it into a melee until the turns were up)
+			return int(b.script_no) == 11 and TOUGH
 	obj_done[task_key(t)] = true
 	obj_assign.erase(u)
 	return true
