@@ -13,6 +13,7 @@ extends SceneTree
 ##    no leaves bit 13.
 ## 5. "Fix bugs" on and "Rules" on Advanced as the battle starts, then back: the continue and
 ##    the LOAD keep them.
+## 6. random()'s word (DS:0x50AD90): in the save, back with the continue and with the LOAD.
 ## The files are removed after.
 
 const SLOT := 37
@@ -67,6 +68,7 @@ func _init() -> void:
 	var w: Pd2World = b.w
 	w.F[100] |= 1                       # smoke on a hex (KEMURI keeps bit 0)
 	w.memory[5] = 0x21                  # an AI memory entry
+	b.rng.state = 0x5A3C
 	b.menu_answers_scripted = [0, SLOT, 1]    # SAVE, the slot, "overwrite?" yes
 	b._cmd_system()
 	var img := Debrief.save_image(w)
@@ -112,6 +114,8 @@ func _init() -> void:
 	print("resumed: same units %s, groups %s, smoke %s, memory %s, phase %d, over %s" % [str(rw.units == units),
 		str(rw.groups == groups), str(rw.F[100] & 1 != 0), str(rw.memory[5] == 0x21), rw.phase, str(r.mission_over)])
 	ok = ok and cont and same
+	var words := [r.rng.state]
+	r.rng.state = 0x1111
 	fixes.append_array([rw.fix_bugs, rw.adv])
 	# 3. a unit moved, then LOAD: the battle set up again from the save
 	var u := -1
@@ -135,6 +139,7 @@ func _init() -> void:
 			moved = lw.pos(u) == p and lw.units == units and lw.F[100] & 1 and not l.mission_over and lw.phase == 0
 			print("loaded in battle: unit %d back at %s: %s" % [u, str(p), str(moved)])
 			fixes.append_array([lw.fix_bugs, lw.adv])
+			words.append(l.rng.state)
 			r = l
 	ok = ok and moved
 	# 4. the options
@@ -149,6 +154,8 @@ func _init() -> void:
 	print("options: 0x%X -> 0x%X (entry 2 yes: %s, entry 5 no: %s)" % [before, ow.options, str(anim), str(kept)])
 	ok = ok and anim and kept
 	r.queue_free()
+	print("random()'s word resumed, loaded: %s" % str(words))
+	ok = ok and words == [0x5A3C, 0x5A3C]
 	print("fix bugs, Advanced rules on when started, resumed, loaded: %s" % str(fixes))
 	ok = ok and fixes == [true, true, true, true, true, true]
 	settings.fix_bugs = option

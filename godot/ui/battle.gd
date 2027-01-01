@@ -295,7 +295,9 @@ func _ready() -> void:
 		for p in doc.get("exits", []):       # its load script's exit table (0x519FE8)
 			w.exits.append(Vector2i(int(p[0]), int(p[1])))
 	w.phase = 0
-	rng = Pd2Random.new(start_seed if start_seed >= 0 else int(Time.get_ticks_usec()) & 0xFFFF)
+	# (random()'s word DS:0x50AD90 is part of the save and nothing else seeds it: the sequence
+	# goes on from the debrief, or from a battle's save; a new campaign's word is 1)
+	rng = Pd2Random.new(start_seed if start_seed >= 0 and not resume else w.ds16(0x50AD90))
 	hooks = SandboxHooks.new(w, false, rng)
 	hooks.battle = self
 	hooks.anims = options & 0x10 == 0         # set here too, not only per frame (_process): a turn
@@ -6195,7 +6197,9 @@ func _sortie_system_run(entry: int, answer: int, pick := 0x29) -> void:
 	hk.entry = entry
 	hk.answer = answer
 	hk.pick = pick
+	w.set_ds16(0x50AD90, rng.state)            # random()'s word goes into the save
 	var r: Variant = Campaign.sortie_system(w, hk)
+	rng.state = w.ds16(0x50AD90) & 0xFFFF      # (a load: the save's)
 	sortie_text = "\n".join(hk.notes.map(func(t): return mes(int(t)) if int(t) < 0x500000 else SaveFiles.exe(int(t))))
 	sortie_saving = -1
 	sortie_loading = -1
@@ -10689,6 +10693,7 @@ class MenuDriveHooks extends Title.BattleSaveHooks:
 		loaded = true
 		if not dry:
 			battle.set_choices(SaveFiles.marked(rec), SaveFiles.rules_of(rec))
+			battle.rng.state = battle.w.ds16(0x50AD90) & 0xFFFF     # the save's random() word
 			MissionScripts.run_load(battle.w)
 
 	func start_script() -> int:
@@ -10720,6 +10725,7 @@ func _menu_advance() -> void:
 		return
 	_menu_close()
 	var real := MenuDriveHooks.new(menu_answers, self, false)
+	w.set_ds16(0x50AD90, rng.state)            # random()'s word goes into the save
 	var r := Title.battle_menu(w, real)
 	for t in real.notes:                 # (0x452170: a centred red line until a click)
 		say(menu_text(t))

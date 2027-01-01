@@ -82,6 +82,9 @@ between‑mission bookkeeping. It uses the game's own generator, **`random(n)`**
   1. byte‑swaps the state into `s`;
   2. does 4 × `x = (x << 15) | (x16 >> 1)` on a 32‑bit register to extract a feedback bit;
   3. sets the new state to `rotl16(s, 1) ^ bit`.
+  Nothing seeds it: the word is part of the saved block, 1 in both SAVEDATA.ORG, and only
+  `random` itself writes it. So a mission starts from the last one's word, and a loaded
+  save (a battle's too) gives the same rolls again for the same orders.
 - **Result:** `state % n` (0 … n−1).
 - **Verification:** the Python port `rules.Random` matches the machine code on
   all 65,536 states × 2 moduli.
@@ -3264,6 +3267,10 @@ campaign's hand-over, a continued save, the scenario select or the rescue missio
   chunk is the mission, the step loses 10 past 17, and the flag is 1. Otherwise the
   result loses 10 and becomes the chunk, and the flag is 0. DS:0x50AD92 = the step. The
   result gets bit 0x80 when the save's DS:0x50663A is set (a save made in a battle).
+  For a PD2 single mission (the mode word 2) the result then goes through the scenario
+  list DS:0x523EE0 (`list[result] | result & 0x80 | 0x40`). With bit 0x80 that reads
+  0x523F61-0x523F6A, past the list: the move map's queue heads (DS:0x523F48), all 0 between
+  searches, so the battle goes on (0xC0). The port returned to the title here before.
   game_mode_loop then goes straight to the battle (0x436530, below: **the resume**).
 - **"2", the scenario select.** The list holds the missions of steps 1–22 (DS:0x50CC0D)
   whose byte at DS:0x5173C0 is set: PD2's 3, 2, 5, 7, 8, 6, 4, 9 and DASH's 12, 15, 16,

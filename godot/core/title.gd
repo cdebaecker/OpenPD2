@@ -250,6 +250,9 @@ static func _drop(w: Pd2World, hooks: Hooks, text: int) -> int:
 
 
 static func _list(w: Pd2World, i: int) -> int:
+	if i >= 0x81 and i <= 0x8A:
+		return 0                # (a PD2 single mission's battle save continued, mission | 0x80:
+								# the move map's queue heads DS:0x523F48, all 0 between searches)
 	if i < 0 or i >= 0x18:
 		w.fault = "title: the scenario list read at %d (other memory)" % i
 		return 0
