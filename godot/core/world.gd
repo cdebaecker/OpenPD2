@@ -84,6 +84,17 @@ var head := PackedByteArray()        # DS:0x506638-0x506653: the save's head (ca
 # damage from shots, items or melee (Fire.apply_hit, Item.hit, Melee), so a run reaches every
 # objective of its mission; scripted blasts and losses still apply. Never set in play)
 var tough := false
+# (tests only: AUTOPLAY_HURT. With tough, the percentage of the hits that count all the same,
+# drawn from a generator of its own: the game's random() keeps its order)
+var tough_hits := 0
+static var tough_rng := RandomNumberGenerator.new()
+
+
+func shrug_off() -> bool:
+	## (tests only) a hit on the player's side does nothing
+	return tough and (tough_hits <= 0 or tough_rng.randi_range(0, 99) >= tough_hits)
+
+
 var reg_unit := PackedByteArray()    # DS:0x50CCEA: reg_unit.dat, the armament screen's ten registers (Equipment)
 var exp0 := PackedByteArray()        # DS:0x506B34-0x506B38: record 0's experience counters
 var options := 0                     # DS:0x551D29 (u16): the battle's options (the system menu 0x4847C0)

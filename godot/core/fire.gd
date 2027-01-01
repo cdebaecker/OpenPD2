@@ -425,7 +425,7 @@ static func damage_pair(w: Pd2World, rng: Pd2Random, t: int) -> void:
 static func apply_hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, s: int, slot: int, easy := false, pc98 := false) -> String:
 	pc98 = pc98 or w.pc98
 	var cls := w.unit_class(t)
-	if w.tough and not w.is_enemy(t):
+	if w.tough and not w.is_enemy(t) and w.shrug_off():
 		return "damaged"        # (tests only: Pd2World.tough; no damage, no part roll)
 	if w.ub(t, 0xD) <= dmg:
 		w.setb(t, 0xD, 0)

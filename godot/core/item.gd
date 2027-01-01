@@ -136,7 +136,7 @@ static func _w16(pc98: bool, v: int) -> int:
 ## 0x4EDEB0: an item's hit on t (one part-damage roll); 1 when t is the thrower and dies.
 ## PC-98 (TACTICS3 ovseg 9 0x352): the same; Action.destroy goes to destroy_pc98.
 static func hit(w: Pd2World, rng: Pd2Random, t: int, dmg: int, u: int) -> int:
-	if w.tough and not w.is_enemy(t):
+	if w.tough and not w.is_enemy(t) and w.shrug_off():
 		dmg = 0                     # (tests only: Pd2World.tough)
 	if dmg < w.ub(t, 0xD):
 		w.setb(t, 0xD, w.ub(t, 0xD) - dmg)

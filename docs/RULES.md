@@ -2282,7 +2282,9 @@ test pilot's X4S, 0x2E its carrier; the counters are bits 1-5 of the flag bytes.
   the route window, the radar's point), group 4 put down around the speaker or 0x2F
   (0x4B74B0: the template unit, random hexes of a 3-ring spiral, the rescue crews at the
   points), the two crews' talk (0x168..0x16E), DS:0x50AD7C bit 0.
-- **Stage 1:** a player unit in the corner (x + y < 6) may be evacuated (0x133); the end
+- **Stage 1:** a player unit in the corner (x + y < 6) may be evacuated (0x133, with the
+  pilot's family name before the given one, 0x4B2411; the other missions' questions give the
+  given name first); the end
   check (0x4B6F40: nobody of the player's left on the map gives 0x83 / 0x82 / 0x80 by the
   escape and unit 0x2F, with 0x16F / 0x132 / 0x131 / 0x12F); time up 0x12E; 0x2F hurt
   0x12D once. Unit 0x2F gone ends the stage. After the escape, 0x2F in the corner leaves

@@ -10360,6 +10360,7 @@ func _process(_delta: float) -> void:
 
 # (tests/autoplay.gd only: a game without a screen plays its windows as one with a screen)
 static var windows_headless := false
+static var debrief_trace_path := ""      # (tests: each debrief's state before and after, a JSON line; verify_debrief_games)
 static var clear_path := "user://clearinf.bin"      # (tests: a file of their own, not the player's)
 
 
@@ -12103,6 +12104,7 @@ func _end_mission(code: int, exited := false) -> void:
 	var dh := BattleDebriefHooks.new()
 	dh.battle = self
 	var crt := Campaign.CrtRand.new(int(Time.get_unix_time_from_system()))
+	var traced := {"before": _debrief_state(code, crt)} if debrief_trace_path != "" else {}
 	if _pick_interactive():
 		# PD2's hand-over to DASH runs the new campaign's pilot choice (0x421B90), whose
 		# windows wait for the player: the debrief runs on a worker thread meanwhile
@@ -12118,11 +12120,25 @@ func _end_mission(code: int, exited := false) -> void:
 		_pick_close()
 	else:
 		debrief_result = Debrief.debrief(w, code, rng, crt, dh)
+	if not traced.is_empty():
+		traced["after"] = _debrief_state(debrief_result, crt)
+		traced["pick"] = dh.pick_images
+		var tf := FileAccess.open(debrief_trace_path, FileAccess.READ_WRITE if FileAccess.file_exists(debrief_trace_path) else FileAccess.WRITE)
+		tf.seek_end()
+		tf.store_line(JSON.stringify(traced))
+		tf.close()
 	_show_safe()
 	if w.fault != "":
 		say("[color=red]rules fault: %s[/color]" % w.fault)
 		w.fault = ""
 	_show_debrief(dh.lines, Debrief.next_mission(w) if debrief_result == 0x80 else [], dh.screens.slice(dh.shown))
+
+
+func _debrief_state(code: int, crt) -> Dictionary:
+	## (tests: debrief_trace_path) what the debrief reads and writes
+	return {"code": code, "camp": w.campaign, "script": w.script_no, "rng": rng.state, "crt": crt.state,
+		"stash": w.stash.map(func(x): return x.hex_encode()), "img": Debrief.save_image(w).hex_encode(),
+		"clear": FileAccess.get_file_as_bytes(clear_path).hex_encode() if FileAccess.file_exists(clear_path) else ""}
 
 
 class BattleDebriefHooks extends Debrief.Hooks:
@@ -12136,6 +12152,7 @@ class BattleDebriefHooks extends Debrief.Hooks:
 	var screens := []           # the screens the game shows (DebriefView replays them)
 	var shown := 0              # those already shown (before the hand-over's pilot choice)
 	var interactive := false    # the hand-over's pilot choice waits for the player
+	var pick_images := []       # (tests: the save before and after the pilot choice, traced)
 
 	func music(n: int) -> void:
 		screens.append(["music", n])        # (music_start, in its order among the screens)
@@ -12190,7 +12207,11 @@ class BattleDebriefHooks extends Debrief.Hooks:
 		battle.pick_camp = "pd2" if w.campaign else "dash"
 		var ph := BattlePickHooks.new()
 		ph.battle = battle
+		if battle.debrief_trace_path != "":
+			pick_images.append(Debrief.save_image(w).hex_encode())
 		var res := Campaign.new_campaign(w, crt, ph)
+		if battle.debrief_trace_path != "":
+			pick_images.append(Debrief.save_image(w).hex_encode())
 		battle.pick_camp = ""
 		battle.call_deferred("_pick_close")
 		return res

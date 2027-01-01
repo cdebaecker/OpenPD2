@@ -7457,7 +7457,8 @@ static func m21_command(w: Pd2World, rng: Pd2Random, u: int, hooks: Hooks) -> in
 		w.setb(u, 0x34, t)
 		w.setb(u, 0x33, t)
 		return -1
-	var r8 := hooks.box(0x106, [w.ucrew(u, 0)], 0)
+	var who := Pd2World.s8(w.ucrew(u, 0))           # (both names: 0x4D3C65)
+	var r8 := hooks.box(0x106, [["crew", who], ["family", who]], 0)
 	if r8 in AI_ABORT:
 		return r8
 	if r8 == 0:
@@ -8450,7 +8451,9 @@ static func m22_command(w: Pd2World, rng: Pd2Random, u: int, hooks: Hooks) -> in
 		w.setb(u, 0xE, w.ub(u, 0xE) - 0x19)
 		var b := w.ds8(0x50AD50 + 2 * i)
 		if b & 0x3E != 0x3E and not b & 1:
-			var r1 := hooks.message(0xA4, [w.mem8(0x506734 + 16 * (b >> 1 & 0x1F))])
+			# (two strings, 0x4DC03A: DS:0x50BCB5 and DS:0x50BD4D by the crew's name id)
+			var who := Pd2World.s8(w.mem8(0x506734 + 16 * (b >> 1 & 0x1F)))
+			var r1 := hooks.message(0xA4, [["crew", who], ["family", who]])
 			if r1 in AI_ABORT:
 				return r1
 			ds_or(w, 0x50AD50 + 2 * i, 1)
@@ -9733,7 +9736,9 @@ static func m13_stage1(w: Pd2World, rng: Pd2Random, hooks: Hooks, st: Dictionary
 					r0 = hooks.line(0x170)
 					if r0 in AI_ABORT:
 						return [true, r0]
-				r0 = hooks.box(0x133, [["family", Pd2World.s8(w.crew[16 * w.sb(k, 0xB)])]], 1)
+				# (the family name first here, 0x4B2411-0x4B241E, unlike the other missions)
+				var who := Pd2World.s8(w.crew[16 * w.sb(k, 0xB)])
+				r0 = hooks.box(0x133, [["family", who], ["crew", who]], 1)
 				if r0 in AI_ABORT:
 					return [true, r0]
 				if r0 == 1:

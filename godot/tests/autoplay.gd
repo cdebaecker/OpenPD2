@@ -44,6 +44,9 @@ var MAX_MISSIONS := 40
 # objectives and its scripts' end codes; winning fairly is a separate question
 # (notes/playtest.md, "The tough squad")
 var TOUGH := OS.get_environment("AUTOPLAY_TOUGH") != ""
+# AUTOPLAY_HURT=n (with AUTOPLAY_TOUGH): n% of the hits on the player's side count after all
+# (their number from AUTOPLAY_SEED): losses and wounds, yet a campaign that goes on
+var HURT := int(OS.get_environment("AUTOPLAY_HURT"))
 # AUTOPLAY_ROUTE: "scenario:<mission>" (the title's scenario select, that mission), "rescue"
 # (a campaign played until a DASH sortie has a badly hurt ground crew: saved from the sortie,
 # the operation aborted, then the title's rescue mission on that save) or ""
@@ -491,7 +494,8 @@ func step() -> bool:
 		b0.end_code_hook = forced_end.bind(b0)
 	if TOUGH and b0 != null and b0.w != null and not b0.w.tough:
 		b0.w.tough = true
-		say("  TOUGH: the player's side takes no damage (Pd2World.tough, tests only)")
+		b0.w.tough_hits = HURT
+		say("  TOUGH: %s (Pd2World.tough, tests only)" % ("%d%% of the hits on the player's side count" % HURT if HURT else "the player's side takes no damage"))
 	if b0 != null and b0.w != null and b0.get_instance_id() != choices_battle and int(b0.script_no) > 0:
 		choices_battle = b0.get_instance_id()
 		if OS.get_environment("AUTOPLAY_FAST") != "":
@@ -588,6 +592,17 @@ func step() -> bool:
 					if d < bd:
 						bd = d
 						best = h
+			if bd == 1 << 30:
+				# (every hex in reach is near a refused one (PD2 6 with 8 left, clicked at the
+				# map's centre for half an hour): on to the one farthest from the last refused,
+				# until the transport's AP are spent and it leaves)
+				var far := -1
+				for h in bh.hex_pick:
+					if h is Vector2i and not drop_bad.is_empty():
+						var q: Vector2i = drop_bad[-1]
+						if bh.w.hexdist(h.x, h.y, q.x, q.y) > far:
+							far = bh.w.hexdist(h.x, h.y, q.x, q.y)
+							best = h
 		drop_pick = best
 		say("  hex pick (%d allowed): (%d, %d)" % [bh.hex_pick.size(), best.x, best.y])
 		await click(await map_point(bh, best))
@@ -1060,6 +1075,7 @@ func begin_mission(b) -> bool:
 	prey_turn = -1
 	reload_tried = {}
 	charge_wait = {}
+	ap_top = {}
 	_ranges = {}
 	mission_key = "%s %d" % [b.campaign, b.script_no]
 	turns = 0
@@ -2105,6 +2121,7 @@ func _init() -> void:
 	load("res://ui/battle.gd").windows_headless = true
 	if OS.get_environment("AUTOPLAY_SEED") != "":
 		load("res://ui/battle.gd").test_seed = int(OS.get_environment("AUTOPLAY_SEED"))
+		load("res://core/world.gd").tough_rng.seed = int(OS.get_environment("AUTOPLAY_SEED"))
 	DirAccess.make_dir_recursive_absolute(OUT)
 	for f in DirAccess.get_files_at(OUT):
 		if f.ends_with(".png"):
@@ -2117,6 +2134,7 @@ func _init() -> void:
 	save_files.all_scenarios = ROUTE.begins_with("scenario:")
 	DirAccess.make_dir_recursive_absolute(OUT + "/saves")
 	load("res://ui/battle.gd").clear_path = OUT + "/clearinf.bin"
+	load("res://ui/battle.gd").debrief_trace_path = OS.get_environment("AUTOPLAY_DEBRIEFS")
 	for f in DirAccess.get_files_at(OUT + "/saves"):
 		DirAccess.remove_absolute(OUT + "/saves/" + f)
 	var from := OS.get_environment("AUTOPLAY_SAVES")      # (saves to start with, e.g. a rescue's)
@@ -2896,6 +2914,8 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 	## assignments kept while their task stands
 	var w = b.w
 	var live := {}
+	for u in own_units(b):
+		ap_top[u] = maxi(ap_top.get(u, 0), w.sb(u, 0xE))
 	for t in plan.tasks:
 		live[task_key(t)] = t
 	for u in obj_assign.keys():
@@ -2932,6 +2952,9 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 				continue
 			if int(b.script_no) == 15 and u in TRAILERS:
 				continue
+			if int(b.script_no) == 22 and t[0] == "cmd" and ap_top.get(u, 0) < 25:
+				continue                # (the cells' search takes 25 AP: a doll of 24 stood on
+				                        # the missing pilot's cell for 110 turns)
 			if w.unit_class(u) > 1:
 				continue                # (an aircraft: no ground command; DASH 16's unit 23)
 			var p: Vector2i = w.pos(u)
@@ -2950,6 +2973,7 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 			say("  objective: unit %d -> %s at (%d, %d)" % [best, t[0], t[1].x, t[1].y])
 
 
+var ap_top := {}                       # unit: the most AP it was seen with this mission
 var charge_wait := {}                  # unit: [turn, AP] it last waited with on a bridge's charge
 var stranded := {}                     # unit: the turn it had no hex to go to
 var way_shut := {}                     # unit: the turn its way was found shut

@@ -31,4 +31,54 @@ func _init() -> void:
 			and r5 == "Awaiting ground-attack orders."
 	ok = ok and GD.format_text("%3d|%5s|%x|%%|%a70x%b|%x", [7, "ab", -3, 9, 26]) == "  7|ab   |-3|%|x|1A"
 	print(GD.format_text("%3d|%5s|%x|%%|%a70x%b", [7, "ab", -3, 9]))
-	quit(0 if ok else 1)
+	gd.language = "ja"
+	gd._translations.clear()
+	var c := script_messages(gd)
+	print("script messages: ok %d bad %d" % c)
+	quit(0 if ok and c[0] > 150 and c[1] == 0 else 1)
+
+
+func script_messages(gd) -> Array:
+	## the mission scripts' windows (hooks.message / box / dialog / line): each message's
+	## blanks against the arguments its call gives (mission 22's "found and rescued" had the
+	## crew's number for the two names, mission 13's evacuation one name of two)
+	var ms = load("res://core/mission_scripts.gd")
+	var src: String = FileAccess.get_file_as_string("res://core/mission_scripts.gd")
+	var fn := RegEx.create_from_string("^static func (?:m(\\d\\d)_)?")
+	var call_re := RegEx.create_from_string("hooks\\.(message|box|dialog|line)\\((0x[0-9A-F]+)(?: if [^,]*? else (0x[0-9A-F]+))?(, \\[)?")
+	var blank := RegEx.create_from_string("%[0-9]*[sdx]")
+	var n := [0, 0]
+	var m := 0
+	for l: String in src.split("\n"):
+		var f := fn.search(l)
+		if f != null:
+			m = int(f.get_string(1))
+		if m == 0 or l.strip_edges().begins_with("#"):
+			continue
+		for k in call_re.search_all(l):
+			var args := 0
+			if k.get_string(4) != "":
+				var depth := 1
+				var i := k.get_end()
+				args = 0 if l[i] == "]" else 1
+				while depth > 0 and i < l.length():
+					depth += 1 if l[i] in "[(" else (-1 if l[i] in "])" else 0)
+					if l[i] == "," and depth == 1:
+						args += 1
+					i += 1
+			for id_s in [k.get_string(2), k.get_string(3)]:
+				if id_s == "":
+					continue
+				var id: int = id_s.hex_to_int()
+				var raw: String = gd.battle_raw("pd2" if m < 11 else "dash", id, m - 1 if m < 11 else m - 11)
+				var nd: Variant = ms.NAME_DIALOGS.get(m, -1)
+				var given := args
+				if k.get_string(1) == "dialog" and ((nd is Array and id in nd) or (nd is int and nd == id)):
+					given = 2                       # (the dialog itself names the pilot: both names)
+				var want := blank.search_all(raw.replace("%%", "")).size()
+				if given >= want:                   # (mission 16's 0xA4 gives one more than it prints)
+					n[0] += 1
+				else:
+					n[1] += 1
+					print("   mission %d, message 0x%X: %d blanks, %d arguments: %s" % [m, id, want, given, raw])
+	return n
