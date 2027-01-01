@@ -47,6 +47,8 @@ var TOUGH := OS.get_environment("AUTOPLAY_TOUGH") != ""
 # AUTOPLAY_HURT=n (with AUTOPLAY_TOUGH): n% of the hits on the player's side count after all
 # (their number from AUTOPLAY_SEED): losses and wounds, yet a campaign that goes on
 var HURT := int(OS.get_environment("AUTOPLAY_HURT"))
+# AUTOPLAY_TRIES=n, AUTOPLAY_BEAM=k: each turn played in n ways from its save, the k best
+# outcomes gone on from (see "playing with saves")
 # AUTOPLAY_ROUTE: "scenario:<mission>" (the title's scenario select, that mission), "rescue"
 # (a campaign played until a DASH sortie has a badly hurt ground crew: saved from the sortie,
 # the operation aborted, then the title's rescue mission on that save) or ""
@@ -492,6 +494,10 @@ func step() -> bool:
 	var b0 = battle()
 	if b0 != null and not b0.end_code_hook.is_valid():
 		b0.end_code_hook = forced_end.bind(b0)
+	if s_end and b0 != null and b0.debrief_done:
+		await frames(10)
+		await s_ended()
+		return true
 	if TOUGH and b0 != null and b0.w != null and not b0.w.tough:
 		b0.w.tough = true
 		b0.w.tough_hits = HURT
@@ -588,7 +594,10 @@ func step() -> bool:
 							if bh.w.active(o) and bh.w.sb(o, 0x36) >= 3:
 								var op: Vector2i = bh.w.pos(o)
 								ed = mini(ed, bh.w.hexdist(h.x, h.y, op.x, op.y))
-						d += 0 if ed >= 10 else 1000 - 10 * ed
+						var clear: int = style.get("drop", 10)
+						d += 0 if ed >= clear else 1000 - 10 * ed
+						if style.has("drop"):
+							d += rng.randi() % (1 + int(style.scatter))
 					if d < bd:
 						bd = d
 						best = h
@@ -1045,7 +1054,14 @@ func forced_mission(b) -> bool:
 func forced_end(code: int, b) -> int:
 	## (the battle's end_code_hook) a forced mission's failure (0x82), also one before any
 	## player phase (its transports shot down, a sortie with no rescue unit), cleared: 0x80
+	if TRIES > 0 and not s_cur.is_empty() and not s_take and code != 0x80:
+		# (a try that ends the mission short of a full success: left, as by the quit to the title)
+		s_end = code
+		b.auto_react = true
+		return 0x81
 	say("END %s %d: 0x%X at turn %d" % [b.campaign, b.script_no, code, b.w.mission_turn])
+	if TRIES > 0:
+		say("  search: %d saves, %d loads, %d times back" % [s_count, s_loads, s_back])
 	if code != 0x82 or not forced_mission(b) or OS.get_environment("AUTOPLAY_KEEP_LOSSES") != "":
 		return code
 	forced += 1
@@ -1077,6 +1093,7 @@ func begin_mission(b) -> bool:
 	charge_wait = {}
 	ap_top = {}
 	_ranges = {}
+	s_reset()
 	mission_key = "%s %d" % [b.campaign, b.script_no]
 	turns = 0
 	dolls_at_start = 0
@@ -1086,10 +1103,492 @@ func begin_mission(b) -> bool:
 	return true
 
 
+# --- playing with saves (AUTOPLAY_TRIES) ---------------------------------------------
+# As a careful player would: the battle saved at the start of each turn (the system menu's
+# SAVE), the turn played in several ways (styles), each from that save (the title's
+# continue), and the game gone on from the best outcome. AUTOPLAY_TRIES: the ways a turn is
+# played; AUTOPLAY_BEAM: how many outcomes are kept. Every shot and blow counts as it falls.
+
+const SLOT := 37
+var TRIES := int(OS.get_environment("AUTOPLAY_TRIES"))
+var BEAM := maxi(1, int(OS.get_environment("AUTOPLAY_BEAM")))
+var style := {}                  # how this turn is played ({}: as without saves)
+var s_nodes: Array = []          # this turn's saves to go on from
+var s_next: Array = []           # the outcomes so far: {id, turn, score, drv, how, parent}
+var s_old: Array = []            # outcomes left behind (gone back to when all is lost)
+var s_cur: Dictionary = {}       # the save being played on
+var s_i := 0
+var s_v := 0
+var s_go := false                # the save is loaded: the turn is played now
+var s_end := 0                   # the mission's end reached in a try
+var s_take := false              # the end is taken as it comes
+var s_part: Dictionary = {}      # the best end in part: {cur, v, score}
+var s_count := 0
+var s_loads := 0
+var s_back := 0
+
+const S_VARS := ["obj_assign", "obj_done", "obj_extra", "m06_last", "m06_step", "m06_still", "m06_seen_turn",
+	"stranded", "way_shut", "adv_goal", "prey_of", "prey_turn", "reload_tried", "charge_wait", "ap_top", "turns",
+	"dolls_at_start", "drop_back", "drop_backs", "drop_bad", "drop_pick", "drop_who_last"]
+
+
+func s_reset() -> void:
+	s_nodes = []
+	s_next = []
+	s_old = []
+	s_cur = {}
+	s_go = false
+	s_end = 0
+	s_take = false
+	s_part = {}
+	s_back = 0
+	style = {}
+
+
+func s_style(v: int) -> Dictionary:
+	## the v-th way to play a turn: six set ones, then mixed ones
+	var s := s_way(v)
+	# (the drop's distance from the enemy and how far it may be off the nearest hex)
+	s["drop"] = 10 if v == 0 else rng.randi_range(2, 11)
+	s["scatter"] = 0 if v == 0 else rng.randi() % 14
+	return s
+
+
+func s_way(v: int) -> Dictionary:
+	match v % 10:
+		4:
+			return {"n": "hide", "hide": 1, "pace": 1, "aggr": 0.0, "thr": 3.0, "goal": 0.0, "group": true, "wait": false}
+		5:
+			return {"n": "fall back", "hide": 2, "pace": 1, "aggr": 0.0, "thr": 3.0, "goal": 0.0, "group": true, "wait": false}
+		0:
+			return {"n": "group", "pace": 0, "aggr": 1.0, "thr": 1.0, "goal": 1.0, "group": true, "wait": false}
+		1:
+			return {"n": "rush", "pace": 0, "aggr": 0.5, "thr": 0.3, "goal": 2.5, "group": false, "wait": false}
+		2:
+			return {"n": "ambush", "pace": 1, "aggr": 1.0, "thr": 2.0, "goal": 0.0, "group": true, "wait": true}
+		3:
+			return {"n": "careful", "pace": 1, "aggr": 1.0, "thr": 2.0, "goal": 1.0, "group": true, "wait": false}
+	return {"n": "mixed", "hide": [0, 0, 0, 0, 1, 2][rng.randi() % 6], "pace": rng.randi() % 3, "aggr": rng.randf_range(0.4, 2.0), "thr": rng.randf_range(0.0, 3.0),
+		"goal": rng.randf_range(0.0, 2.5), "group": rng.randf() < 0.6, "wait": rng.randf() < 0.25, "jit": rng.randf_range(0.0, 20.0)}
+
+
+func s_squad(w) -> Array:
+	## the player's ground machines still whole enough to count (also those not landed yet)
+	var out := []
+	for u in 27:
+		if w.sb(u, 0x36) < 3 and w.ub(u, 0xC) != 0xFF and w.ub(u, 0xD) > 0 and w.unit_class(u) <= 1 and not w.ub(u, 0) & 1:
+			out.append(u)
+	return out
+
+
+func s_foes(w) -> Array:
+	var out := []
+	for o in 254:
+		if w.active(o) and w.sb(o, 0x36) >= 3 and w.sb(o, 9) > 0:
+			out.append(o)
+	return out
+
+
+func s_kill(b) -> bool:
+	## a mission won by the enemy's losses or by lasting
+	return int(b.script_no) in [4, 5, 8, 9, 12, 13, 14, 18, 11]
+
+
+func last_prey(b, u: int) -> bool:
+	## (playing with saves) few set targets decide the mission, this doll has no round left
+	## and one is near: into melee, whatever it costs. PD2 8 is a full success with all six
+	## destroyed, the squad lost or not; its last doll stood by the sixth and walked off
+	if style.is_empty() or style.get("hide", 0) > 0 or not s_kill(b) or not out_of_rounds(b.w, u):
+		return false
+	var prey := s_foes(b.w).filter(func(o): return hunted(b, o) and b.w.unit_class(o) < 2)
+	var p: Vector2i = b.w.pos(u)
+	return prey.size() <= 8 and prey.any(func(o): return b.w.hexdist(p.x, p.y, b.w.pos(o).x, b.w.pos(o).y) <= 16)
+
+
+func s_score(b) -> Array:
+	## [score, its parts]: the dolls and their condition, the tasks left and the way to the
+	## nearest, the enemy's losses, how many enemies can reach the dolls
+	var w = b.w
+	var dolls := s_squad(w)
+	var own := 0.0
+	for u in dolls:
+		own += 250.0 + 1.5 * mini(100, w.ub(u, 0xD))
+	var foes := s_foes(w)
+	var foe := 0.0
+	for o in foes:
+		foe += (25.0 if s_kill(b) and hunted(b, o) else 6.0) * (0.5 + 0.005 * mini(100, w.ub(o, 0xD)))
+	var on := own_units(b).filter(func(u): return w.unit_class(u) <= 1)
+	var plan := obj_plan(b)
+	var way := 0.0
+	var near := 1 << 30
+	var at := Vector2i(-1, -1)
+	# (the "near" tasks, one a doll that only stays by: not counted. They went with each doll
+	# lost, so DASH 16's line that lost 13 dolls, no survey done, passed for the furthest)
+	var todo: Array = plan.tasks.filter(func(t): return t[0] != "near")
+	way += 120.0 * todo.size()
+	if int(b.script_no) == 16:
+		for a in [0x50AD6E, 0x50AD70]:
+			var s: int = w.ds8(a) & 0xFF
+			way -= 700.0 if s & 1 else 100.0 * (s >> 1)     # (a building's survey: five steps)
+	elif int(b.script_no) == 15:
+		var s: int = w.ds8(0x50AD68) & 0xFF
+		if s & 1:
+			way -= 1000.0                   # (the trailers called; then each one away)
+		way -= 300.0 * ((s >> 1) & 0x1F)
+		way -= (400.0 if s & 0x40 else 0.0) + (400.0 if s & 0x80 else 0.0)      # (the gates open)
+	elif int(b.script_no) == 19:
+		way -= 400.0 * ((w.ds8(0x50AD6E) >> 1) & 0x1F)      # (the finds; each building's survey)
+		for i in range(1, 16):
+			way -= 5.0 * mini(0x14, (w.ds8(0x50AD4E + 2 * i) >> 1) & 0x1F)
+	# (each task's nearest doll: the nearest of all in full, a part of the others, so several
+	# tasks go on at once. DASH 19's squad, whole, paced 60 turns round its first surveys)
+	var rest := 0.0
+	for t in todo:
+		var td := 1 << 30
+		for u in on:
+			if t.size() > 2 and t[2] is int and t[2] != u:
+				continue
+			var p: Vector2i = w.pos(u)
+			var f := path_field(b, u, t[1])
+			var d: int = f[p.x + 72 * p.y]
+			if d >= (1 << 29):
+				d = 400 + 6 * w.hexdist(p.x, p.y, t[1].x, t[1].y)
+			td = mini(td, d)
+			if d < near:
+				near = d
+				at = t[1]
+		if td < (1 << 30):
+			rest += td
+	if near < (1 << 30):
+		way += 0.3 * (rest - near)
+	if int(b.script_no) == 18:
+		# (when group 19 lands the trench zones the enemy still holds decide; over 20 through
+		# the south edge lose it)
+		for z in MissionScripts.m18_zone_hexes():
+			var n: int = z.filter(func(h): return w.O[h.x + 72 * h.y] != 0 and w.sb(w.O[h.x + 72 * h.y] - 1, 0x36) == 3).size()
+			way += (200.0 if n > 0 else 0.0) + 40.0 * n
+		way += 80.0 * ((w.ds8(0x50AD5A) >> 1) & 0x1F)
+	if todo.is_empty() and not plan.withdraw and s_kill(b):
+		# (won by the enemy's losses: the way to the nearest that counts; where a few set
+		# targets decide it (PD2 8's six), each left and the whole way, else a part of it, as
+		# a squad may wait for many)
+		var prey := foes.filter(func(o): return hunted(b, o))
+		var few := prey.size() <= 8
+		for u in on:
+			var p: Vector2i = w.pos(u)
+			var f: PackedInt32Array = path_field(b, u, p) if w.unit_class(u) == 0 else PackedInt32Array()
+			for o in prey:
+				var q: Vector2i = w.pos(o)
+				var d: int = 5 * w.hexdist(p.x, p.y, q.x, q.y)
+				if not f.is_empty() and f[q.x + 72 * q.y] < (1 << 29):
+					d = f[q.x + 72 * q.y]
+				if d < near:
+					near = d
+					at = q
+		if few:
+			way += 250.0 * prey.size()
+		elif near < (1 << 30):
+			near = near / 3
+			at = Vector2i(-1, -1)
+	elif not todo.is_empty() and near == (1 << 30):
+		way += 1000.0                       # (nobody left for what is left)
+	if near < (1 << 30):
+		way += 1.2 * near * (1.0 + 0.08 * turns)      # (the longer it lasts, the more the way counts)
+	if plan.withdraw:
+		way -= 400.0
+	var far := 0.0
+	var thr := 0.0
+	for u in on:
+		var p: Vector2i = w.pos(u)
+		if at.x >= 0:
+			var fd: int = w.hexdist(p.x, p.y, at.x, at.y)
+			for t in todo:
+				fd = mini(fd, w.hexdist(p.x, p.y, t[1].x, t[1].y))
+			far += fd
+		if not clear_way(b, u):
+			far += 2.0 * doll_spread(b, u, p)
+		thr += 6.0 * danger_at(b, p, foes)
+	return [own - foe - way - far - thr, [own, foe, way, far, thr], "dolls %d (%.0f) foes %d (%.0f) way %.0f apart %.0f threat %.0f" % [dolls.size(), own, foes.size(), foe, way, far, thr]]
+
+
+func s_file(kind: String, id: int) -> String:
+	return OUT + "/saves/" + (kind % SLOT if id < 0 else "node%d_%s" % [id, kind % SLOT])
+
+
+const S_KINDS := ["PD2REC%02d.BIN", "MEMBER%02d.DAT", "KEMURI%02d.DAT"]
+
+func s_save(b) -> Dictionary:
+	## the system menu's SAVE (its answers given), the files kept under the node's number
+	s_count += 1
+	b.menu_answers_scripted = [0, SLOT, 1]
+	b._cmd_system()
+	for k in S_KINDS:
+		if not FileAccess.file_exists(s_file(k, -1)):
+			say("  search: the battle was not saved (%s)" % k)
+		DirAccess.copy_absolute(s_file(k, -1), s_file(k, s_count))
+	var drv := {}
+	for v in S_VARS:
+		var x = get(v)
+		drv[v] = x.duplicate(true) if x is Dictionary or x is Array else x
+	return {"id": s_count, "turn": turns, "drv": drv}
+
+
+func s_load(node: Dictionary) -> void:
+	s_loads += 1
+	for k in S_KINDS:
+		DirAccess.copy_absolute(s_file(k, node.id), s_file(k, -1))
+	var c: Dictionary = load("res://tests/autoplay_load.gd").new().carry(SLOT)
+	if c.is_empty():
+		say("STUCK: search: node %d does not load" % node.id)
+		done = true
+		return
+	var old = battle()
+	var nb = load("res://ui/battle.tscn").instantiate()
+	nb.campaign = c.campaign
+	nb.mission_index = c.index
+	nb.title_carry = c.carry
+	if old != null:
+		root.remove_child(old)
+		old.queue_free()
+	root.add_child(nb)
+	current_scene = nb
+	_fields = {}
+	_ranges = {}
+	mission_battle = nb.get_instance_id()
+	for v in S_VARS:
+		var x = node.drv[v]
+		set(v, x.duplicate(true) if x is Dictionary or x is Array else x)
+	s_go = true
+	s_end = 0
+	await frames(4)
+
+
+func s_phase(b) -> bool:
+	## at the player's phase: true when the turn is to be played now (s_go)
+	if s_go:
+		s_go = false
+		return true
+	var n := s_save(b)
+	var sc := s_score(b)
+	n["score"] = sc[0]
+	n["lanes"] = [sc[0], 0.4 * sc[1][0] - 1.5 * sc[1][1] - 2.0 * sc[1][2] - 0.5 * sc[1][3] - 0.5 * sc[1][4],
+		0.1 * sc[1][0] - 2.0 * sc[1][1] - 3.0 * sc[1][2]]
+	# (nobody near: the styles hardly differ, two are enough)
+	n["ways"] = TRIES if own_units(b).any(func(u): return s_foes(b.w).any(func(o): return b.w.hexdist(b.w.pos(u).x, b.w.pos(u).y, b.w.pos(o).x, b.w.pos(o).y) <= 22)) \
+			or s_squad(b.w).size() > own_units(b).size() else mini(TRIES, 2)
+	if s_cur.is_empty():
+		say("  search: turn %d, %s" % [turns, sc[2]])
+		s_nodes = [n]
+		s_i = 0
+		s_v = -1
+	else:
+		n["how"] = style.get("n", "?")
+		n["parent"] = s_cur.id
+		say("  search: turn %d way %d (%s) of save %d -> %.0f: %s" % [s_cur.turn + 1, s_v, n.how, s_cur.id, sc[0], sc[2]])
+		s_next.append(n)
+	await s_advance()
+	return false
+
+
+func s_drop(n: Dictionary) -> void:
+	for k in S_KINDS:
+		DirAccess.remove_absolute(s_file(k, n.id))
+
+
+func s_advance() -> void:
+	## the next way of this turn's saves; all played: on from the best outcomes
+	s_v += 1
+	if s_i < s_nodes.size() and s_v >= s_nodes[s_i].ways:
+		s_v = 0
+		s_i += 1
+	if s_i >= s_nodes.size():
+		s_next.sort_custom(func(a, c): return a.score > c.score)
+		# (the same outcome twice: one of them)
+		var some := []
+		for n in s_next:
+			if not some.is_empty() and absf(some[-1].score - n.score) < 0.01:
+				s_drop(n)
+			else:
+				some.append(n)
+		# (three lines side by side: the safest, a balanced one, the furthest ahead whatever it
+		# cost. With the first alone PD2 7's squad hid for 18 turns, whole, no nearer)
+		var keep := []
+		for i in BEAM:
+			if some.is_empty():
+				break
+			var l := i % 3
+			var top: Dictionary = some[0]
+			for n in some:
+				if n.lanes[l] > top.lanes[l]:
+					top = n
+			some.erase(top)
+			top["lane"] = l
+			keep.append(top)
+		s_old.append_array(some)
+		# (every way ended lost: back to an outcome left behind, a few times a mission)
+		if keep.is_empty() and s_back < 40 and not s_old.is_empty():
+			s_back += 1
+			s_old.append_array(keep)
+			s_old.sort_custom(func(a, c): return a.score + 8.0 * a.turn > c.score + 8.0 * c.turn)
+			keep = [s_old.pop_front()]
+			say("  search: back to save %d of turn %d (%.0f)" % [keep[0].id, keep[0].turn + 1, keep[0].score])
+		elif keep.is_empty() and not s_old.is_empty():
+			s_old.sort_custom(func(a, c): return a.score > c.score)
+			keep = [s_old.pop_front()]
+		if s_old.size() > 80:
+			s_old.sort_custom(func(a, c): return a.score + 8.0 * a.turn > c.score + 8.0 * c.turn)
+			while s_old.size() > 60:
+				s_drop(s_old.pop_back())
+		s_next = []
+		if keep.is_empty() or keep[0].turn >= MAX_TURNS:
+			# (no way on: the best end in part, else the last turn as it comes)
+			s_take = true
+			if not s_part.is_empty():
+				s_cur = s_part.cur
+				rng.seed = 1000 * s_cur.id + s_part.v
+				style = s_style(s_part.v)
+				say("  search: the best end is taken: 0x%X" % s_part.code)
+			else:
+				style = s_style(0)
+				say("  search: nothing left to try: the mission goes on as it comes")
+				if not keep.is_empty():
+					s_cur = keep[0]
+			await s_load(s_cur)
+			return
+		for n in s_nodes:
+			if not s_part.get("cur", {}) == n:
+				s_drop(n)
+		s_nodes = keep
+		s_i = 0
+		say("  search: on from %s" % ", ".join(keep.map(func(x): return "save %d (%s, %.0f, line %d)" % [x.id, x.get("how", "-"), x.score, x.get("lane", 0)])))
+	s_cur = s_nodes[s_i]
+	rng.seed = 1000 * s_cur.id + s_v
+	style = s_style(s_v)
+	await s_load(s_cur)
+
+
+func s_ended() -> void:
+	## a try reached the mission's end: taken when it is a full success, else noted
+	var code := s_end
+	s_end = 0
+	say("  search: turn %d way %d (%s) of save %d -> the mission's end 0x%X" % [s_cur.turn + 1, s_v, style.get("n", "?"), s_cur.id, code])
+	if code == 0x83 and (s_part.is_empty() or s_cur.score > s_part.score):
+		s_part = {"cur": s_cur, "v": s_v, "score": s_cur.score, "code": code}
+	await s_advance()
+
+
+func goal_of(b, u: int) -> Vector2i:
+	## where a doll without a task goes: with the squad to its task where the mission has one
+	if not style.is_empty() and not s_kill(b):
+		var p: Vector2i = b.w.pos(u)
+		var best := Vector2i(-1, -1)
+		var bd := 1 << 30
+		for x in obj_assign:
+			if x != u and obj_assign[x][0] in ["cmd", "cmd_near", "charge", "exit", "goto"]:
+				var h: Vector2i = obj_assign[x][1]
+				var d: int = b.w.hexdist(p.x, p.y, h.x, h.y)
+				if d < bd:
+					bd = d
+					best = h
+		if best.x >= 0:
+			return best
+	return nearest_enemy(b, u)
+
+
+func on_task(b, u: int) -> bool:
+	## it stands on its command's or charge's hex: done first, whatever the style
+	return obj_assign.has(u) and obj_assign[u][0] in ["cmd", "charge"] and b.w.pos(u) == obj_assign[u][1]
+
+
+func clear_way(b, u: int) -> bool:
+	## no enemy within 14 hexes: it walks straight to its task, the squad close or not
+	var w = b.w
+	var p: Vector2i = w.pos(u)
+	return not s_foes(w).any(func(o): return w.hexdist(p.x, p.y, w.pos(o).x, w.pos(o).y) <= 14)
+
+
+func s_wait(b, u: int) -> bool:
+	## this style's doll stays where it is (fires, conceals itself): an ambush, or it is far
+	## ahead of the squad
+	if style.is_empty():
+		return false
+	if on_task(b, u):
+		return false
+	if style.wait:
+		return true
+	if not style.group or not obj_assign.has(u) or clear_way(b, u):
+		return false
+	var w = b.w
+	var p: Vector2i = w.pos(u)
+	return doll_spread(b, u, p) > 4 and w.hexdist(p.x, p.y, obj_assign[u][1].x, obj_assign[u][1].y) > 6
+
+
+func danger_at(b, h: Vector2i, all: Array) -> float:
+	## the enemies that reach h from where they stand, and those that need a turn's move first
+	var w = b.w
+	var t := 0.0
+	for o in all:
+		if not _ranges.has(o):
+			_ranges[o] = Ai.ai_longest_range(w, o)
+		var r: int = _ranges[o]
+		if r > 0:
+			var q: Vector2i = w.pos(o)
+			var d: int = w.hexdist(h.x, h.y, q.x, q.y)
+			t += 1.0 if d <= r else (0.5 if d <= r + 3 else (0.25 if d <= r + 7 else 0.0))
+	return t
+
+
+func pick_style(b, u: int, foes: Array, retreat: bool, goal: Vector2i) -> Vector2i:
+	## the hex of this style: the real shot from it, every enemy's reach, cover, the squad,
+	## the way to the goal
+	var w = b.w
+	var at: Vector2i = w.pos(u)
+	if b.mm == null:
+		return at
+	var ap: int = w.sb(u, 0xE)
+	var all := s_foes(w)
+	var way: PackedInt32Array = path_field(b, u, goal) if goal.x >= 0 and w.unit_class(u) == 0 else PackedInt32Array()
+	var jit: float = style.get("jit", 0.0)
+	var base := func(h: Vector2i, cost: int) -> float:
+		var s: float = -15.0 * style.thr * (2.0 if retreat else 1.0) * danger_at(b, h, all) + 1.5 * cover_at(w, u, h) - 2.0 * doll_spread(b, u, h)
+		if ap - cost >= 6:
+			s += 100.0 if style.get("hide", 0) > 0 else 6.0
+		if h == goal and not retreat:
+			s += 25.0
+		if goal.x >= 0 and not retreat:
+			s -= style.goal * (0.7 * way[h.x + 72 * h.y] if not way.is_empty() and way[h.x + 72 * h.y] < (1 << 29) else 4.0 * w.hexdist(h.x, h.y, goal.x, goal.y))
+		return s + (rng.randf() * jit if jit > 0.0 else 0.0)
+	var best := at
+	var bs: float = base.call(at, 0)
+	var near := []
+	for d in [at] + Array(b.move_dests):
+		var h: Vector2i = d
+		var c: int = 0 if h == at else b.mm.cell(h.x, h.y)
+		if c < 0 or c >= 0x80 or spared(b, w.O[h.x + 72 * h.y] - 1):
+			continue
+		var g: float = base.call(h, c)
+		if g > bs + 0.01:
+			bs = g
+			best = h
+		if not retreat:
+			var r := reach_value(b, u, h, ap - c, foes)
+			if r > 0.0:
+				near.append([60.0 * style.aggr * r + g, h, c, g])
+	near.sort_custom(func(a, z): return a[0] > z[0])
+	for e in near.slice(0, 10):
+		var v: float = e[3] + 60.0 * style.aggr * shot_from(b, u, e[1], ap - e[2], foes)
+		if v > bs + 0.01:
+			bs = v
+			best = e[1]
+	return best
+
+
 func player_phase(b) -> void:
 	var key := "%s %d" % [b.campaign, b.script_no]
 	if begin_mission(b):
 		await shot("battle_%s_%02d" % [b.campaign, b.script_no])
+	if TRIES > 0 and not s_take and not await s_phase(b):
+		return
 	turns += 1
 	chose_seen = {}
 	react_tries = {}
@@ -1141,6 +1640,20 @@ func player_phase(b) -> void:
 	for u in units:
 		if b.mission_over or not w.active(u):
 			break
+		if style.get("n", "") == "mixed":
+			style = s_style(6)              # (each doll its own way)
+		if style.get("hide", 0) > 0 and on_task(b, u):
+			await obj_act(b, u)
+			await to_idle(b)
+		if style.get("hide", 0) > 0:
+			# (no shot, nothing that shows it: concealed where it stands, or first out of reach)
+			if style.hide == 2 and w.sb(u, 0xE) >= 10 and not on_task(b, u):
+				await try_move(b, u, Vector2i(-1, -1))
+				await to_idle(b)
+			if w.active(u) and not b.mission_over:
+				await conceal(b, u, "hides")
+				await to_idle(b)
+			continue
 		# (again while it has AP and its last action changed something: a move halted by a
 		# sighting goes on)
 		for again in 12:
@@ -1152,7 +1665,10 @@ func player_phase(b) -> void:
 				obj_done = {}                       # (the same hexes again: another trailer there)
 				obj_assign_units(b, obj_plan(b))
 			var before := [w.pos(u), w.sb(u, 0xE)]
-			if await obj_act(b, u):
+			if s_wait(b, u):
+				await act(b, u, true)
+				await to_idle(b)
+			elif await obj_act(b, u):
 				await to_idle(b)
 			elif b.campaign == "dash" and int(b.script_no) == 15 and u in TRAILERS:
 				break                           # (a trailer: no fight; it waits for its way)
@@ -1571,6 +2087,8 @@ func pick_hex(b, u: int, foes: Array, retreat: bool, goal: Vector2i) -> Vector2i
 	var ap: int = w.sb(u, 0xE)
 	if TOUGH:
 		return pick_tough(b, u, foes, goal)
+	if not style.is_empty():
+		return pick_style(b, u, foes, retreat, goal)
 	var score := func(h: Vector2i, cost: int) -> float:
 		var thr := threat_at(b, h, foes)
 		var cov := cover_at(w, u, h)
@@ -1830,16 +2348,17 @@ func act(b, u: int, hold := false) -> void:
 			return
 		# (慎重, careful: slower, but each step and the turn's recon pass spot everything the
 		# doll sees (RULES 5.6 / 5.7): an enemy in sight is near)
-		await click_item(command_window(), 0 if TOUGH else 2)
+		await click_item(command_window(), 0 if TOUGH else style.get("pace", 2))
 		await until(func(): return b.mode == "move", 120)
-		var goal: Vector2i = adv_goal[u] if adv_goal.has(u) else nearest_enemy(b, u)
-		if TOUGH and no_shot and b.mode == "move":
+		var goal: Vector2i = adv_goal[u] if adv_goal.has(u) else goal_of(b, u)
+		var last := not TOUGH and last_prey(b, u)
+		if (TOUGH or last) and no_shot and b.mode == "move":
 			# (no shot from here, its magazines spent or no sight line: a step onto a unit next
 			# to it is the melee (0x424490), which wants no round; else on towards one)
 			var foe := Vector2i(-1, -1)
 			for d in b.move_dests:
 				var o: int = w.O[d.x + 72 * d.y] - 1
-				if o != -1 and w.is_enemy(o) and w.hexdist(d.x, d.y, w.pos(u).x, w.pos(u).y) == 1 and not spared(b, o) and (not hold or (o in by and w.sb(u, 0xE) >= 14)):
+				if o != -1 and w.is_enemy(o) and w.hexdist(d.x, d.y, w.pos(u).x, w.pos(u).y) == 1 and not spared(b, o) and (not last or hunted(b, o)) and (not hold or (o in by and w.sb(u, 0xE) >= 14)):
 					# (holding: the winner steps into the hex, so with the AP to step back)
 					foe = d
 					if hunted(b, o):
@@ -1855,7 +2374,7 @@ func act(b, u: int, hold := false) -> void:
 				await to_idle(b)
 				await conceal(b, u, "holding its ground")
 				return
-			if out_of_rounds(w, u):
+			if last or out_of_rounds(w, u):
 				var prey := nearest_enemy(b, u)
 				if prey.x >= 0:
 					await to_idle(b)
@@ -1894,9 +2413,17 @@ func act(b, u: int, hold := false) -> void:
 			return
 		say("  unit %d holds its ground" % u)
 		return
-	var goal := nearest_enemy(b, u)
+	var goal := goal_of(b, u)
 	enemy_goal = goal.x >= 0
 	var why := "the nearest enemy"
+	if not style.is_empty() and not s_kill(b) and goal.x >= 0 and goal != nearest_enemy(b, u):
+		enemy_goal = false
+		if w.hexdist(w.pos(u).x, w.pos(u).y, goal.x, goal.y) <= 2:
+			await conceal(b, u, "by the squad's task")
+			return
+		say("  unit %d (AP %d) goes along to %s" % [u, w.sb(u, 0xE), goal])
+		await try_move(b, u, goal, 2)
+		return
 	if goal.x < 0:
 		goal = marked_hex(b, u)
 		why = "a target mark"
@@ -2001,7 +2528,7 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 	if not await open_menu(b, u):
 		say("  unit %d: no command menu" % u)
 		return
-	await click_item(command_window(), 0 if TOUGH else 1)     # 高速 (fast: half the AP; its poorer cover costs a tough squad nothing), 通常 (normal)
+	await click_item(command_window(), 0 if TOUGH else style.get("pace", 1))     # 高速 (fast: half the AP; its poorer cover costs a tough squad nothing), 通常 (normal)
 	await until(func(): return b.mode == "move", 120)
 	if b.mode != "move" or b.move_dests.is_empty():
 		say("  unit %d: no move (mode '%s', %d destinations)" % [u, b.mode, b.move_dests.size()])
@@ -2009,6 +2536,19 @@ func try_move(b, u: int, goal: Vector2i, keep_at := -1) -> void:
 			stranded[u] = turns                 # (DASH 17: the tide round it)
 		return
 	var w = b.w
+	if not style.is_empty() and style.n != "rush" and not last_prey(b, u) and not (goal.x >= 0 and clear_way(b, u)):
+		# (the way there, the danger on it weighed)
+		var h: Vector2i = pick_style(b, u, spotted_enemies(b), false, goal)
+		if h == w.pos(u):
+			await to_idle(b)
+			await conceal(b, u, "no better hex on its way")
+			return
+		say("  unit %d moves %s -> %s, towards %s (danger %.1f)" % [u, w.pos(u), h, goal, danger_at(b, h, s_foes(w))])
+		await click(await map_point(b, h))
+		await frames(6)
+		await answer_question(b, "move")
+		await settle_action(b, u)
+		return
 	if keep_at >= 0:
 		# (an objective: the reachable hex with the cheapest way left to the goal, or one at
 		# keep_at hexes from it)
@@ -2924,6 +3464,21 @@ func obj_assign_units(b, plan: Dictionary) -> void:
 			continue
 		if not w.active(u) or not live.has(task_key(obj_assign[u])):
 			obj_assign.erase(u)
+	# (a doll on a command's hex has that command, whoever was on its way there: with saves
+	# DASH 16's squad stood round the building six turns, one that had only to stay near on
+	# the survey's hex, the one sent for it shut out)
+	if not style.is_empty():
+		for t in plan.tasks:
+			if t[0] != "cmd" or t.size() > 2:
+				continue
+			for u in own_units(b):
+				if w.pos(u) == t[1] and w.unit_class(u) <= 1 and not (int(b.script_no) == 15 and u in TRAILERS) \
+						and not (obj_assign.has(u) and obj_assign[u][0] != "near"):
+					for x in obj_assign.keys():
+						if task_key(obj_assign[x]) == task_key(t):
+							obj_assign.erase(x)
+					obj_assign[u] = t
+					say("  objective: unit %d stands on it -> %s at (%d, %d)" % [u, t[0], t[1].x, t[1].y])
 	var taken := {}
 	for u in obj_assign:
 		taken[task_key(obj_assign[u])] = true
@@ -2994,6 +3549,10 @@ func obj_act(b, u: int) -> bool:
 	adv_goal.erase(u)
 	if not there and way_shut.get(u, -1) == turns and not spotted_enemies(b).is_empty():
 		# (its way is shut by a unit on it: it fires at what it sees with the AP left)
+		adv_goal[u] = h
+		return false
+	if not there and not style.is_empty() and style.n != "rush" and t[0] in ["cmd", "cmd_near", "charge"] \
+			and spotted_enemies(b).any(func(o): return w.hexdist(p.x, p.y, w.pos(o).x, w.pos(o).y) <= 10):
 		adv_goal[u] = h
 		return false
 	if not there and t[0] == "near" and not spotted_enemies(b).is_empty():
